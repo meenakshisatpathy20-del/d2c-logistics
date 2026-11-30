@@ -40,6 +40,7 @@ The commit history shows what was built when.
 | 26–27 Nov | Triage agent (reads courier WhatsApp chats) and Payment check (nothing ships unpaid) |
 | 28 Nov | Walkthrough fixes; loopholes closed (no stalling the chase, no partial payment passing as full) |
 | 29 Nov | Resolve Hub with the agents in the courier group; Chaser replies; Proof agent with photo checks; incidents with a ranked cause and a checked fix; WhatsApp bridge; AI team page; free Gemini AI option; Azure deploy; stable end-to-end tests |
+| 30 Nov | New agent-first look (Mission control, AI spaces, Records); truth check: contradicting courier scans (e.g. return started, then delivered) hold the order with an owner instead of closing quietly; Customer Delivery Hub at `/track` (order number + mobile + one-time code: live status, pick another day, change address, report a fake attempt or not-received, ask us); automatic customer updates at booking, out for delivery, failed delivery, return and delivery |
 
 ## What is here
 

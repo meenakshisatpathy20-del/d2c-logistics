@@ -1,3 +1,5 @@
+import { sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { AlertsService } from '../alerts/alerts.service.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slotLabel, slotWindow } from '../common/ist.js';
@@ -18,6 +20,7 @@ export class ShipmentsService {
     private readonly couriers: CouriersService,
     private readonly brands: BrandService,
     private readonly ledger: PaymentLedgerService,
+    private readonly alerts: AlertsService,
   ) {}
 
   /**
@@ -222,7 +225,16 @@ export class ShipmentsService {
       return created;
     });
 
-    return { ...(await this.summary(shipment.id)), failedOver: failures };
+    const summary = await this.summary(shipment.id);
+    // The customer gets the tracking link at once, so nobody has to call them.
+    const ord = await this.prisma.order.findUnique({ where: { id: shipment.orderId } });
+    if (ord) {
+      await sendCustomerUpdate(this.alerts, {
+        brandId, shipmentId: shipment.id, step: 'BOOKED', phone: ord.customerPhone, orderNumber: ord.orderNumber,
+        courier: summary.courierName, cod: ord.paymentMode === 'COD' ? Number(ord.codAmount) : 0, now,
+      });
+    }
+    return { ...summary, failedOver: failures };
   }
 
   /** Books many orders; each row succeeds or fails on its own. */

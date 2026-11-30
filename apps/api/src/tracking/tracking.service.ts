@@ -1,8 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { AlertsService } from '../alerts/alerts.service.js';
+import { type CustomerStep, sendCustomerUpdate } from '../alerts/customer-updates.js';
 import { BrandService } from '../common/brand.service.js';
 import { settleAdvance } from '../common/cod-advance.js';
 import { CouriersService } from '../couriers/couriers.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { type Conflict, statusConflict } from './truth.js';
 
 const HOUR = 60 * 60 * 1000;
 export const NO_SCAN_HOURS = 48;
@@ -26,6 +29,7 @@ export class TrackingService {
     private readonly prisma: PrismaService,
     private readonly couriers: CouriersService,
     private readonly brands: BrandService,
+    private readonly alerts: AlertsService,
   ) {}
 
   async sync(now: Date = new Date()) {
@@ -58,6 +62,7 @@ export class TrackingService {
             : where;
 
       let status = s.status as Status;
+      let conflict: Conflict | null = null;
       let lastScanAt = s.lastScanAt ?? last.occurredAt;
       if (fresh.length) {
         await this.prisma.trackingEvent.createMany({
@@ -72,6 +77,8 @@ export class TrackingService {
         });
         status = fresh.at(-1)!.status as Status;
         lastScanAt = fresh.at(-1)!.occurredAt;
+        // Truth check: scans that contradict each other hold the order until someone has proof.
+        conflict = statusConflict([...s.events, ...fresh], { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
         scans += fresh.length;
         await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
         const advanceStatus = Number(s.order.codAdvance) > 0 ? settleAdvance(status) : null;
@@ -79,8 +86,9 @@ export class TrackingService {
           where: { id: s.orderId },
           data: {
             ...(advanceStatus ? { advanceStatus } : {}),
-            status:
-              status === 'DELIVERED'
+            status: conflict
+              ? 'NEEDS_ATTENTION'
+              : status === 'DELIVERED'
                 ? 'DELIVERED'
                 : status === 'NDR'
                   ? 'NEEDS_ATTENTION'
@@ -89,6 +97,14 @@ export class TrackingService {
                     : 'IN_TRANSIT',
           },
         });
+        // Tell the customer at the steps that matter to them (never for a status in conflict).
+        const step = (['OUT_FOR_DELIVERY', 'NDR', 'RTO_INITIATED', 'DELIVERED'] as const).find((x) => fresh.some((e) => e.status === x) && x === status);
+        if (step && !conflict) {
+          await sendCustomerUpdate(this.alerts, {
+            brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
+            courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
+          });
+        }
         // A new scan clears a "no scan" flag.
         await this.resolve(s.id, ['NO_SCAN_48H', 'NOT_AT_HUB'], now, status === 'DELIVERED' ? 'Delivered' : 'Moving again');
       }
@@ -114,7 +130,16 @@ export class TrackingService {
         });
       }
       if (status === 'RTO_DELIVERED' || status === 'DELIVERED') {
-        await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');
+        await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, conflict ? 'Held: the courier scans contradict each other' : status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');
+      }
+      if (conflict) {
+        await this.raise(brandId, s.id, 'STATUS_CONFLICT', 'CRITICAL', 'SUPPORT', {
+          title: conflict.title,
+          message: `${s.courier.name} · AWB ${s.awb} · ${conflict.why}`,
+          action: conflict.action,
+          dueAt: new Date(now.getTime() + 4 * HOUR),
+          now,
+        });
       }
 
       const silentHours = (now.getTime() - lastScanAt.getTime()) / HOUR;

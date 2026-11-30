@@ -40,6 +40,7 @@ export const RAISED: Record<string, { label: string; group: Group; scope: Scope 
   CLAIM_NOT_PAID: { label: 'Lost or damage claim not paid', group: 'MONEY', scope: 'courier' },
   BOOKING_BLOCKED: { label: 'Bookings blocked on our account', group: 'BOOKING', scope: 'courier' },
   BOOKING_FAILED: { label: 'Booking or label failing (e.g. authentication failed)', group: 'BOOKING', scope: 'courier' },
+  CUSTOMER_QUESTION: { label: 'Customer asked a question', group: 'OTHER', scope: 'order' },
   OTHER: { label: 'Other', group: 'OTHER', scope: 'courier' },
 };
 export const RAISED_TYPES = Object.fromEntries(Object.entries(RAISED).map(([k, v]) => [k, v.label])) as Record<string, string>;
@@ -58,6 +59,7 @@ export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party
   DELAYED: { label: 'Delivery date passed', group: 'TRANSIT', turn: 'COURIER' },
   RETURN_STUCK: { label: 'Return not back in 10 days', group: 'RETURNS', turn: 'COURIER' },
   ATTEMPTS_3: { label: '3 or more failed delivery attempts', group: 'DELIVERY', turn: 'OURS' },
+  STATUS_CONFLICT: { label: 'Courier scans contradict each other (e.g. return started, then delivered)', group: 'DELIVERY', turn: 'COURIER' },
 };
 
 /**
@@ -87,7 +89,7 @@ export const GROUP_TYPES = (g: Group) => Object.entries(GROUP).filter(([, v]) =>
 /** Whose turn it is when the issue opens. */
 export function firstTurn(type: string): Party {
   // Our team acts first where we hold the proof or must call the customer.
-  if (['NDR', 'RTO', 'WEIGHT_DISPUTE', 'OTHER'].includes(type)) return 'OURS';
+  if (['NDR', 'RTO', 'WEIGHT_DISPUTE', 'OTHER', 'CUSTOMER_QUESTION'].includes(type)) return 'OURS';
   return WATCHDOG[type]?.turn ?? PAYMENT[type]?.turn ?? 'COURIER';
 }
 
@@ -98,7 +100,7 @@ export const contactRoleFor = (type: string) => (groupOf(type) === 'PICKUPS' ? '
 export const OUTCOMES: Record<Group, string[]> = {
   PICKUPS: ['Picked up', 'Packed and ready', 'Moved to another courier', 'Postponed by the vendor', 'Manifest corrected', 'Order cancelled'],
   TRANSIT: ['Moving again', 'Delivered', 'Declared lost, claim raised', 'Claim paid'],
-  DELIVERY: ['Delivered', 'Delivered after address fix', 'Attempt recorded', 'Returned to seller', 'Customer received it', 'Executive warned or changed', 'Claim raised with the courier', 'Claim paid', 'Customer cancelled'],
+  DELIVERY: ['Delivered', 'Delivered after address fix', 'Attempt recorded', 'Returned to seller', 'Customer received it', 'Proof of delivery received', 'Executive warned or changed', 'Claim raised with the courier', 'Claim paid', 'Customer cancelled'],
   RETURNS: ['Customer accepted after a call', 'Return received at warehouse', 'Reverse pickup done', 'Return charge reversed', 'Return stopped', 'Claim paid'],
   WEIGHT: ['Dispute won', 'Dispute lost', 'Charge accepted', 'Charge reversed'],
   MONEY: ['Credited', 'Credit note received', 'Adjusted in the invoice', 'Remitted in full', 'Charge reversed', 'Claim paid', 'Written off', 'Payment verified', 'Shipment stopped', 'Returned to seller', 'Converted to COD', 'Order cancelled'],

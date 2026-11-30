@@ -10,6 +10,7 @@ import { PaymentsModule } from './payments/payments.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { ShipmentsModule } from './shipments/shipments.module.js';
+import { TrackModule } from './track/track.module.js';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { ShipmentsModule } from './shipments/shipments.module.js';
     JobsModule,
     SettingsModule,
     PaymentsModule,
+    TrackModule,
   ],
   controllers: [AppController],
   providers: [AppService],

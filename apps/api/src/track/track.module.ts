@@ -1,0 +1,12 @@
+import { Module } from '@nestjs/common';
+import { AlertsModule } from '../alerts/alerts.module.js';
+import { BrandService } from '../common/brand.service.js';
+import { TrackController } from './track.controller.js';
+import { TrackService } from './track.service.js';
+
+@Module({
+  imports: [AlertsModule],
+  controllers: [TrackController],
+  providers: [TrackService, BrandService],
+})
+export class TrackModule {}
