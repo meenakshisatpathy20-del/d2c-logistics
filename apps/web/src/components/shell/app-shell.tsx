@@ -2,26 +2,25 @@
 
 import clsx from "clsx";
 import {
-  Zap,
   Bell,
-  Bot,
   Calculator,
   ChartNoAxesColumn,
+  ChevronDown,
   House,
   IndianRupee,
+  LayoutGrid,
   LogOut,
-  Menu,
   MessagesSquare,
   Radar,
-  Users,
   Package,
   Plus,
-  Search,
   Siren,
   Settings,
+  Sparkles,
   Truck,
   Upload,
-  X,
+  Users,
+  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -29,24 +28,38 @@ import { createContext, type ReactNode, Suspense, useCallback, useContext, useEf
 import { BookingPanel } from "@/components/booking/booking-panel";
 import { Logo } from "@/components/ui/logo";
 import { getBell, getIssues, getMe, getOrders, logout, markAllRead, markRead, type Me } from "@/lib/api";
+import { AnimatePresence, motion } from "motion/react";
 import { useLive } from "@/lib/use-live";
 
 type Counts = Partial<Record<string, number>>;
 
-const NAV = [
-  { href: "/", label: "Home", icon: House },
-  { href: "/ai", label: "AI team", icon: Zap },
-  { href: "/orders", label: "Orders", icon: Package, count: (c: Counts) => c.NEW, tone: "orange" },
+/** The product is the AI team. These are its workspaces. */
+const SPACES = [
+  { href: "/", label: "Mission control", short: "Home", icon: Zap },
+  { href: "/room", label: "Live room", short: "Room", icon: Users },
+  { href: "/incidents", label: "Incidents", short: "Incidents", icon: Radar },
+  { href: "/payments", label: "Money check", short: "Money", icon: IndianRupee },
+  { href: "/triage", label: "Chat import", short: "Import", icon: MessagesSquare },
+  { href: "/agent", label: "Ask AI", short: "Ask AI", icon: Sparkles },
+] as const;
+
+/** The records the agents work on. Kept behind one menu: the agents are the product. */
+const RECORDS = [
+  { href: "/overview", label: "Today's numbers", icon: House },
+  { href: "/orders", label: "Orders", icon: Package, count: (c: Counts) => c.NEW },
   { href: "/pickups", label: "Pickups", icon: Truck },
-  { href: "/agent", label: "Ops agent", icon: Bot },
-  { href: "/room", label: "Resolve Hub", icon: Users },
-  { href: "/incidents", label: "Incidents", icon: Radar },
-  { href: "/triage", label: "Chat import", icon: MessagesSquare },
-  { href: "/issues", label: "Issues", icon: Siren, count: (c: Counts) => c.ISSUES_OURS, tone: "red" },
-  { href: "/payments", label: "Payments & COD", icon: IndianRupee },
   { href: "/rates", label: "Rate calculator", icon: Calculator },
+  { href: "/issues", label: "Cases", icon: Siren, count: (c: Counts) => c.ISSUES_OURS },
   { href: "/reports", label: "Reports", icon: ChartNoAxesColumn },
   { href: "/settings", label: "Settings", icon: Settings },
+] as const;
+
+/** The team, each with its own colour everywhere in the product. */
+export const TEAM = [
+  { name: "Triage", job: "reads every courier message", cls: "bg-brand-orange text-white" },
+  { name: "Chaser", job: "holds couriers to their time", cls: "bg-brand-pink text-white" },
+  { name: "Proof", job: "checks every excuse", cls: "bg-navy text-white" },
+  { name: "Payment", job: "nothing ships unpaid", cls: "bg-brand-yellow text-navy" },
 ] as const;
 
 /** Booking, cancelling and changing orders. Mirrors the API's roles. */
@@ -71,7 +84,6 @@ const loadCounts = async () => {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [booking, setBooking] = useState<null | "single" | "bulk">(null);
-  const [drawer, setDrawer] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
   const { data } = useLive(loadCounts, 30_000);
   const counts: Counts = data?.counts ?? {};
@@ -87,95 +99,55 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
   const canShip = !!me && SHIPPER_ROLES.includes(me.role);
 
-  const nav = (onPick?: () => void) => (
-    // The current page is only known at request time on order pages, so it streams in.
-    <Suspense fallback={<NavLinks counts={counts} pathname={null} onPick={onPick} role={me?.role} />}>
-      <ActiveNav counts={counts} onPick={onPick} role={me?.role} />
-    </Suspense>
-  );
-
-  const userCard = (
-    <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-blue text-[12px] font-semibold text-white">
-        {(me?.name ?? "··").split(" ").map((w) => w[0]).slice(0, 2).join("")}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-semibold text-white">{me?.name ?? "Signed in"}</span>
-        <span className="block truncate text-[11.5px] text-white/50">{me?.email ?? ""}</span>
-      </span>
-      <button
-        onClick={async () => {
-          await logout().catch(() => {});
-          window.location.replace("/login"); // full reload clears every screen's data
-        }}
-        className="grid size-8 place-items-center rounded-lg text-white/60 hover:bg-white/10 hover:text-white"
-        aria-label="Sign out"
-        title="Sign out"
-      >
-        <LogOut size={16} />
-      </button>
-    </div>
-  );
-
   return (
     <ShellContext.Provider value={{ openBooking, me, canShip }}>
-      <div className="min-h-screen lg:pl-[248px]">
-        {/* Desktop menu */}
-        <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col bg-navy px-3 py-4 lg:flex">
-          <Link href="/" className="mb-6 block rounded-xl bg-white px-3 py-2.5" aria-label="Home">
-            <Logo compact />
-          </Link>
-          <div className="flex-1 overflow-y-auto">{nav()}</div>
-          {userCard}
-        </aside>
-
-        {/* Phone menu */}
-        {drawer ? (
-          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-            <button className="absolute inset-0 bg-navy/40" aria-label="Close menu" onClick={() => setDrawer(false)} />
-            <aside className="absolute inset-y-0 left-0 flex w-[272px] flex-col bg-navy px-3 py-4">
-              <div className="mb-5 flex items-center gap-2">
-                <span className="flex-1 rounded-xl bg-white px-3 py-2">
-                  <Logo compact />
-                </span>
-                <button className="grid size-9 place-items-center rounded-lg text-white/70" onClick={() => setDrawer(false)} aria-label="Close menu">
-                  <X size={18} />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto">{nav(() => setDrawer(false))}</div>
-              {userCard}
-            </aside>
-          </div>
-        ) : null}
-
-        <header className="sticky top-0 z-30 border-b border-line bg-white/95 backdrop-blur">
-          <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-3 px-4 sm:px-6">
-            <button className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-page lg:hidden" onClick={() => setDrawer(true)} aria-label="Open menu">
-              <Menu size={20} />
-            </button>
-            <GlobalSearch />
+      <div className="min-h-screen pb-24 md:pb-0">
+        <header className="sticky top-0 z-30 border-b border-line bg-white/85 backdrop-blur-xl">
+          <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-2 px-4 sm:gap-3 sm:px-6">
+            <Link href="/" className="min-w-0 shrink" aria-label="Mission control">
+              <Logo compact />
+            </Link>
+            <CommandBar />
             <span className="ml-auto" />
-            {canShip ? (
-              <>
-                <button
-                  onClick={() => openBooking("bulk")}
-                  className="hidden h-10 items-center gap-2 rounded-xl border border-line bg-white px-3.5 text-sm font-medium text-ink-2 hover:bg-page md:flex"
-                >
-                  <Upload size={16} /> Bulk upload
-                </button>
-                <button
-                  onClick={() => openBooking("single")}
-                  className="flex h-10 shrink-0 items-center gap-2 rounded-xl bg-brand-orange px-3.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-orange-dark"
-                >
-                  <Plus size={17} /> <span className="hidden sm:inline">Create order</span>
-                </button>
-              </>
-            ) : null}
+            <TeamFaces />
+            <RecordsMenu counts={counts} />
             <BellMenu />
+            <UserMenu me={me} />
+          </div>
+          <div className="mx-auto hidden h-14 max-w-[1400px] items-center gap-3 px-4 sm:px-6 md:flex">
+            <Suspense fallback={<Spaces pathname={null} role={me?.role} />}>
+              <ActiveSpaces role={me?.role} />
+            </Suspense>
+            <span className="ml-auto" />
+            <Suspense>
+              <OnShipping>
+                {canShip ? (
+                  <>
+                    <button
+                      onClick={() => openBooking("bulk")}
+                      className="flex h-9 items-center gap-2 rounded-full border border-line bg-white px-4 text-[13px] font-semibold text-ink-2 transition-colors hover:bg-page"
+                    >
+                      <Upload size={15} /> Bulk upload
+                    </button>
+                    <button
+                      onClick={() => openBooking("single")}
+                      className="flex h-9 shrink-0 items-center gap-2 rounded-full bg-brand-orange px-4 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(31,79,209,0.3)] transition-all hover:-translate-y-0.5 hover:bg-brand-orange-dark"
+                    >
+                      <Plus size={16} /> Create order
+                    </button>
+                  </>
+                ) : null}
+              </OnShipping>
+            </Suspense>
           </div>
         </header>
 
         <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:py-8">{children}</main>
+
+        {/* Phone: a floating dock of the AI workspaces */}
+        <Suspense>
+          <PhoneDock role={me?.role} />
+        </Suspense>
 
         {booking ? <BookingPanel key={booking} open initialMode={booking} onClose={() => setBooking(null)} /> : null}
       </div>
@@ -183,44 +155,181 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function ActiveNav(props: { counts: Counts; onPick?: () => void; role?: string }) {
-  return <NavLinks {...props} pathname={usePathname()} />;
+function ActiveSpaces({ role }: { role?: string }) {
+  return <Spaces pathname={usePathname()} role={role} />;
 }
 
-function NavLinks({ counts, pathname, onPick, role }: { counts: Counts; pathname: string | null; onPick?: () => void; role?: string }) {
+/** The AI workspaces: a black pill bar, the current one in yellow. */
+function Spaces({ pathname, role }: { pathname: string | null; role?: string }) {
   return (
-    <nav aria-label="Main" className="space-y-0.5">
-      {NAV.filter((item) => !hiddenFor(item.href, role)).map((item) => {
-        const active = pathname !== null && isActive(pathname, item.href);
-        const n = "count" in item ? item.count(counts) : undefined;
-        const Icon = item.icon;
+    <nav aria-label="AI workspaces" className="flex items-center gap-1 rounded-full bg-navy p-1 shadow-[0_8px_20px_rgba(17,17,20,0.18)]">
+      {SPACES.filter((s) => !hiddenFor(s.href, role)).map((s) => {
+        const active = pathname !== null && isActive(pathname, s.href);
+        const Icon = s.icon;
         return (
           <Link
-            key={item.href}
-            href={item.href}
-            onClick={onPick}
+            key={s.href}
+            href={s.href}
             aria-current={active ? "page" : undefined}
-            className={clsx(
-              "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13.5px] font-medium transition-colors",
-              active ? "bg-white/10 text-white" : "text-white/65 hover:bg-white/5 hover:text-white",
-            )}
+            className={clsx("relative flex items-center gap-2 rounded-full px-4 py-1.5 text-[13px] font-semibold transition-colors", active ? "text-navy" : "text-white/75 hover:text-white")}
           >
-            <Icon size={17} className={active ? "text-brand-orange" : "text-white/50 group-hover:text-white/80"} />
-            <span className="flex-1">{item.label}</span>
-            {n ? (
-              <span
-                className={clsx(
-                  "min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-5 text-white",
-                  "tone" in item && item.tone === "red" ? "bg-flag-red" : "bg-brand-orange",
-                )}
-              >
-                {n}
-              </span>
-            ) : null}
+            {active ? <motion.span layoutId="space-pill" className="absolute inset-0 rounded-full bg-brand-yellow" transition={{ type: "spring", stiffness: 420, damping: 34 }} /> : null}
+            <Icon size={15} className="relative" />
+            <span className="relative">{s.label}</span>
           </Link>
         );
       })}
     </nav>
+  );
+}
+
+function PhoneDock({ role }: { role?: string }) {
+  const pathname = usePathname() ?? "";
+  return (
+    <nav aria-label="AI workspaces" className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-full bg-navy p-1.5 shadow-[0_12px_30px_rgba(17,17,20,0.35)] md:hidden">
+      {SPACES.filter((s) => s.href !== "/triage" && !hiddenFor(s.href, role)).map((s) => {
+        const active = isActive(pathname, s.href);
+        const Icon = s.icon;
+        return (
+          <Link key={s.href} href={s.href} aria-current={active ? "page" : undefined} className={clsx("relative flex flex-1 flex-col items-center gap-0.5 rounded-full py-1.5 text-[10.5px] font-semibold", active ? "text-navy" : "text-white/70")}>
+            {active ? <motion.span layoutId="dock-pill" className="absolute inset-0 rounded-full bg-brand-yellow" transition={{ type: "spring", stiffness: 420, damping: 34 }} /> : null}
+            <Icon size={17} className="relative" />
+            <span className="relative">{s.short}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** One box for everything: a question goes to the AI, an order number or AWB opens the order. */
+function CommandBar() {
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  return (
+    <form
+      role="search"
+      className="relative hidden min-w-0 flex-1 md:block md:max-w-lg"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const term = q.trim();
+        if (!term) return;
+        setQ("");
+        const looksLikeRef = !/\s/.test(term) && /\d{4,}/.test(term);
+        router.push(looksLikeRef ? `/orders?tab=ALL&q=${encodeURIComponent(term.replace(/^#/, ""))}` : `/agent?q=${encodeURIComponent(term)}`);
+      }}
+    >
+      <Sparkles size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-pink" />
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder="Ask D2C AI, or paste an order no. / AWB"
+        aria-label="Ask D2C AI or find an order"
+        className="h-10 w-full rounded-full border border-line bg-page pl-10 pr-3 text-[13.5px] text-ink placeholder:text-faint focus:border-brand-orange focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-orange/10"
+      />
+    </form>
+  );
+}
+
+/** The four agents, always on screen, always working. */
+function TeamFaces() {
+  return (
+    <Link href="/room" className="group hidden items-center gap-2 rounded-full py-1 pl-1 pr-3 hover:bg-page lg:flex" title="Your AI ops team: open the live room">
+      <span className="flex -space-x-2">
+        {TEAM.map((a, k) => (
+          <motion.span
+            key={a.name}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 + k * 0.08 }}
+            title={`${a.name}: ${a.job}`}
+            className={clsx("grid size-8 place-items-center rounded-full text-[11px] font-bold ring-2 ring-white", a.cls)}
+          >
+            {a.name[0]}
+          </motion.span>
+        ))}
+      </span>
+      <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+        <span className="relative flex size-2">
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand-green opacity-60" />
+          <span className="relative inline-flex size-2 rounded-full bg-brand-green" />
+        </span>
+        4 agents live
+      </span>
+    </Link>
+  );
+}
+
+function RecordsMenu({ counts }: { counts: Counts }) {
+  const [open, setOpen] = useState(false);
+  const total = (counts.NEW ?? 0) + (counts.ISSUES_OURS ?? 0);
+  return (
+    <div className="relative">
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] font-semibold text-ink-2 hover:bg-page">
+        <LayoutGrid size={15} /> <span className="hidden sm:inline">Records</span>
+        {total ? <span className="min-w-5 rounded-full bg-brand-pink px-1.5 text-center text-[11px] font-bold leading-5 text-white">{total}</span> : null}
+        <ChevronDown size={14} className={clsx("hidden transition-transform sm:block", open && "rotate-180")} />
+      </button>
+      <AnimatePresence>
+        {open ? (
+          <>
+            <button className="fixed inset-0 z-40 cursor-default" aria-label="Close records" onClick={() => setOpen(false)} />
+            <motion.div
+              initial={{ opacity: 0, y: -6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.98 }}
+              transition={{ duration: 0.15 }}
+              className="absolute right-0 top-12 z-50 w-[260px] overflow-hidden rounded-2xl border border-line bg-white p-2 shadow-xl"
+            >
+              <p className="px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-faint">Records the agents work on</p>
+              {RECORDS.map((r) => {
+                const Icon = r.icon;
+                const n = "count" in r ? r.count(counts) : undefined;
+                return (
+                  <Link key={r.href} href={r.href} onClick={() => setOpen(false)} className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium text-ink hover:bg-page">
+                    <Icon size={16} className="text-muted" />
+                    <span className="flex-1">{r.label}</span>
+                    {n ? <span className="min-w-5 rounded-full bg-brand-yellow px-1.5 text-center text-[11px] font-bold leading-5 text-navy">{n}</span> : null}
+                  </Link>
+                );
+              })}
+            </motion.div>
+          </>
+        ) : null}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function UserMenu({ me }: { me: Me | null }) {
+  const [open, setOpen] = useState(false);
+  const initials = (me?.name ?? "··").split(" ").map((w) => w[0]).slice(0, 2).join("");
+  return (
+    <div className="relative">
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label="Account" className="grid size-10 shrink-0 place-items-center rounded-full bg-navy text-[12px] font-bold text-brand-yellow">
+        {initials}
+      </button>
+      {open ? (
+        <>
+          <button className="fixed inset-0 z-40 cursor-default" aria-label="Close account menu" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 top-12 z-50 w-[240px] rounded-2xl border border-line bg-white p-2 shadow-xl">
+            <div className="px-3 py-2">
+              <p className="truncate text-[13.5px] font-semibold text-ink">{me?.name ?? "Signed in"}</p>
+              <p className="truncate text-[12px] text-muted">{me?.email ?? ""}</p>
+            </div>
+            <button
+              onClick={async () => {
+                await logout().catch(() => {});
+                window.location.replace("/login"); // full reload clears every screen's data
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium text-ink hover:bg-page"
+            >
+              <LogOut size={16} className="text-muted" /> Sign out
+            </button>
+          </div>
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -243,7 +352,7 @@ function BellMenu() {
         <Bell size={19} />
         {unread ? (
           <span className="absolute right-1 top-1 grid min-w-[18px] place-items-center rounded-full bg-flag-red px-1 text-[10px] font-bold leading-[18px] text-white ring-2 ring-white">
-            {unread > 99 ? "99+" : unread}
+            {unread > 9 ? "9+" : unread}
           </span>
         ) : null}
       </button>
@@ -302,32 +411,6 @@ function BellMenu() {
   );
 }
 
-/** One box finds any order by order number, AWB, customer phone or name. */
-function GlobalSearch() {
-  const router = useRouter();
-  const [q, setQ] = useState("");
-  return (
-    <form
-      role="search"
-      className="relative min-w-0 flex-1 md:max-w-md"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const term = q.trim();
-        router.push(term ? `/orders?tab=ALL&q=${encodeURIComponent(term)}` : "/orders");
-      }}
-    >
-      <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Search AWB, order no. or phone"
-        aria-label="Search orders"
-        className="h-10 w-full rounded-xl border border-line bg-page pl-9 pr-3 text-sm text-ink placeholder:text-faint focus:border-brand-blue focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-blue/15"
-      />
-    </form>
-  );
-}
-
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -338,4 +421,10 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
       {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
     </div>
   );
+}
+
+/** Booking buttons belong to the shipping screens; the AI screens keep the header calm. */
+function OnShipping({ children }: { children: ReactNode }) {
+  const pathname = usePathname() ?? "";
+  return ["/orders", "/pickups", "/shipments"].some((p) => pathname.startsWith(p)) ? <>{children}</> : null;
 }

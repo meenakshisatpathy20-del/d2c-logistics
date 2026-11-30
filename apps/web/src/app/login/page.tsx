@@ -5,53 +5,47 @@ import { motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useRef, useState } from "react";
 import { login, type LoginStep, verifyCode } from "@/lib/api";
-import { BrandLogo, Logo, OUR_BRANDS } from "@/components/ui/logo";
+import { ParcelJourney } from "@/components/home/parcel-journey";
+import { Logo } from "@/components/ui/logo";
 import { Button, Field, inputClass } from "@/components/ui/primitives";
 
 const POINTS = [
-  { icon: Truck, title: "Every courier, one login", body: "Book, schedule pickups and track across all couriers." },
-  { icon: Bell, title: "Red flags before they hurt", body: "Missed pickups and stuck parcels are raised and escalated automatically." },
-  { icon: ShieldCheck, title: "Every step has an owner", body: "No more chasing on WhatsApp. Everyone sees who owns what." },
+  { icon: Truck, title: "Agents in your courier WhatsApp groups", body: "Triage files every message, Chaser holds couriers to their time, Proof checks every excuse." },
+  { icon: Bell, title: "One cause, a fix that is checked", body: "Stuck parcels become one incident; you approve the fix, the scans prove it worked." },
+  { icon: ShieldCheck, title: "Money first", body: "Nothing ships until the payment is really in your account, not a screenshot." },
 ];
 
 export default function LoginPage() {
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
-      <section className="relative hidden overflow-hidden bg-navy px-12 py-10 text-white lg:flex lg:flex-col">
-        <div aria-hidden className="absolute -right-32 -top-32 size-96 rounded-full bg-brand-orange/15 blur-3xl" />
-        <div aria-hidden className="absolute -bottom-40 -left-24 size-[28rem] rounded-full bg-brand-blue/35 blur-3xl" />
+      <section className="relative hidden overflow-hidden bg-[#1F4FD1] px-12 py-10 text-white lg:flex lg:flex-col">
+        <div aria-hidden className="absolute -right-28 -top-28 size-[26rem] rounded-full bg-brand-yellow" />
+        <div aria-hidden className="absolute -bottom-32 -left-24 size-80 rounded-full bg-brand-pink/50 blur-2xl" />
+        <svg aria-hidden className="absolute bottom-10 right-12" width="160" height="24" viewBox="0 0 160 24"><path d="M2 12 q10 -14 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0" fill="none" stroke="#FFD60A" strokeWidth="5" strokeLinecap="round" /></svg>
         <Logo onDark />
         <div className="relative mt-auto max-w-lg">
-          <p className="text-[13px] font-medium uppercase tracking-[0.18em] text-brand-yellow">
-            India&apos;s 1st Multi D2C Brand Retail Platform
+          <p className="inline-block rounded-full bg-brand-yellow px-3 py-1 text-[12px] font-bold uppercase tracking-[0.14em] text-navy">
+            AI agents for e-commerce shipping
           </p>
           <h1 className="mt-3 font-display text-[38px] font-bold leading-[1.12]">
-            Shipping you can <span className="text-brand-orange">see</span>, from booking to doorstep.
+            Every stuck shipment, <span className="text-brand-yellow">driven to done</span> by AI agents.
           </h1>
-          <ul className="mt-8 space-y-4">
+          <div className="mt-6 rounded-3xl bg-white/10 p-3 backdrop-blur-sm">
+            <ParcelJourney dark />
+          </div>
+          <ul className="mt-6 space-y-4">
             {POINTS.map(({ icon: Icon, title, body }) => (
               <li key={title} className="flex gap-3.5">
                 <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white/10">
-                  <Icon size={17} className="text-brand-orange" />
+                  <Icon size={17} className="text-brand-yellow" />
                 </span>
                 <span>
                   <span className="block text-[15px] font-semibold">{title}</span>
-                  <span className="mt-0.5 block text-[13.5px] text-white/65">{body}</span>
+                  <span className="mt-0.5 block text-[13.5px] text-white/80">{body}</span>
                 </span>
               </li>
             ))}
           </ul>
-        </div>
-        <div className="relative mt-10">
-          <p className="mb-3 text-xs font-medium uppercase tracking-[0.16em] text-white/55">Shipping for our brands</p>
-          <div className="grid grid-cols-4 gap-2.5">
-            {OUR_BRANDS.slice(0, 8).map((b) => (
-              <div key={b.slug} className="grid h-14 place-items-center rounded-xl bg-white px-3">
-                <BrandLogo slug={b.slug} name={b.name} className="max-h-10" />
-              </div>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-white/50">and every D2C brand on D2C Mall, 15+ lifestyle brands in all.</p>
         </div>
       </section>
 
@@ -100,7 +94,7 @@ function SignIn() {
     setError(null);
     try {
       await verifyCode(step.challengeId, value);
-      router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
+      router.replace(next && next.startsWith("/") && !next.startsWith("//") && next !== "/" ? next : "/");
     } catch (e) {
       setError((e as Error).message);
       setCode(Array(6).fill(""));
@@ -228,7 +222,7 @@ function SignIn() {
           Sign in with your mobile number
         </a>
       </p>
-      <p className="mt-2 text-center text-xs text-faint">A D2C Ecommerce India platform</p>
+      <p className="mt-2 text-center text-xs text-faint">D2C Ecommerce India · Logistics</p>
     </motion.div>
   );
 }

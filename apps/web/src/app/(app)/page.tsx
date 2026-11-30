@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { TodayView } from "./today-view";
+import { MissionControl } from "@/components/home/mission-control";
 
-export const metadata: Metadata = { title: "Today" };
+export const metadata: Metadata = { title: "Mission control" };
 
-export default function TodayPage() {
-  return <TodayView />;
+export default function HomePage() {
+  return <MissionControl />;
 }
