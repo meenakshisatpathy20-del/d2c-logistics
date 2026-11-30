@@ -22,13 +22,13 @@ const PARTY: Record<string, string> = { OURS: "Us", COURIER: "Courier", VENDOR: 
 const dot: Record<string, string> = { red: "bg-flag-red", amber: "bg-brand-amber", green: "bg-brand-green", blue: "bg-brand-blue", grey: "bg-faint" };
 const when = (at: string) => new Date(at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-const SAMPLE = `27/11/26, 11:41 am - Sakshi Shaw D2c: 375723939877
+const SAMPLE = `27/11/26, 11:41 am - Sakshi (D2C Logistics): 375723939877
 RSM
-27/11/26, 7:04 pm - Sakshi Shaw D2c: 375731260024 (RSM)
+27/11/26, 7:04 pm - Sakshi (D2C Logistics): 375731260024 (RSM)
 375731164629
 375731175458
 27/11/26, 7:05 pm - Haritha: Aligned for tomorrow 12 pm
-28/11/26, 2:34 pm - Sakshi Shaw D2c: @~Isha ~ kindly update on status of pickup
+28/11/26, 2:34 pm - Sakshi (D2C Logistics): @~Isha ~ kindly update on status of pickup
 Shipment is ready(AWB-375683391562)
 28/11/26, 5:46 pm - ~ Isha ~: 80200394713 - is it not yet marked rto getting it update soon`;
 
@@ -74,7 +74,7 @@ export function TriageView() {
           <CardHeader title="Read a chat" subtitle="WhatsApp: open the group → ⋮ → More → Export chat → Without media. Or copy messages from WhatsApp Web and paste." />
           <div className="space-y-4 p-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Whose group is this?" hint="Needed to open cases for AWBs not booked on EcomNext yet">
+              <Field label="Whose group is this?" hint="Needed to open cases for AWBs not booked on D2C Logistics yet">
                 <select className={inputClass} value={courier} onChange={(e) => setCourier(e.target.value)}>
                   <option value="">Not one courier</option>
                   {couriers.map((c) => (
@@ -116,7 +116,7 @@ export function TriageView() {
             <CardHeader title="What the agent did" subtitle={result.summary} />
             {result.unmatched.length ? (
               <div className="border-b border-line bg-brand-amber-soft/40 px-5 py-3 text-[13px] text-ink-2">
-                <b className="text-ink">Not on EcomNext yet:</b> {result.unmatched.join(", ")}. Still booked elsewhere (Velocity or the courier&apos;s panel); they are chased on the courier&apos;s case.
+                <b className="text-ink">Not on D2C Logistics yet:</b> {result.unmatched.join(", ")}. Still booked elsewhere (another panel or the courier&apos;s own); they are chased on the courier&apos;s case.
               </div>
             ) : null}
             <ul className="divide-y divide-line">
@@ -151,7 +151,7 @@ export function TriageView() {
 
       <aside className="space-y-4">
         <Card className="p-5">
-          <p className="text-[12px] font-semibold uppercase tracking-wide text-faint">Resolve Hub ledger</p>
+          <p className="text-[12px] font-semibold uppercase tracking-wide text-faint">Live room ledger</p>
           <div className="mt-3 grid grid-cols-3 gap-2">
             {(
               [

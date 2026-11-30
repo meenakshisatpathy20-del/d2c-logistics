@@ -379,7 +379,7 @@ function WarehouseForm({ existing, onDone }: { existing?: WarehouseFull; onDone:
       }}
     >
       {!existing ? (
-        <Field label="Code" hint="Same as the Velocity warehouse ID">
+        <Field label="Code" hint="The warehouse ID you already use">
           <input className={inputClass} value={f.code} onChange={set("code")} maxLength={12} />
         </Field>
       ) : null}

@@ -509,7 +509,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                   <span className="font-semibold text-ink">Advance paid online</span>
                   {value > 0 && advance > 0 ? ` · ${formatINR(advance)} paid at checkout, courier collects ${formatINR(collect)}` : " · ₹49 below ₹1,000, ₹99 from ₹1,000"}
                   <span className="mt-0.5 block text-xs text-muted">
-                    Same rule as D2C Mall. Kept if the customer refuses at the door; it covers two-way shipping. It must show in our payment records before the order ships.
+                    Same rule as our checkout. Kept if the customer refuses at the door; it covers two-way shipping. It must show in our payment records before the order ships.
                   </span>
                 </span>
               </label>
@@ -734,7 +734,7 @@ function BulkUpload({ warehouses }: { warehouses: Warehouse[] }) {
             <UploadCloud size={21} />
           </span>
           <span className="text-[15px] font-semibold text-ink">Drop a CSV or tap to choose</span>
-          <span className="max-w-sm text-[13px] text-muted">Same columns as our Velocity sheet. Every row is checked before anything books.</span>
+          <span className="max-w-sm text-[13px] text-muted">Standard bulk order columns. Every row is checked before anything books.</span>
           <input
             type="file"
             accept=".csv,text/csv"

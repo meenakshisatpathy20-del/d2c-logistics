@@ -132,7 +132,11 @@ export function OrderDetailView({ id }: { id: string }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canShip && !live && o.status !== "CANCELLED" ? (
+          {canShip && !live && o.status !== "CANCELLED" && ["PENDING", "MISMATCH", "REFUNDED"].includes(o.payment.check ?? "") ? (
+            <span className="inline-flex h-10 items-center gap-2 rounded-full bg-flag-red-soft px-4 text-sm font-semibold text-flag-red" title={o.payment.checkNote ?? undefined}>
+              Payment held: ships by itself once the money is in
+            </span>
+          ) : canShip && !live && o.status !== "CANCELLED" ? (
             <Button onClick={ship} disabled={shipping}>
               {shipping ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Ship with best courier
             </Button>

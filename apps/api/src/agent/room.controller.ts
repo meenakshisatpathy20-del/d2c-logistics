@@ -4,6 +4,8 @@ import { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Public } from '../auth/public.decorator.js';
 import { Roles } from '../auth/roles.decorator.js';
+import { IncidentsService } from '../incidents/incidents.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { RoomService } from './room.service.js';
 import { TriageService } from './triage.service.js';
 
@@ -28,6 +30,8 @@ export class RoomController {
   constructor(
     private readonly room: RoomService,
     private readonly triage: TriageService,
+    private readonly incidents: IncidentsService,
+    private readonly prisma: PrismaService,
   ) {}
 
   @Get()
@@ -41,6 +45,39 @@ export class RoomController {
   outbox(@Headers('x-agent-token') token?: string) {
     if (!tokenOk(token)) throw new UnauthorizedException();
     return this.room.outbox();
+  }
+
+  @Get('stats')
+  stats() {
+    return this.room.stats();
+  }
+
+  /**
+   * One click for a first look: a short courier conversation goes through the
+   * real agents (demo couriers only). Nothing about the agents' answers is staged.
+   */
+  @Roles('ADMIN', 'OPS')
+  @Post('demo-chat')
+  @HttpCode(200)
+  async demoChat() {
+    if (process.env.DEMO_SCENARIOS === 'off') throw new BadRequestException('Demo scenarios are off');
+    let s = await this.prisma.shipment.findFirst({ where: { courierCode: 'XPRESSBEES', status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, courier: { mode: 'DEMO' } }, orderBy: { createdAt: 'desc' } });
+    if (!s) {
+      await this.incidents.demoScenario();
+      s = await this.prisma.shipment.findFirst({ where: { courierCode: 'XPRESSBEES', status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } }, orderBy: { createdAt: 'desc' } });
+    }
+    if (!s) throw new BadRequestException('No Xpressbees parcel waiting for pickup');
+    const lines: Array<[string, string]> = [
+      ['Sakshi (D2C Logistics)', `@Ravi kindly update on status of pickup, shipment is ready (AWB ${s.awb})`],
+      ['Ravi N.', 'pickup attempted, warehouse band tha'],
+      ['Ravi N.', 'checking'],
+      ['Ravi N.', 'kal 11 baje tak ho jayega'],
+    ];
+    const t0 = Date.now();
+    for (const [i, [sender, text]] of lines.entries()) {
+      await this.triage.groupMessage({ courierCode: 'XPRESSBEES', sender, text }, new Date(t0 + i * 1000), 'PANEL');
+    }
+    return { ok: true, awb: s.awb };
   }
 
   @Get('photos/:id')

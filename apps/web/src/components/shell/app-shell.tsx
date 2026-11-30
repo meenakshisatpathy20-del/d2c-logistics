@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import {
+  Zap,
   Bell,
   Bot,
   Calculator,
@@ -34,6 +35,7 @@ type Counts = Partial<Record<string, number>>;
 
 const NAV = [
   { href: "/", label: "Home", icon: House },
+  { href: "/ai", label: "AI team", icon: Zap },
   { href: "/orders", label: "Orders", icon: Package, count: (c: Counts) => c.NEW, tone: "orange" },
   { href: "/pickups", label: "Pickups", icon: Truck },
   { href: "/agent", label: "Ops agent", icon: Bot },

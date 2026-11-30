@@ -91,7 +91,7 @@ model Warehouse {
   id            String   @id @default(cuid())
   brandId       String
   brand         Brand    @relation(fields: [brandId], references: [id])
-  code          String // e.g. WHFQFV, same IDs as the Velocity sheet
+  code          String // e.g. WHFQFV, the warehouse ID the brand already uses
   name          String // e.g. Star India
   address       String
   city          String
@@ -614,7 +614,7 @@ model ChatMessage {
   issueType   String?
   promiseAt   DateTime?
   flagIds     String[]
-  unmatched   String[] // AWBs not on EcomNext (still booked elsewhere)
+  unmatched   String[] // AWBs not on D2C Logistics (still booked elsewhere)
   readBy      String // RULES or AI
   hash        String
   // Resolve Hub room: agents post here too. toGroup = it goes out to the WhatsApp group.

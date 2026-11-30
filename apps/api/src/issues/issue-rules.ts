@@ -12,7 +12,7 @@ export type Scope = 'pickup' | 'order' | 'courier';
 
 /**
  * Problems a person can raise by hand (red flags raise the rest by themselves).
- * Taken from our own Velocity chats and the problems Indian D2C brands most
+ * Taken from our own courier chats and the problems Indian D2C brands most
  * often escalate to couriers and aggregators.
  */
 export const RAISED: Record<string, { label: string; group: Group; scope: Scope }> = {

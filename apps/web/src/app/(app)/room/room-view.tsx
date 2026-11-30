@@ -6,17 +6,18 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { ParcelJourney } from "@/components/home/parcel-journey";
 import { Badge } from "@/components/ui/primitives";
-import { getRoom, getRooms, postToRoom, type RoomMessage, roomPhotoUrl } from "@/lib/api";
+import { getRoom, getRooms, playDemoChat, postToRoom, type RoomMessage, roomPhotoUrl } from "@/lib/api";
 import { shrinkPhoto } from "@/lib/photo";
 import { useLive } from "@/lib/use-live";
 
 const AGENT: Record<string, { name: string; ring: string; chip: string }> = {
-  TRIAGE: { name: "Triage", ring: "border-brand-blue", chip: "bg-brand-blue-soft text-brand-blue" },
-  CHASER: { name: "Chaser", ring: "border-brand-orange", chip: "bg-brand-orange-soft text-brand-orange-dark" },
-  PROOF: { name: "Proof", ring: "border-brand-green", chip: "bg-brand-green-soft text-[#0e6e05]" },
-  PAYMENT: { name: "Payment", ring: "border-navy", chip: "bg-page text-navy" },
-  CLOCK: { name: "Watch clock", ring: "border-flag-red", chip: "bg-flag-red-soft text-flag-red" },
+  TRIAGE: { name: "Triage", ring: "border-brand-orange", chip: "bg-brand-orange text-white" },
+  CHASER: { name: "Chaser", ring: "border-brand-pink", chip: "bg-brand-pink text-white" },
+  PROOF: { name: "Proof", ring: "border-navy", chip: "bg-navy text-white" },
+  PAYMENT: { name: "Payment", ring: "border-brand-yellow", chip: "bg-brand-yellow text-navy" },
+  CLOCK: { name: "Chaser · reminder", ring: "border-brand-pink", chip: "bg-brand-pink-soft text-brand-pink" },
 };
 const CONF: Record<string, { label: string; tone: "green" | "amber" | "grey" }> = {
   HIGH: { label: "Confidence: High", tone: "green" },
@@ -56,7 +57,7 @@ function Bubble({ m }: { m: RoomMessage }) {
   const ours = m.party === "OURS";
   return (
     <div className={clsx("flex", ours ? "justify-end" : "justify-start")}>
-      <div className={clsx("max-w-[70%] px-3.5 py-2 shadow-[0_2px_6px_rgba(16,24,40,0.08)]", ours ? "rounded-2xl rounded-br-md bg-[#D9FDD3]" : "rounded-2xl rounded-bl-md bg-white")}>
+      <div className={clsx("max-w-[85%] px-3.5 py-2 sm:max-w-[70%] shadow-[0_2px_6px_rgba(16,24,40,0.08)]", ours ? "rounded-2xl rounded-br-md bg-[#D9FDD3]" : "rounded-2xl rounded-bl-md bg-white")}>
         <p className={clsx("text-[12px] font-semibold", ours ? "text-[#0e6e05]" : "text-brand-orange-dark")}>{m.sender}</p>
         {m.photoId ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -72,7 +73,7 @@ function Bubble({ m }: { m: RoomMessage }) {
 export function RoomView() {
   const params = useSearchParams();
   const router = useRouter();
-  const { data: list } = useLive(getRooms, 15_000);
+  const { data: list } = useLive(getRooms, 5_000);
   const code = (params.get("c") ?? "XPRESSBEES").toUpperCase();
   const load = useCallback(() => getRoom(code), [code]);
   const { data: feed, refresh } = useLive(load, 4_000);
@@ -83,7 +84,7 @@ export function RoomView() {
   const [err, setErr] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const room = list?.rooms.find((r) => r.code === code);
-  const people = [...(feed?.contacts ?? []).map((c) => c.name.replace(/\s*\(demo\)$/, "")), "Sakshi Shaw D2c"];
+  const people = [...(feed?.contacts ?? []).map((c) => c.name.replace(/\s*\(demo\)$/, "")), "Sakshi (D2C Logistics)"];
   const who = sender || people[0] || "Courier";
 
   useEffect(() => {
@@ -114,7 +115,16 @@ export function RoomView() {
 
   return (
     <div className="grid gap-4 xl:grid-cols-[240px_minmax(0,1fr)_300px]">
-      <aside className="rounded-3xl border border-line bg-white p-3 shadow-[0_4px_14px_rgba(16,24,40,0.05)]">
+      {/* Phone and tablet: the groups as chips above the chat. */}
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:hidden">
+        {(list?.rooms ?? []).map((r) => (
+          <button key={r.code} onClick={() => router.replace(`/room?c=${r.code}`)} className={clsx("shrink-0 rounded-full px-3 py-1.5 text-[13px] font-semibold", r.code === code ? "bg-[#0F7A45] text-white" : "bg-white text-ink-2 ring-1 ring-line")}>
+            {r.name}
+            {r.openCases ? <span className="ml-1 opacity-80">· {r.openCases}</span> : null}
+          </button>
+        ))}
+      </div>
+      <aside className="hidden rounded-3xl border border-line bg-white p-3 shadow-[0_4px_14px_rgba(16,24,40,0.05)] xl:block">
         <p className="px-2 pb-2 text-[12px] font-semibold uppercase tracking-wide text-faint">Courier groups</p>
         <ul className="space-y-0.5">
           {(list?.rooms ?? []).map((r) => (
@@ -131,11 +141,11 @@ export function RoomView() {
         </ul>
       </aside>
 
-      <motion.section initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} className="flex h-[calc(100vh-7rem)] min-h-[560px] flex-col overflow-hidden rounded-3xl border border-line shadow-[0_10px_30px_rgba(16,24,40,0.08)]">
+      <motion.section initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} className="flex h-[calc(100vh-7rem)] min-h-[560px] min-w-0 flex-col overflow-hidden rounded-3xl border border-line shadow-[0_10px_30px_rgba(16,24,40,0.08)]">
         <header className="flex items-center gap-3 bg-gradient-to-r from-[#0F7A45] to-[#128C7E] px-5 py-3.5 text-white">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[16px] font-semibold">EcomNext × {room?.name ?? code}</h1>
-            <p className="truncate text-[12px] text-white/80">Courier WhatsApp group · our team, the courier and the EcomNext AI agents</p>
+            <h1 className="truncate text-[16px] font-semibold">D2C × {room?.name ?? code}</h1>
+            <p className="truncate text-[12px] text-white/80">Courier WhatsApp group · our team, the courier and the D2C Logistics agents</p>
           </div>
           {feed?.bridge ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[12px] font-semibold">
@@ -149,7 +159,33 @@ export function RoomView() {
           )}
         </header>
         <div className="flex-1 space-y-3 overflow-y-auto bg-[#EFE7DC] bg-[radial-gradient(rgba(16,24,40,0.05)_1px,transparent_1px)] [background-size:18px_18px] px-4 py-5">
-          {feed && !feed.messages.length ? <p className="mt-10 text-center text-[13px] text-ink-2">No messages yet. Post as the courier or as our team below.</p> : null}
+          {feed && !feed.messages.length ? (
+            <div className="mx-auto mt-6 max-w-xl rounded-3xl bg-white/95 p-6 text-center shadow-[0_6px_20px_rgba(16,24,40,0.08)]">
+              <ParcelJourney />
+              <p className="mt-3 font-display text-[17px] font-bold text-navy">Watch the agents work</p>
+              <p className="mt-1.5 text-[13px] text-ink-2">Play a short courier chat through the real agents, or post below as the courier or as our team.</p>
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setErr(null);
+                  try {
+                    await playDemoChat();
+                    await refresh();
+                  } catch (x) {
+                    setErr((x as Error).message);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="mt-4 rounded-full bg-[#0F7A45] px-5 py-2 text-[13.5px] font-semibold text-white shadow-sm disabled:opacity-60"
+              >
+                {busy ? "Playing…" : "Play the demo chat"}
+              </motion.button>
+            </div>
+          ) : null}
           <AnimatePresence initial={false}>
             {(feed?.messages ?? []).map((m) => (
               <motion.div
@@ -212,7 +248,7 @@ export function RoomView() {
         </form>
       </motion.section>
 
-      <aside className="space-y-4">
+      <aside className="min-w-0 space-y-4">
         <div className="rounded-3xl border border-line bg-white p-4 shadow-[0_4px_14px_rgba(16,24,40,0.05)]">
           <p className="text-[12px] font-semibold uppercase tracking-wide text-faint">Open cases · {room?.name ?? code}</p>
           <ul className="mt-2 space-y-2">
@@ -245,6 +281,17 @@ export function RoomView() {
             {feed && !feed.incidents.length ? <li className="text-[13px] text-muted">None open.</li> : null}
           </ul>
         </div>
+        {feed && !feed.bridge ? (
+          <div className="rounded-3xl border border-[#0F7A45]/25 bg-[#EEF8F1] p-4 text-[12.5px] text-ink-2 shadow-[0_4px_14px_rgba(16,24,40,0.05)]">
+            <p className="text-[12px] font-semibold uppercase tracking-wide text-[#0F7A45]">Connect WhatsApp</p>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-4">
+              <li>Add a spare company number to each courier group, named like “D2C × {room?.name ?? "Xpressbees"}”.</li>
+              <li>On a laptop, open the <b>bridge</b> folder of the code and run <b>start.cmd</b>.</li>
+              <li>Scan the QR with that phone: WhatsApp → Linked devices.</li>
+            </ol>
+            <p className="mt-2">This room then shows <b>Live WhatsApp</b> and the agents reply in the real group. Until then, post from the panel below.</p>
+          </div>
+        ) : null}
         <div className="rounded-3xl border border-line bg-white p-4 shadow-[0_4px_14px_rgba(16,24,40,0.05)] text-[12.5px] text-ink-2">
           <p className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">
             <ShieldCheck size={14} /> Guardrails

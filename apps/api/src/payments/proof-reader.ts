@@ -1,13 +1,12 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
+import { aiJson, aiOn, imageOf } from '../agent/ai.js';
 
 /**
  * Reads a payment screenshot a customer sends ("I paid, see"). The AI model only
  * copies what is written on it; whether we were paid is decided by the payment
  * ledger, never by the picture. That is the point: a screenshot shows money
  * leaving the customer, not money reaching us, and not that it stayed.
- * Off unless ANTHROPIC_API_KEY and AGENT_MODEL are set.
+ * Off unless an AI key is set (see agent/ai.ts).
  */
 const ProofSchema = z.object({
   utr: z.string().nullable().describe('UTR / UPI reference / transaction ID, digits and letters only'),
@@ -19,27 +18,8 @@ const ProofSchema = z.object({
 });
 export type ProofRead = z.infer<typeof ProofSchema>;
 
-let client: Anthropic | null = null;
-
 export async function readProof(dataUrl: string): Promise<ProofRead | null> {
-  if (!process.env.ANTHROPIC_API_KEY || !process.env.AGENT_MODEL) return null;
-  const m = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/.exec(dataUrl);
-  if (!m) return null;
-  client ??= new Anthropic();
-  const res = await client.messages.parse({
-    model: process.env.AGENT_MODEL,
-    max_tokens: 1024,
-    system: 'You copy the details from an Indian UPI or bank payment screenshot exactly as shown. Do not guess; use null when a field is not visible.',
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: m[1] as 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif', data: m[2] } },
-          { type: 'text', text: 'Read this payment screenshot.' },
-        ],
-      },
-    ],
-    output_config: { format: zodOutputFormat(ProofSchema) },
-  });
-  return res.parsed_output ?? null;
+  const image = imageOf(dataUrl);
+  if (!aiOn() || !image) return null;
+  return aiJson(ProofSchema, { system: 'You copy the details from an Indian UPI or bank payment screenshot exactly as shown. Do not guess; use null when a field is not visible.', text: 'Read this payment screenshot.', image }, 1024);
 }

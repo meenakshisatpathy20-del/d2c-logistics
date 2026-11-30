@@ -291,7 +291,7 @@ export class WatchdogService {
         const note = `Also: ${WATCHDOG[r.type]?.label ?? r.title}`;
         if (!other.events.some((e) => e.body.startsWith(note))) {
           await this.prisma.issueEvent.create({
-            data: { flagId: other.id, kind: 'SYSTEM', actorName: 'EcomNext', actorParty: 'SYSTEM', body: `${note} (${r.title.toLowerCase()}).`, createdAt: now },
+            data: { flagId: other.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `${note} (${r.title.toLowerCase()}).`, createdAt: now },
           });
           if (r.severity === 'CRITICAL' && other.severity !== 'CRITICAL') await this.prisma.redFlag.update({ where: { id: other.id }, data: { severity: 'CRITICAL' } });
         }
@@ -329,7 +329,7 @@ export class WatchdogService {
       const result = await outcome(f);
       await this.prisma.redFlag.update({ where: { id: f.id }, data: { resolvedAt: now, outcome: result, waitingOn: null } });
       await this.prisma.issueEvent.create({
-        data: { flagId: f.id, kind: 'RESOLVED', actorName: 'EcomNext', actorParty: 'SYSTEM', body: `Closed by itself: ${result}.`, createdAt: now },
+        data: { flagId: f.id, kind: 'RESOLVED', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `Closed by itself: ${result}.`, createdAt: now },
       });
     }
   }

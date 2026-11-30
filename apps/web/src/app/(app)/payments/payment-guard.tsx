@@ -238,7 +238,7 @@ export function PaymentGuardPanel() {
           </div>
         ) : (
           <div className="mt-3">
-            <textarea value={accounts} onChange={(e) => setAccounts(e.target.value)} rows={3} className={clsx(inputClass, "h-auto py-2 text-[13px]")} placeholder="one per line, e.g. d2cecommerce@icici" />
+            <textarea value={accounts} onChange={(e) => setAccounts(e.target.value)} rows={3} className={clsx(inputClass, "h-auto py-2 text-[13px]")} placeholder="one per line, e.g. yourbrand@icici" />
             <div className="mt-2 flex gap-2">
               <Button
                 size="sm"

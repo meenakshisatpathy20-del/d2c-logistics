@@ -134,6 +134,17 @@ export class RoomService {
     if (d.reading.kind === 'CLAIM') {
       const wh = flag.pickup?.warehouse ?? flag.shipment?.order.pickupWarehouse;
       if (!wh) return;
+      // The courier's own scan beats any excuse: a parcel it already picked up was not refused at the door.
+      const picked = d.refs.length
+        ? await this.prisma.shipment.findFirst({ where: { brandId: d.brandId, awb: { in: d.refs }, status: { notIn: ['BOOKED', 'PICKUP_SCHEDULED', 'CANCELLED'] } }, include: { events: { where: { status: 'PICKED_UP' }, orderBy: { occurredAt: 'asc' }, take: 1 } } })
+        : null;
+      if (picked) {
+        const scan = picked.events[0]?.occurredAt;
+        const why = `Your own scan shows AWB ${picked.awb} picked up${scan ? ` at ${clock(scan)}` : ''}; it is ${picked.status.replace(/_/g, ' ').toLowerCase()} now.`;
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Claim rejected (confidence high): ${why}`, createdAt: d.now } });
+        await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, claim not accepted. ${why} Please check which AWB you mean.`, d.body), { toGroup: true, reason: `The courier's tracking scan is proof the parcel left the vendor. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
       const ph = d.photoId ? await this.prisma.chatPhoto.findUnique({ where: { id: d.photoId } }) : null;
       const seen = ph ? await llmPhoto(`data:${ph.mime};base64,${Buffer.from(ph.data).toString('base64')}`).catch((e) => (this.log.warn(`Photo read failed: ${(e as Error).message}`), null)) : null;
       const v = proofVerdict({ claimAt: d.sentAt, takenAt: ph?.takenAt ?? null, hasPhoto: !!ph, shows: (seen?.shows as Shows) ?? null, seen: seen?.seen ?? null, vendor: wh.name, hours: wh });
@@ -176,7 +187,7 @@ export class RoomService {
     } else if (d.reading.kind === 'PROMISE') {
       say = `@${name}, please give a time and the executive's name.`;
       reason = 'A promise without a time cannot be held to.';
-    } else if (flag.waitingOn === 'OURS') {
+    } else if (flag.waitingOn === 'OURS' && /\?/.test(d.body)) {
       await this.post(d.brandId, d.courier.code, 'CHASER', `${d.sender} asked us something. Our team answers here; I keep the clock on it.`, { flagIds: [flag.id], at: next });
       return;
     } else {
@@ -281,13 +292,28 @@ export class RoomService {
     };
   }
 
+  /** What the agents did today, for Home: proof that the work happens without anyone nudging. */
+  async stats(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const since = new Date(now.getTime() - 24 * HOUR);
+    const [read, said, rejected, promises, open, resolved] = await Promise.all([
+      this.prisma.chatMessage.count({ where: { brandId, party: { not: 'AGENT' }, createdAt: { gte: since } } }),
+      this.prisma.chatMessage.count({ where: { brandId, party: 'AGENT', toGroup: true, createdAt: { gte: since } } }),
+      this.prisma.issueEvent.count({ where: { flag: { brandId }, actorName: 'Proof agent', body: { startsWith: 'Claim rejected' }, createdAt: { gte: since } } }),
+      this.prisma.redFlag.count({ where: { brandId, resolvedAt: null, promiseAt: { gt: now } } }),
+      this.prisma.incident.count({ where: { brandId, status: { in: ['OPEN', 'VERIFYING'] } } }),
+      this.prisma.incident.count({ where: { brandId, status: 'RESOLVED', resolvedAt: { gte: since } } }),
+    ]);
+    return { bridge: this.bridgeOn(), read, said, rejected, promises, incidentsOpen: open, incidentsResolved: resolved };
+  }
+
   /** The bridge asks what to say in the groups; each message is handed out once. */
   async outbox() {
     this.bridgeSeenAt = Date.now();
     const brandId = await this.brands.currentBrandId();
     const pending = await this.prisma.chatMessage.findMany({ where: { brandId, outbox: { in: ['PENDING', 'PANEL'] }, toGroup: true, sentAt: { gte: new Date(Date.now() - 2 * HOUR) } }, orderBy: { sentAt: 'asc' }, take: 20 });
     if (pending.length) await this.prisma.chatMessage.updateMany({ where: { id: { in: pending.map((p) => p.id) } }, data: { outbox: 'SENT' } });
-    return pending.map((p) => ({ id: p.id, courierCode: p.courierCode, text: `${AGENT_LABEL[(p.agent ?? 'CHASER') as AgentName]} (EcomNext AI): ${p.body}` }));
+    return pending.map((p) => ({ id: p.id, courierCode: p.courierCode, text: `${AGENT_LABEL[(p.agent ?? 'CHASER') as AgentName]} (D2C Logistics): ${p.body}` }));
   }
 
   /** Used by the incident engine to say what it found, in the courier's room. */

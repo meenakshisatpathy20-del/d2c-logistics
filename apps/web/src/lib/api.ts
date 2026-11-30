@@ -752,7 +752,7 @@ export const checkPaymentProof = (b: { orderNumber: string; dataUrl?: string; ut
   request<ProofCheck>("/api/payments/proof", { method: "POST", body: JSON.stringify(b) });
 export const setPayees = (payees: string[]) => request<{ payees: string[] }>("/api/payments/accounts", { method: "PUT", body: JSON.stringify({ payees }) });
 
-// ---------- Resolve Hub: courier groups and agents ----------
+// ---------- Live room: courier groups and agents ----------
 
 export type RoomSummary = { code: string; name: string; messages: number; openCases: number; last: { sender: string; body: string; at: string } | null };
 export const getRooms = () => request<{ bridge: boolean; rooms: RoomSummary[] }>("/api/room");
@@ -814,3 +814,6 @@ export const getIncident = (id: string) => request<IncidentDetail>(`/api/inciden
 export const approveIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/approve`, { method: "POST" });
 export const demoIncident = () => request<{ parcels: number; incidentId: string | null }>("/api/incidents/demo/scenario", { method: "POST" });
 export const demoScans = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/demo-scans`, { method: "POST" });
+export type AgentsToday = { bridge: boolean; read: number; said: number; rejected: number; promises: number; incidentsOpen: number; incidentsResolved: number };
+export const getAgentsToday = () => request<AgentsToday>("/api/room/stats");
+export const playDemoChat = () => request<{ ok: boolean; awb: string }>("/api/room/demo-chat", { method: "POST" });

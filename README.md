@@ -1,14 +1,14 @@
-# EcomNext AI
+# D2C Logistics
 
-**AI agents that sit in your courier WhatsApp groups and do the chasing, proving and money checks, so every stuck shipment is driven to done.**
+**Book, ship and track every order, with AI agents that do the follow-up: they chase couriers in WhatsApp, check excuses and payments, find the one cause behind many stuck parcels, and close a case only when the data proves it.**
 
-Built for **KartAI × Code to Cart** (AI × E-commerce). Team: Meenakshi Satpathy.
+Built and used by the D2C Ecommerce India team. Product owner: Meenakshi Satpathy.
 
 ## The problem
 
 Indian D2C brands coordinate couriers in WhatsApp groups: AWB lists typed by hand, “gentle reminder” for days, “aligned for tomorrow” that nobody holds anyone to, “warehouse closed” excuses nobody checks, and “payment done” screenshots nobody verifies. Our own parcels sat 6 to 10 days unpicked; one order paid to a wrong QR, refunded the same day, still shipped.
 
-## What EcomNext AI does
+## What the AI agents do
 
 | Agent | Job | Where you see it |
 | --- | --- | --- |
@@ -30,17 +30,16 @@ Indian D2C brands coordinate couriers in WhatsApp groups: AWB lists typed by han
 
 Live WhatsApp: run the bridge in `bridge/` with a spare company number (see `bridge/README.md`); without it the room shows **Simulated group** and messages are posted from the in-app panel.
 
-## Built during the buildathon (28–29 Nov 2026)
+## How it was built
 
 The commit history shows what was built when.
 
 | When | What |
 | --- | --- |
-| Before 28 Nov | The EcomNext shipping platform: booking across 8 couriers, labels, pickups, tracking, issues with owners and promises, reminders and escalation, courier and vendor apps, courier scorecards |
-| 28 Nov | Triage agent and its ledger; Payment agent; walkthrough fixes; loopholes closed (no stalling the chase, no partial payment passing as full) |
-| 29 Nov | Resolve Hub room with the agents in the courier group; Chaser replies; Proof agent with photo checks; Incidents with ranked cause and checked fix; WhatsApp bridge |
-
-AI tools were used while building, as the rules allow.
+| 14–27 Nov 2026 | The shipping platform: booking across 8 couriers, labels, pickups, tracking, issues with owners and promises, reminders and escalation, courier and vendor apps, courier scorecards |
+| 26–27 Nov | Triage agent (reads courier WhatsApp chats) and Payment check (nothing ships unpaid) |
+| 28 Nov | Walkthrough fixes; loopholes closed (no stalling the chase, no partial payment passing as full) |
+| 29 Nov | Resolve Hub with the agents in the courier group; Chaser replies; Proof agent with photo checks; incidents with a ranked cause and a checked fix; WhatsApp bridge; AI team page; free Gemini AI option; Azure deploy; stable end-to-end tests |
 
 ## What is here
 
@@ -54,6 +53,10 @@ AI tools were used while building, as the rules allow.
 ## Couriers
 
 Delhivery, Ekart, Shadowfax, Blue Dart, Xpressbees, Amazon Shipping, Blitz and Pikndel run in **demo mode**: realistic rates, AWB numbers and tracking, with no outside calls. The recommended courier is the cheapest one with reliable pickups (85%+ on time). Demo rates are illustrative, not real contracted rates. Switching a courier to live replaces its adapter; nothing else changes.
+
+## AI model
+
+The agents use a free Google Gemini key (`GEMINI_API_KEY`, from aistudio.google.com; model `gemini-2.5-flash`, or set `GEMINI_MODEL`), or an Anthropic key (`ANTHROPIC_API_KEY` + `AGENT_MODEL`). Without a key every agent still runs on its rules; only the AI reading of photos and screenshots and the written replies are off.
 
 ## Run locally
 
@@ -122,7 +125,7 @@ Everyone can change their password in Settings; an admin can reset a forgotten o
   AWB is found, asks become cases waiting on the courier, "aligned for tomorrow"
   or "by 4 pm" becomes a promise the chaser holds them to, "warehouse closed" is
   checked against vendor hours, money and "business on hold" open their own
-  cases. AWBs still booked outside EcomNext are listed on the courier's case.
+  cases. AWBs still booked outside D2C Logistics are listed on the courier's case.
 - The same chat pasted twice is never filed twice. Every message read is kept in
   the Resolve Hub ledger.
 - Live groups: a WhatsApp/Telegram bridge posts each message to

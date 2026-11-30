@@ -66,7 +66,7 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     await request(app.getHttpServer()).get('/api/room/bridge/outbox').expect(401);
     const first = await request(app.getHttpServer()).get('/api/room/bridge/outbox').set('x-agent-token', TOKEN).expect(200);
     expect(first.body.length).toBeGreaterThan(0);
-    expect(first.body[0].text).toMatch(/EcomNext AI/);
+    expect(first.body[0].text).toMatch(/D2C Logistics/);
     const again = await request(app.getHttpServer()).get('/api/room/bridge/outbox').set('x-agent-token', TOKEN).expect(200);
     expect(again.body.map((m: { id: string }) => m.id)).not.toContain(first.body[0].id);
   });
@@ -102,5 +102,12 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     const inc = (await founder.get(`/api/incidents/${r.body.incidentId}`).expect(200)).body;
     expect(inc.status).toBe('ESCALATED');
     expect(inc.result).toMatch(/still not scanned/);
+  });
+  it('one click plays a demo chat through the real agents', async () => {
+    const r = await founder.post('/api/room/demo-chat').expect(200);
+    expect(r.body.awb).toBeTruthy();
+    const feed = (await founder.get('/api/room/XPRESSBEES').expect(200)).body;
+    const agents = feed.messages.filter((m: { party: string }) => m.party === 'AGENT').map((m: { agent: string }) => m.agent);
+    expect(agents).toEqual(expect.arrayContaining(['TRIAGE', 'CHASER', 'PROOF']));
   });
 });

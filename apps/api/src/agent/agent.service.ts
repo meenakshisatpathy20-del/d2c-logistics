@@ -25,7 +25,7 @@ export const SUMMARY_HOUR = 19;
 const BOOK_CAP = 50;
 const CHASE_CAP = 40;
 
-export const AGENT_NAME = 'EcomNext Agent';
+export const AGENT_NAME = 'D2C Agent';
 export const AskSchema = z.object({ text: z.string().trim().min(1, 'Type what you need').max(1000) });
 export const InboundSchema = z.object({ phone: z.string().trim().min(10).max(16), text: z.string().trim().min(1).max(2000) });
 

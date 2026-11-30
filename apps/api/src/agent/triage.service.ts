@@ -179,16 +179,16 @@ export class TriageService {
           did.push(`${res.created ? 'Opened' : 'Updated'} ${RAISED[type]?.label.toLowerCase() ?? 'case'} for #${s.order.orderNumber} (${s.courier.name})`);
         }
         if (unmatched.length && courier && (party === 'OURS' || r.kind !== 'INFO')) {
-          // AWBs still booked outside EcomNext (Velocity, the courier's own panel): one case per courier and problem, with the list.
+          // AWBs still booked outside D2C Logistics (another panel or the courier's own): one case per courier and problem, with the list.
           const res = await this.fileOnCourier(brandId, courier, r.type && RAISED[r.type] ? r.type : 'PICKUP_PENDING', l, r, party, unmatched, me, now);
           if (res) {
             (res.created ? opened : updated).add(res.id);
             flagIds.push(res.id);
             href ??= `/issues/${res.id}`;
-            did.push(`${plural(unmatched.length, 'AWB')} not on EcomNext: ${res.created ? 'opened' : 'added to'} the ${courier.name} case`);
+            did.push(`${plural(unmatched.length, 'AWB')} not on D2C Logistics: ${res.created ? 'opened' : 'added to'} the ${courier.name} case`);
           }
         } else if (unmatched.length) {
-          did.push(`${plural(unmatched.length, 'AWB')} not on EcomNext${courier ? '' : '. Pick the courier for this chat to open a case for them'}`);
+          did.push(`${plural(unmatched.length, 'AWB')} not on D2C Logistics${courier ? '' : '. Pick the courier for this chat to open a case for them'}`);
         }
         unmatched.forEach((u) => unmatchedAll.add(u));
       } else if ((r.kind === 'MONEY' || r.kind === 'BLOCKED') && courier && r.type) {
@@ -247,7 +247,7 @@ export class TriageService {
     }
 
     const fresh = lines.length - skipped;
-    const summary = `Read ${plural(fresh, 'message')}${skipped ? ` (${skipped} already read before)` : ''}${courier ? ` from the ${courier.name} chat` : ''}: opened ${plural(opened.size, 'case')}, updated ${updated.size}, logged ${plural(promises, 'promise')}.${unmatchedAll.size ? ` ${plural(unmatchedAll.size, 'AWB')} are not on EcomNext yet.` : ''}`;
+    const summary = `Read ${plural(fresh, 'message')}${skipped ? ` (${skipped} already read before)` : ''}${courier ? ` from the ${courier.name} chat` : ''}: opened ${plural(opened.size, 'case')}, updated ${updated.size}, logged ${plural(promises, 'promise')}.${unmatchedAll.size ? ` ${plural(unmatchedAll.size, 'AWB')} are not on D2C Logistics yet.` : ''}`;
     if (fresh) {
       await this.prisma.agentMessage.create({
         data: {

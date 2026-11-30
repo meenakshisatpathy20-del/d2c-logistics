@@ -1,12 +1,12 @@
 /**
- * EcomNext AI WhatsApp bridge.
+ * D2C Logistics WhatsApp bridge.
  *
  * Runs on a laptop or server with a spare company WhatsApp number linked as a
  * device (like WhatsApp Web). Every message in a courier group goes to
- * EcomNext; what the agents say comes back into that group.
+ * D2C Logistics; what the agents say comes back into that group.
  *
  * A group belongs to a courier when its name contains the courier's name,
- * e.g. "EcomNext × Xpressbees". Messages this number sends itself are the
+ * e.g. "D2C × Xpressbees". Messages this number sends itself are the
  * agents' and are not sent back.
  *
  *   ECOMNEXT_URL=https://your-app.onrender.com AGENT_INBOUND_TOKEN=... npm start
@@ -22,7 +22,7 @@ import qrcode from 'qrcode-terminal';
 const URL_BASE = (process.env.ECOMNEXT_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const TOKEN = process.env.AGENT_INBOUND_TOKEN;
 if (!TOKEN) {
-  console.error('Set AGENT_INBOUND_TOKEN (the same value as on the EcomNext server).');
+  console.error('Set AGENT_INBOUND_TOKEN (the same value as on the D2C Logistics server).');
   process.exit(1);
 }
 const COURIERS = [
@@ -72,7 +72,7 @@ async function start() {
           names.set(g.id, code);
         }
       }
-      console.log(`Linked. Courier groups: ${[...groups.keys()].join(', ') || 'none (name a group after its courier, e.g. "EcomNext × Xpressbees")'}`);
+      console.log(`Linked. Courier groups: ${[...groups.keys()].join(', ') || 'none (name a group after its courier, e.g. "D2C × Xpressbees")'}`);
     }
     if (connection === 'close') {
       const loggedOut = lastDisconnect?.error?.output?.statusCode === DisconnectReason.loggedOut;
@@ -91,7 +91,7 @@ async function start() {
     }
   });
 
-  // Group messages in → EcomNext.
+  // Group messages in → D2C Logistics.
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
     for (const m of messages) {
@@ -118,7 +118,7 @@ async function start() {
         await api('/api/agent/group-message', { method: 'POST', body: JSON.stringify({ courierCode: code, sender, text, photo, at }) });
         console.log(`→ ${code} · ${sender}: ${text.slice(0, 60)}${photo ? ' [photo]' : ''}`);
       } catch (e) {
-        console.error(`Could not send to EcomNext: ${e.message}`);
+        console.error(`Could not send to D2C Logistics: ${e.message}`);
       }
     }
   });

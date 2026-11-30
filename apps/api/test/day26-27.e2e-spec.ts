@@ -138,7 +138,7 @@ describe('Days 26-27: triage agent and payment guard (e2e)', () => {
 
   // ---------- Triage agent ----------
 
-  it('reads a courier WhatsApp chat: opens cases, logs the promise, lists AWBs not on EcomNext, never reads twice', async () => {
+  it('reads a courier WhatsApp chat: opens cases, logs the promise, lists AWBs not on D2C Logistics, never reads twice', async () => {
     await payEvent({ event: 'payment.captured', orderNumber: `E2E-${run}-T`, reference: `pay_${run}_T`, amount: 499 }).expect(200);
     const b = await founder.post('/api/shipments').send(order('T', { courierCode: 'XPRESSBEES' })).expect(201);
     const awb = b.body.awb as string;

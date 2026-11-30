@@ -1,9 +1,9 @@
-# EcomNext AI · WhatsApp bridge
+# D2C Logistics · WhatsApp bridge
 
-Links a spare company WhatsApp number to EcomNext AI. Messages in each courier
+Links a spare company WhatsApp number to D2C Logistics. Messages in each courier
 group reach the agents; their replies are posted back in the group.
 
-1. Name each group after its courier, e.g. **EcomNext × Xpressbees**, and add the company number to it.
+1. Name each group after its courier, e.g. **D2C × Xpressbees**, and add the company number to it.
 2. On a laptop or server with Node 20+:
    ```bash
    cd bridge && npm install
