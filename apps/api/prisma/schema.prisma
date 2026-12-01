@@ -676,3 +676,22 @@ model Incident {
   @@index([brandId, status])
   @@index([brandId, key])
 }
+
+// ---------- COD payouts (courier remittance, order by order) ----------
+
+// One line of a courier's COD payout file: the money for one AWB.
+// A delivered COD parcel is settled only when these add up to its COD amount.
+model CodRemittance {
+  id          String   @id @default(cuid())
+  brandId     String
+  courierCode String
+  awb         String
+  shipmentId  String?
+  amount      Decimal  @db.Decimal(12, 2)
+  reference   String // UTR or payout batch number
+  remittedAt  DateTime
+  createdAt   DateTime @default(now())
+
+  @@unique([courierCode, awb, reference])
+  @@index([brandId, shipmentId])
+}

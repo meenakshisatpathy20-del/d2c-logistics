@@ -1,3 +1,4 @@
+import { answerLine, courierQuestion } from './answers.js';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { BrandService } from '../common/brand.service.js';
@@ -101,6 +102,45 @@ export class RoomService {
 
   // ---------- After Triage has filed a message ----------
 
+  /** Address, customer number (only at the door), COD, weight, slot or vendor details, answered in the group. */
+  private async answerCourier(d: LineDone, at: Date) {
+    const topics = courierQuestion(d.body);
+    if (!topics) return false;
+    if (!d.refs.length) {
+      await this.post(d.brandId, d.courier.code, 'TRIAGE', `@${first(d.sender)}, please share the AWB and I will send the details here.`, { toGroup: true, reason: 'Asked for parcel details without an AWB.', at });
+      return true;
+    }
+    const ships = await this.prisma.shipment.findMany({
+      where: { brandId: d.brandId, awb: { in: d.refs.slice(0, 3) } },
+      include: { order: { include: { pickupWarehouse: true } }, pickup: true },
+    });
+    if (!ships.length) return false;
+    const lines = ships.map((s) => {
+      const w = s.order.pickupWarehouse;
+      return answerLine(topics, {
+        awb: s.awb,
+        status: s.status,
+        customerName: s.order.customerName,
+        customerPhone: s.order.customerPhone,
+        address: `${s.order.addressLine}, ${s.order.city} ${s.order.pincode}`,
+        paymentMode: s.order.paymentMode,
+        cod: Number(s.order.codAmount),
+        weightGrams: s.order.weightGrams,
+        dims: `${s.order.lengthCm}×${s.order.breadthCm}×${s.order.heightCm}`,
+        slot: s.pickup && ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status) ? `${clock(s.pickup.slotStart)}–${clock(s.pickup.slotEnd)}` : null,
+        vendor: { name: w.name, address: `${w.address}, ${w.city}`, contact: w.contactName, phone: w.contactPhone, hours: hoursLabel(w) },
+      });
+    });
+    await this.post(d.brandId, d.courier.code, 'TRIAGE', `@${first(d.sender)}, ${lines.join(' ')}`, {
+      toGroup: true,
+      reason: `Answered from the order data (${topics.map((t) => t.toLowerCase()).join(', ')}), so nobody on our team had to look it up.`,
+      confidence: 'HIGH',
+      refs: ships.map((s) => s.awb),
+      at,
+    });
+    return true;
+  }
+
   async afterLine(d: LineDone) {
     const flag = d.flagIds[0]
       ? await this.prisma.redFlag.findUnique({ where: { id: d.flagIds[0] }, include: { pickup: { include: { warehouse: true } }, courierContact: true, shipment: { include: { order: { include: { pickupWarehouse: true } } } } } })
@@ -120,6 +160,8 @@ export class RoomService {
         at,
       });
     }
+    // A courier asking for a parcel's facts gets them from our data at once.
+    if (d.party !== 'OURS' && (await this.answerCourier(d, new Date(at.getTime() + 1)))) return;
     if (!flag || d.party === 'OURS') {
       if (flag && d.party === 'OURS' && d.reading.kind === 'ASK') {
         const who = flag.courierContact?.name ?? d.courier.name;

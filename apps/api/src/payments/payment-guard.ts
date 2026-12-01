@@ -113,7 +113,7 @@ const HEADERS: Record<keyof StatementRow, string[]> = {
 };
 
 /** Splits one CSV line, keeping commas inside quotes. */
-function cells(line: string): string[] {
+export function cells(line: string): string[] {
   const out: string[] = [];
   let cur = '';
   let q = false;
@@ -134,7 +134,7 @@ function cells(line: string): string[] {
 }
 
 /** Amounts written "₹1,299.00", "1299", "Rs 1299". Razorpay exports paise in "amount" only via its API, not CSV. */
-const money = (v: string | undefined) => {
+export const money = (v: string | undefined) => {
   const n = Number((v ?? '').replace(/[₹,\s]|rs\.?|inr/gi, ''));
   return Number.isFinite(n) ? n : NaN;
 };
