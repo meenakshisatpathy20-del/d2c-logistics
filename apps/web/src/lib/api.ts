@@ -817,3 +817,32 @@ export const demoScans = (id: string) => request<IncidentDetail>(`/api/incidents
 export type AgentsToday = { bridge: boolean; read: number; said: number; rejected: number; promises: number; incidentsOpen: number; incidentsResolved: number };
 export const getAgentsToday = () => request<AgentsToday>("/api/room/stats");
 export const playDemoChat = () => request<{ ok: boolean; awb: string }>("/api/room/demo-chat", { method: "POST" });
+
+// ---------- COD payouts (courier remittance, order by order) ----------
+
+export type CodBucket = { count: number; amount: number };
+export type CodStatus = {
+  remitDays: number;
+  totals: Record<"RECEIVED" | "SHORT" | "DUE" | "OVERDUE", CodBucket>;
+  couriers: ({ code: string; name: string } & Record<"RECEIVED" | "SHORT" | "DUE" | "OVERDUE", CodBucket>)[];
+  open: { shipmentId: string; orderId: string; orderNumber: string; awb: string; courier: string; cod: number; remitted: number; missing: number; state: "SHORT" | "OVERDUE"; dueAt: string; deliveredAt: string }[];
+};
+export const getCod = () => request<CodStatus>("/api/cod");
+export const importCodPayout = (csv: string) =>
+  request<{ rows: number; matched: number; errors: string[]; outcomes: { awb: string; result: string }[] }>("/api/cod/import", { method: "POST", body: JSON.stringify({ csv }) });
+
+// ---------- J.A.R.V.I.S. ----------
+
+export type Briefing = {
+  at: string;
+  atRisk: number;
+  items: { key: string; title: string; detail: string; amount: number; count: number; link: string }[];
+  today: { pickups: number; parcels: number };
+  text: string;
+};
+export type Trust = {
+  people: { person: string; courier: string; courierCode: string; kept: number; broken: number; pending: number; score: number | null }[];
+  couriers: { courierCode: string; courier: string; kept: number; broken: number; score: number | null }[];
+};
+export const getBriefing = () => request<Briefing>("/api/jarvis/briefing");
+export const getTrust = () => request<Trust>("/api/jarvis/trust");

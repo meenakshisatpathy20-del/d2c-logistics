@@ -1,3 +1,4 @@
+import { JarvisService } from '../jarvis/jarvis.service.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { AlertsService } from '../alerts/alerts.service.js';
@@ -41,6 +42,7 @@ export type Intent =
   | { kind: 'credit'; amount: number; courier?: string; note: string; by: Date | null }
   | { kind: 'lists' }
   | { kind: 'summary' }
+  | { kind: 'briefing' }
   | { kind: 'unknown' };
 
 /** One line the page draws as a row: a parcel, a pickup, an issue or a courier. */
@@ -76,6 +78,8 @@ export function readIntent(text: string, now: Date): Intent {
   const t = text.toLowerCase().replace(/\s+/g, ' ').trim();
   const refs = refsIn(text);
   const amount = amountIn(text);
+  // J.A.R.V.I.S.: one answer for the whole operation.
+  if (/\bjarvis\b|kya atka|kya atke|what'?s stuck|\bbriefing\b|what needs me/.test(t)) return { kind: 'briefing' };
   if (/^(help|\?|hi|hello|what can you do)/.test(t)) return { kind: 'help' };
   if (/\b(morning|evening|9 ?am|6 ?pm)\b.*\blists?\b|\bsend (the )?lists?\b/.test(t)) return { kind: 'lists' };
   if (/\b(summary|report|how did (we|today) do|day so far)\b/.test(t)) return { kind: 'summary' };
@@ -121,6 +125,7 @@ export class AgentService {
     private readonly pickups: PickupsService,
     private readonly shipments: ShipmentsService,
     private readonly alerts: AlertsService,
+    private readonly jarvis: JarvisService,
   ) {}
 
   // ---------- Team chat ----------
@@ -146,6 +151,10 @@ export class AgentService {
     let intent = readIntent(text, now);
     if (intent.kind === 'unknown') intent = (await llmIntent(text, now).catch((e) => (this.log.warn(`AI intent failed: ${(e as Error).message}`), null))) ?? intent;
     if (intent.kind === 'summary') return (await this.daySummary(now, true))!;
+    if (intent.kind === 'briefing') {
+      const b = await this.jarvis.briefing(now);
+      return this.say(brandId, { body: `J.A.R.V.I.S.: ${b.text}`, items: b.items.map((i) => ({ label: `${i.title}: ${i.count}`, sub: i.amount ? `₹${Math.round(i.amount).toLocaleString('en-IN')} · ${i.detail}` : i.detail, tone: i.amount ? 'red' : 'amber', href: i.link })) }, now, { intent: 'briefing' });
+    }
     let reply: Reply;
     try {
       reply = await this.run(intent, actor, brandId, now);

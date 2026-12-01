@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, Check, MapPin, MessageCircle, PackageCheck, ShieldAlert, Truck, UserX } from "lucide-react";
+import { CalendarDays, Check, MapPin, MessageCircle, PackageCheck, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useState } from "react";
@@ -27,7 +27,7 @@ type View = {
   events: { status: string; at: string; place: string | null; remark: string | null }[];
   requests: { title: string; at: string; open: boolean; outcome: string | null }[];
 };
-type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "QUESTION";
+type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION";
 
 const STEPS = [
   { key: "BOOKED", label: "Order packed", hi: "पैक हुआ" },
@@ -216,6 +216,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
   const options: { kind: Kind; label: string; icon: typeof CalendarDays; show: boolean }[] = [
     { kind: "RESCHEDULE", label: "Pick another delivery day", icon: CalendarDays, show: v.canChange },
     { kind: "ADDRESS", label: "Change the delivery address", icon: MapPin, show: v.canChange },
+    { kind: "REATTEMPT", label: "I still want it: deliver again", icon: RotateCcw, show: v.status === "NDR" || v.status === "RTO_INITIATED" },
     { kind: "NOBODY_CAME", label: "Nobody came to deliver", icon: UserX, show: v.status === "NDR" || v.status.startsWith("RTO") },
     { kind: "NOT_RECEIVED", label: "Shows delivered, I did not get it", icon: ShieldAlert, show: v.delivered },
     { kind: "QUESTION", label: "Ask us something", icon: MessageCircle, show: true },
@@ -251,7 +252,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
             </button>
             {open === o.kind ? (
               <form onSubmit={send} className="space-y-2 border-t border-line px-4 pb-4 pt-3">
-                {o.kind === "RESCHEDULE" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required aria-label="Delivery day" /> : null}
+                {o.kind === "RESCHEDULE" || o.kind === "REATTEMPT" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required={o.kind === "RESCHEDULE"} aria-label="Delivery day" /> : null}
                 {o.kind === "ADDRESS" ? (
                   <>
                     <input className={input} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House, street, area, landmark" required aria-label="New address" />

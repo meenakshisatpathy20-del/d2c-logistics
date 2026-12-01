@@ -162,7 +162,7 @@ function ActiveSpaces({ role }: { role?: string }) {
 /** The AI workspaces: a black pill bar, the current one in yellow. */
 function Spaces({ pathname, role }: { pathname: string | null; role?: string }) {
   return (
-    <nav aria-label="AI workspaces" className="flex items-center gap-1 rounded-full bg-navy p-1 shadow-[0_8px_20px_rgba(17,17,20,0.18)]">
+    <nav aria-label="AI workspaces" className="flex items-center gap-1 rounded-full bg-brand-orange p-1 shadow-[0_8px_20px_rgba(31,79,209,0.25)]">
       {SPACES.filter((s) => !hiddenFor(s.href, role)).map((s) => {
         const active = pathname !== null && isActive(pathname, s.href);
         const Icon = s.icon;
@@ -186,7 +186,7 @@ function Spaces({ pathname, role }: { pathname: string | null; role?: string }) 
 function PhoneDock({ role }: { role?: string }) {
   const pathname = usePathname() ?? "";
   return (
-    <nav aria-label="AI workspaces" className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-full bg-navy p-1.5 shadow-[0_12px_30px_rgba(17,17,20,0.35)] md:hidden">
+    <nav aria-label="AI workspaces" className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-full bg-brand-orange p-1.5 shadow-[0_12px_30px_rgba(31,79,209,0.35)] md:hidden">
       {SPACES.filter((s) => s.href !== "/triage" && !hiddenFor(s.href, role)).map((s) => {
         const active = isActive(pathname, s.href);
         const Icon = s.icon;
@@ -306,7 +306,7 @@ function UserMenu({ me }: { me: Me | null }) {
   const initials = (me?.name ?? "··").split(" ").map((w) => w[0]).slice(0, 2).join("");
   return (
     <div className="relative">
-      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label="Account" className="grid size-10 shrink-0 place-items-center rounded-full bg-navy text-[12px] font-bold text-brand-yellow">
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label="Account" className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-orange text-[12px] font-bold text-brand-yellow">
         {initials}
       </button>
       {open ? (

@@ -41,6 +41,8 @@ The commit history shows what was built when.
 | 28 Nov | Walkthrough fixes; loopholes closed (no stalling the chase, no partial payment passing as full) |
 | 29 Nov | Resolve Hub with the agents in the courier group; Chaser replies; Proof agent with photo checks; incidents with a ranked cause and a checked fix; WhatsApp bridge; AI team page; free Gemini AI option; Azure deploy; stable end-to-end tests |
 | 30 Nov | New agent-first look (Mission control, AI spaces, Records); truth check: contradicting courier scans (e.g. return started, then delivered) hold the order with an owner instead of closing quietly; Customer Delivery Hub at `/track` (order number + mobile + one-time code: live status, pick another day, change address, report a fake attempt or not-received, ask us); automatic customer updates at booking, out for delivery, failed delivery, return and delivery |
+| 1 Dec | COD reconciliation parcel by parcel: every delivered COD parcel must come back in the courier's payout within 7 days (`COD_REMIT_DAYS`); the payout file is matched by AWB, and late or short payouts open a money case on that courier that the agents chase; the WhatsApp agent answers courier questions (address, COD, weight, slot, vendor; the customer number only once the parcel is at the door) from our data |
+| 2 Dec | J.A.R.V.I.S.: a 9 am briefing of what needs a person, ranked by the money at stake, in the app and as an SMS link, and on Mission control, or by asking "Jarvis, aaj kya atka hai?"; Courier Trust Score from promised times kept and broken; customers can ask to stop a return and have the parcel delivered again |
 
 ## What is here
 

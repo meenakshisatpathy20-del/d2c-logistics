@@ -6,6 +6,7 @@ import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { JarvisCard } from "@/components/home/jarvis-card";
 import { ParcelJourney } from "@/components/home/parcel-journey";
 import { getAgentsToday, getRoom, getRooms, playDemoChat, type RoomMessage } from "@/lib/api";
 import { useLive } from "@/lib/use-live";
@@ -94,7 +95,7 @@ export function MissionControl() {
         <div aria-hidden className="pointer-events-none absolute -bottom-24 -left-10 size-72 rounded-full bg-brand-pink/50 blur-3xl" />
         <div className="relative grid items-center gap-8 lg:grid-cols-[1.05fr_1fr]">
           <div>
-            <span className="inline-flex items-center gap-2 rounded-full bg-navy px-3.5 py-1.5 text-[11.5px] font-bold uppercase tracking-[0.14em] text-brand-yellow">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3.5 py-1.5 text-[11.5px] font-bold uppercase tracking-[0.14em] text-brand-yellow">
               <span className="relative flex size-2">
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand-yellow opacity-70" />
                 <span className="relative inline-flex size-2 rounded-full bg-brand-yellow" />
@@ -148,6 +149,8 @@ export function MissionControl() {
         ))}
       </section>
 
+      <JarvisCard />
+
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         {/* The team */}
         <section>
@@ -198,7 +201,7 @@ export function MissionControl() {
               <h2 className="font-display text-[20px] font-bold text-navy">Live agent feed</h2>
               <p className="text-[13px] text-muted">What the agents did in your courier groups.</p>
             </div>
-            <span className="flex items-center gap-1.5 rounded-full bg-navy px-3 py-1 text-[11.5px] font-bold text-white">
+            <span className="flex items-center gap-1.5 rounded-full bg-brand-pink px-3 py-1 text-[11.5px] font-bold text-white">
               <span className="size-1.5 animate-pulse rounded-full bg-brand-pink" /> LIVE
             </span>
           </div>
@@ -241,7 +244,7 @@ export function MissionControl() {
       </div>
 
       {/* How it works */}
-      <section className="overflow-hidden rounded-[28px] bg-navy px-6 py-7 text-white sm:px-10">
+      <section className="overflow-hidden rounded-[28px] bg-brand-orange px-6 py-7 text-white sm:px-10">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-[11.5px] font-bold uppercase tracking-[0.14em] text-brand-yellow">How it works</p>
@@ -254,7 +257,7 @@ export function MissionControl() {
         <div className="mt-6 grid gap-3 md:grid-cols-5">
           {[
             ["Courier group", "“pickup attempted, warehouse band tha” + photo", "bg-white/10"],
-            ["Triage", "Finds the AWB, files it as an excuse on the case", "bg-brand-orange"],
+            ["Triage", "Finds the AWB, files it as an excuse on the case", "bg-brand-orange-dark"],
             ["Proof", "Photo taken 3 h ago, vendor open till 7 pm: rejected", "bg-white text-navy"],
             ["Chaser", "“@Ravi, by what time today?” and holds the answer", "bg-brand-pink"],
             ["Closed on a scan", "Only a real pickup scan closes the case", "bg-brand-yellow text-navy"],

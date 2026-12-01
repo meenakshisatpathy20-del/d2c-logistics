@@ -40,6 +40,7 @@ export const RAISED: Record<string, { label: string; group: Group; scope: Scope 
   CLAIM_NOT_PAID: { label: 'Lost or damage claim not paid', group: 'MONEY', scope: 'courier' },
   BOOKING_BLOCKED: { label: 'Bookings blocked on our account', group: 'BOOKING', scope: 'courier' },
   BOOKING_FAILED: { label: 'Booking or label failing (e.g. authentication failed)', group: 'BOOKING', scope: 'courier' },
+  REATTEMPT_REQUESTED: { label: 'Customer still wants it: stop the return and deliver again', group: 'DELIVERY', scope: 'order' },
   CUSTOMER_QUESTION: { label: 'Customer asked a question', group: 'OTHER', scope: 'order' },
   OTHER: { label: 'Other', group: 'OTHER', scope: 'courier' },
 };

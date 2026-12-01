@@ -21,6 +21,7 @@ export const REQUESTS = {
   ADDRESS: { type: 'ADDRESS_CHANGE', title: 'Customer changed the delivery address', severity: 'WARNING' },
   NOT_RECEIVED: { type: 'NOT_RECEIVED', title: 'Marked delivered, customer says not received', severity: 'CRITICAL' },
   NOBODY_CAME: { type: 'FAKE_ATTEMPT', title: 'Customer says nobody came to deliver', severity: 'CRITICAL' },
+  REATTEMPT: { type: 'REATTEMPT_REQUESTED', title: 'Customer still wants it: stop the return, deliver again', severity: 'CRITICAL' },
   QUESTION: { type: 'CUSTOMER_QUESTION', title: 'Customer asked a question', severity: 'WARNING' },
 } as const;
 export type RequestKind = keyof typeof REQUESTS;
@@ -129,10 +130,13 @@ export class TrackService {
       throw new BadRequestException('The parcel is already out for delivery or delivered, so the day and address can no longer change.');
     }
     if (body.kind === 'NOT_RECEIVED' && status !== 'DELIVERED') throw new BadRequestException('This order is not marked delivered yet.');
+    if (body.kind === 'REATTEMPT' && !['NDR', 'RTO_INITIATED'].includes(status)) throw new BadRequestException('A new attempt can be asked for only after a failed delivery.');
     const detail =
       body.kind === 'RESCHEDULE'
         ? `Please deliver on ${body.date ?? 'another day'}.`
-        : body.kind === 'ADDRESS'
+        : body.kind === 'REATTEMPT'
+          ? `Customer confirms they want the parcel${body.date ? ` on ${body.date}` : ''}: do not return it, attempt delivery again.`
+          : body.kind === 'ADDRESS'
           ? `New address: ${body.address ?? ''}${body.pincode ? `, ${body.pincode}` : ''}.`
           : '';
     const text = [detail, body.text?.trim()].filter(Boolean).join(' ').slice(0, 1000) || r.title;
@@ -149,7 +153,7 @@ export class TrackService {
         message: `Order ${o.orderNumber} · ${text}`,
         ownerId: owner?.id,
         dueAt: new Date(now.getTime() + (r.severity === 'CRITICAL' ? 2 : 4) * HOUR),
-        action: body.kind === 'QUESTION' ? 'Reply to the customer' : body.kind === 'NOT_RECEIVED' || body.kind === 'NOBODY_CAME' ? 'Ask the courier for proof' : 'Pass it to the courier',
+        action: body.kind === 'QUESTION' ? 'Reply to the customer' : body.kind === 'REATTEMPT' ? 'Tell the courier to stop the return' : body.kind === 'NOT_RECEIVED' || body.kind === 'NOBODY_CAME' ? 'Ask the courier for proof' : 'Pass it to the courier',
         // The courier's turn for delivery problems, so the agents chase it in the WhatsApp group.
         waitingOn: firstTurn(r.type),
         waitingSince: now,
