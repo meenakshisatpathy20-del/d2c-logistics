@@ -4,6 +4,8 @@ import { type CustomerStep, sendCustomerUpdate } from '../alerts/customer-update
 import { BrandService } from '../common/brand.service.js';
 import { settleAdvance } from '../common/cod-advance.js';
 import { CouriersService } from '../couriers/couriers.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import type { TrackingScan } from '../couriers/courier.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { type Conflict, statusConflict } from './truth.js';
 
@@ -15,6 +17,7 @@ export const NOT_AT_HUB_HOURS = 24;
 export const LIKELY_LOST_DAYS = 7;
 const ACTIVE = ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'NDR', 'RTO_INITIATED'] as const;
 type Status = (typeof ACTIVE)[number] | 'DELIVERED' | 'RTO_DELIVERED';
+type Tracked = Prisma.ShipmentGetPayload<{ include: { courier: true; order: { include: { pickupWarehouse: true } }; events: true } }>;
 
 /**
  * Pulls new scans from each shipment's courier, moves the shipment along, and
@@ -54,117 +57,179 @@ export class TrackingService {
       const fresh = journey.filter(
         (e) => !['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP'].includes(e.status) && e.occurredAt > last.occurredAt,
       );
-      const place = (where: string) =>
-        where === 'Origin hub'
-          ? `${s.order.pickupWarehouse.city} hub`
-          : where === 'Destination hub'
-            ? `${s.order.city || s.order.pincode} hub`
-            : where;
-
-      let status = s.status as Status;
-      let conflict: Conflict | null = null;
-      let lastScanAt = s.lastScanAt ?? last.occurredAt;
-      if (fresh.length) {
-        await this.prisma.trackingEvent.createMany({
-          data: fresh.map((e) => ({
-            shipmentId: s.id,
-            status: e.status,
-            location: place(e.location),
-            remark: e.remark,
-            occurredAt: e.occurredAt,
-            receivedAt: now,
-          })),
-        });
-        status = fresh.at(-1)!.status as Status;
-        lastScanAt = fresh.at(-1)!.occurredAt;
-        // Truth check: scans that contradict each other hold the order until someone has proof.
-        conflict = statusConflict([...s.events, ...fresh], { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
-        scans += fresh.length;
-        await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
-        const advanceStatus = Number(s.order.codAdvance) > 0 ? settleAdvance(status) : null;
-        await this.prisma.order.update({
-          where: { id: s.orderId },
-          data: {
-            ...(advanceStatus ? { advanceStatus } : {}),
-            status: conflict
-              ? 'NEEDS_ATTENTION'
-              : status === 'DELIVERED'
-                ? 'DELIVERED'
-                : status === 'NDR'
-                  ? 'NEEDS_ATTENTION'
-                  : status.startsWith('RTO')
-                    ? 'RTO'
-                    : 'IN_TRANSIT',
-          },
-        });
-        // Tell the customer at the steps that matter to them (never for a status in conflict).
-        const step = (['OUT_FOR_DELIVERY', 'NDR', 'RTO_INITIATED', 'DELIVERED'] as const).find((x) => fresh.some((e) => e.status === x) && x === status);
-        if (step && !conflict) {
-          await sendCustomerUpdate(this.alerts, {
-            brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
-            courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
-          });
-        }
-        // A new scan clears a "no scan" flag.
-        await this.resolve(s.id, ['NO_SCAN_48H', 'NOT_AT_HUB'], now, status === 'DELIVERED' ? 'Delivered' : 'Moving again');
-      }
-
-      if (status === 'NDR') {
-        await this.raise(brandId, s.id, 'NDR', 'WARNING', 'SUPPORT', {
-          title: 'Delivery failed',
-          message: `${s.courier.name} · ${fresh.at(-1)?.remark ?? 'customer not available'} · ${s.order.city}`,
-          action: 'Confirm reattempt',
-          dueAt: new Date(lastScanAt.getTime() + 24 * HOUR),
-          now,
-        });
-      } else {
-        await this.resolve(s.id, ['NDR'], now, status === 'DELIVERED' ? 'Delivered' : status.startsWith('RTO') ? 'Returned to seller' : 'Reattempt under way');
-      }
-      if (status === 'RTO_INITIATED') {
-        await this.raise(brandId, s.id, 'RTO', 'CRITICAL', 'SUPPORT', {
-          title: 'Returning to seller',
-          message: `${s.courier.name} · customer refused · ${s.order.city}`,
-          action: 'Call customer',
-          dueAt: new Date(now.getTime() + 4 * HOUR),
-          now,
-        });
-      }
-      if (status === 'RTO_DELIVERED' || status === 'DELIVERED') {
-        await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, conflict ? 'Held: the courier scans contradict each other' : status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');
-      }
-      if (conflict) {
-        await this.raise(brandId, s.id, 'STATUS_CONFLICT', 'CRITICAL', 'SUPPORT', {
-          title: conflict.title,
-          message: `${s.courier.name} · AWB ${s.awb} · ${conflict.why}`,
-          action: conflict.action,
-          dueAt: new Date(now.getTime() + 4 * HOUR),
-          now,
-        });
-      }
-
-      const silentHours = (now.getTime() - lastScanAt.getTime()) / HOUR;
-      // Picked up but never reached the hub: a day is enough to ask. In transit: two days.
-      const silent =
-        status === 'PICKED_UP' && silentHours >= NOT_AT_HUB_HOURS
-          ? { type: 'NOT_AT_HUB', what: (h: number) => `Not at the hub ${h >= 48 ? `${Math.floor(h / 24)} days` : `${h} hours`} after pickup` }
-          : status === 'IN_TRANSIT' && silentHours >= NO_SCAN_HOURS
-            ? { type: 'NO_SCAN_48H', what: (h: number) => `No scan for ${h >= 48 ? `${Math.floor(h / 24)} days` : `${h} hours`}` }
-            : null;
-      if (silent) {
-        const lastPlace = place(fresh.at(-1)?.location ?? last.location ?? '');
-        const lost = silentHours >= LIKELY_LOST_DAYS * 24;
-        await this.raise(brandId, s.id, silent.type, 'CRITICAL', 'OPS', {
-          title: lost ? `No scan for ${Math.floor(silentHours / 24)} days: likely lost` : silent.what(Math.floor(silentHours)),
-          message: `${s.courier.name} · last seen at ${lastPlace} · ${s.order.city}`,
-          action: lost ? 'Raise a lost claim' : 'Send RCA to courier',
-          dueAt: new Date(now.getTime() + 4 * HOUR),
-          now,
-        });
-      }
+      scans += await this.apply(brandId, s, fresh, now);
     }
 
     if (scans) this.log.log({ scans });
     return { checked: shipments.length, scans };
+  }
+
+
+  /**
+   * Scans pushed by a courier's webhook, applied the moment they arrive (no
+   * waiting for the next pull). Repeats and scans older than the last one are
+   * ignored, so a courier retrying the same push changes nothing.
+   */
+  async push(courierCode: string, scans: Array<TrackingScan & { awb: string }>, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const byAwb = new Map<string, TrackingScan[]>();
+    for (const sc of scans) byAwb.set(sc.awb, [...(byAwb.get(sc.awb) ?? []), sc]);
+    const out: Array<{ awb: string; result: string }> = [];
+    for (const [awb, list] of byAwb) {
+      const s = await this.prisma.shipment.findFirst({
+        where: { brandId, awb, courierCode },
+        include: { courier: true, order: { include: { pickupWarehouse: true } }, events: { orderBy: { occurredAt: 'asc' } } },
+      });
+      if (!s) {
+        out.push({ awb, result: 'Not one of our AWBs with this courier' });
+        continue;
+      }
+      if (s.status === 'CANCELLED') {
+        out.push({ awb, result: 'Shipment cancelled: scan kept out' });
+        continue;
+      }
+      const sorted = [...list].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+      const seen = new Set(s.events.map((e) => `${e.status}@${e.occurredAt.getTime()}`));
+      // The pickup scan: the parcel has left the warehouse.
+      const pickup = sorted.find((e) => e.status === 'PICKED_UP');
+      const pickedNow = !!pickup && !s.events.some((e) => e.status === 'PICKED_UP');
+      if (pickup && pickedNow) {
+        await this.prisma.trackingEvent.create({ data: { shipmentId: s.id, status: 'PICKED_UP', location: pickup.location, remark: pickup.remark, occurredAt: pickup.occurredAt, receivedAt: now } });
+        if (['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)) {
+          await this.prisma.shipment.update({ where: { id: s.id }, data: { status: 'PICKED_UP', lastScanAt: pickup.occurredAt } });
+          await this.prisma.order.update({ where: { id: s.orderId }, data: { status: 'IN_TRANSIT' } });
+          s.status = 'PICKED_UP';
+        }
+        s.events.push({ id: 'new', shipmentId: s.id, status: 'PICKED_UP', location: pickup.location, remark: pickup.remark, occurredAt: pickup.occurredAt, receivedAt: now } as (typeof s.events)[number]);
+        s.events.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+      }
+      // Compared with the last courier scan (our own booking entries carry our clock, not the courier's).
+      const last = [...s.events].reverse().find((e) => !['BOOKED', 'PICKUP_SCHEDULED'].includes(e.status));
+      const fresh = sorted.filter((e) => !['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP'].includes(e.status) && !seen.has(`${e.status}@${e.occurredAt.getTime()}`) && (!last || e.occurredAt > last.occurredAt));
+      if (!s.events.length || (!fresh.length && !pickedNow)) {
+        out.push({ awb, result: s.events.length ? 'Nothing new' : 'No pickup scan yet: kept out' });
+        continue;
+      }
+      const n = fresh.length ? await this.apply(brandId, s, fresh, now) : 0;
+      out.push({ awb, result: n ? `${n} new scan${n > 1 ? 's' : ''} applied` : 'Picked up' });
+    }
+    return { received: scans.length, outcomes: out };
+  }
+
+  /**
+   * Applies new scans to one shipment, whether pulled by the sync or pushed by
+   * the courier's webhook: moves it along, tells the customer, runs the truth
+   * check and keeps the red flags in step. Returns how many scans were new.
+   */
+  private async apply(brandId: string, s: Tracked, fresh: TrackingScan[], now: Date): Promise<number> {
+    const last = s.events.at(-1)!;
+    const place = (where: string) =>
+      where === 'Origin hub'
+        ? `${s.order.pickupWarehouse.city} hub`
+        : where === 'Destination hub'
+          ? `${s.order.city || s.order.pincode} hub`
+          : where;
+
+    let status = s.status as Status;
+    let conflict: Conflict | null = null;
+    let lastScanAt = s.lastScanAt ?? last.occurredAt;
+    if (fresh.length) {
+      await this.prisma.trackingEvent.createMany({
+        data: fresh.map((e) => ({
+          shipmentId: s.id,
+          status: e.status,
+          location: place(e.location),
+          remark: e.remark,
+          occurredAt: e.occurredAt,
+          receivedAt: now,
+        })),
+      });
+      status = fresh.at(-1)!.status as Status;
+      lastScanAt = fresh.at(-1)!.occurredAt;
+      // Truth check: scans that contradict each other hold the order until someone has proof.
+      conflict = statusConflict([...s.events, ...fresh], { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
+      await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
+      const advanceStatus = Number(s.order.codAdvance) > 0 ? settleAdvance(status) : null;
+      await this.prisma.order.update({
+        where: { id: s.orderId },
+        data: {
+          ...(advanceStatus ? { advanceStatus } : {}),
+          status: conflict
+            ? 'NEEDS_ATTENTION'
+            : status === 'DELIVERED'
+              ? 'DELIVERED'
+              : status === 'NDR'
+                ? 'NEEDS_ATTENTION'
+                : status.startsWith('RTO')
+                  ? 'RTO'
+                  : 'IN_TRANSIT',
+        },
+      });
+      // Tell the customer at the steps that matter to them (never for a status in conflict).
+      const step = (['OUT_FOR_DELIVERY', 'NDR', 'RTO_INITIATED', 'DELIVERED'] as const).find((x) => fresh.some((e) => e.status === x) && x === status);
+      if (step && !conflict) {
+        await sendCustomerUpdate(this.alerts, {
+          brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
+          courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
+        });
+      }
+      // A new scan clears a "no scan" flag.
+      await this.resolve(s.id, ['NO_SCAN_48H', 'NOT_AT_HUB'], now, status === 'DELIVERED' ? 'Delivered' : 'Moving again');
+    }
+
+    if (status === 'NDR') {
+      await this.raise(brandId, s.id, 'NDR', 'WARNING', 'SUPPORT', {
+        title: 'Delivery failed',
+        message: `${s.courier.name} · ${fresh.at(-1)?.remark ?? 'customer not available'} · ${s.order.city}`,
+        action: 'Confirm reattempt',
+        dueAt: new Date(lastScanAt.getTime() + 24 * HOUR),
+        now,
+      });
+    } else {
+      await this.resolve(s.id, ['NDR'], now, status === 'DELIVERED' ? 'Delivered' : status.startsWith('RTO') ? 'Returned to seller' : 'Reattempt under way');
+    }
+    if (status === 'RTO_INITIATED') {
+      await this.raise(brandId, s.id, 'RTO', 'CRITICAL', 'SUPPORT', {
+        title: 'Returning to seller',
+        message: `${s.courier.name} · customer refused · ${s.order.city}`,
+        action: 'Call customer',
+        dueAt: new Date(now.getTime() + 4 * HOUR),
+        now,
+      });
+    }
+    if (status === 'RTO_DELIVERED' || status === 'DELIVERED') {
+      await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, conflict ? 'Held: the courier scans contradict each other' : status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');
+    }
+    if (conflict) {
+      await this.raise(brandId, s.id, 'STATUS_CONFLICT', 'CRITICAL', 'SUPPORT', {
+        title: conflict.title,
+        message: `${s.courier.name} · AWB ${s.awb} · ${conflict.why}`,
+        action: conflict.action,
+        dueAt: new Date(now.getTime() + 4 * HOUR),
+        now,
+      });
+    }
+
+    const silentHours = (now.getTime() - lastScanAt.getTime()) / HOUR;
+    // Picked up but never reached the hub: a day is enough to ask. In transit: two days.
+    const silent =
+      status === 'PICKED_UP' && silentHours >= NOT_AT_HUB_HOURS
+        ? { type: 'NOT_AT_HUB', what: (h: number) => `Not at the hub ${h >= 48 ? `${Math.floor(h / 24)} days` : `${h} hours`} after pickup` }
+        : status === 'IN_TRANSIT' && silentHours >= NO_SCAN_HOURS
+          ? { type: 'NO_SCAN_48H', what: (h: number) => `No scan for ${h >= 48 ? `${Math.floor(h / 24)} days` : `${h} hours`}` }
+          : null;
+    if (silent) {
+      const lastPlace = place(fresh.at(-1)?.location ?? last.location ?? '');
+      const lost = silentHours >= LIKELY_LOST_DAYS * 24;
+      await this.raise(brandId, s.id, silent.type, 'CRITICAL', 'OPS', {
+        title: lost ? `No scan for ${Math.floor(silentHours / 24)} days: likely lost` : silent.what(Math.floor(silentHours)),
+        message: `${s.courier.name} · last seen at ${lastPlace} · ${s.order.city}`,
+        action: lost ? 'Raise a lost claim' : 'Send RCA to courier',
+        dueAt: new Date(now.getTime() + 4 * HOUR),
+        now,
+      });
+    }
+    return fresh.length;
   }
 
   private async raise(

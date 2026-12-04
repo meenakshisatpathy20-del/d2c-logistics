@@ -6,6 +6,8 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import {
+  getGoLive,
+  type GoLive,
   type CourierContactRow,
   getCourierContacts,
   importCourierContacts,
@@ -65,6 +67,8 @@ export function SettingsView() {
         </div>
       ) : null}
 
+      {isAdmin ? <GoLiveCard /> : null}
+
       <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">
         <TeamCard team={team} isAdmin={isAdmin} meId={me?.id} onChanged={load} />
         <ChangePassword />
@@ -83,6 +87,33 @@ export function SettingsView() {
         </a>
       </Card>
     </div>
+  );
+}
+
+// ---------- Go-live ----------
+
+/** What is live and what is still demo, before the team stops using the old aggregator. */
+function GoLiveCard() {
+  const [g, setG] = useState<GoLive | null>(null);
+  useEffect(() => {
+    getGoLive().then(setG, () => {});
+  }, []);
+  if (!g) return null;
+  return (
+    <Card>
+      <CardTop title={`Go-live checklist · ${g.done} of ${g.total} ready`} />
+      <ul className="divide-y divide-line">
+        {g.checks.map((c) => (
+          <li key={c.item} className="flex items-start gap-3 px-5 py-3">
+            <span className={clsx("mt-1 h-2.5 w-2.5 shrink-0 rounded-full", c.ok ? "bg-brand-green" : "bg-brand-amber")} />
+            <span className="min-w-0">
+              <span className="block text-[13.5px] font-medium text-ink">{c.item}</span>
+              {c.ok ? null : <span className="block text-[12.5px] text-muted">{c.fix}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

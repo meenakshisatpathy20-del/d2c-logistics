@@ -226,6 +226,8 @@ export class ShipmentsService {
     });
 
     const summary = await this.summary(shipment.id);
+    // Booked: an "order cannot be booked" issue for it is done.
+    await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: 'ORDER_INCOMPLETE', resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
     // The customer gets the tracking link at once, so nobody has to call them.
     const ord = await this.prisma.order.findUnique({ where: { id: shipment.orderId } });
     if (ord) {

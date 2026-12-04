@@ -1,0 +1,321 @@
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { z } from 'zod';
+import { BrandService } from '../common/brand.service.js';
+import type { ScanStatus, TrackingScan } from '../couriers/courier.types.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { BookOrderSchema, type BookOrder } from '../shipments/booking.schema.js';
+import { ShipmentsService } from '../shipments/shipments.service.js';
+import { TrackingService } from '../tracking/tracking.service.js';
+
+/** An order as the store sends it. Loose on purpose: what is missing is flagged, never dropped. */
+export const InboundOrderSchema = z.object({
+  orderNumber: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .transform((v) => v.replace(/^#/, '')),
+  customerName: z.string().trim().max(80).default(''),
+  customerPhone: z.string().trim().max(20).default(''),
+  customerEmail: z.string().trim().max(120).optional(),
+  addressLine: z.string().trim().max(200).default(''),
+  city: z.string().trim().max(60).default(''),
+  state: z.string().trim().max(60).default(''),
+  pincode: z.string().trim().max(10).default(''),
+  paymentMode: z.enum(['PREPAID', 'COD']),
+  orderValue: z.number().positive(),
+  codAdvance: z.number().nonnegative().optional(),
+  weightGrams: z.number().int().positive().max(50_000).optional(),
+  warehouseCode: z.string().trim().optional(),
+  productBrand: z.string().trim().max(60).optional(),
+  items: z
+    .array(
+      z.object({
+        name: z.string(),
+        sku: z.string().optional(),
+        qty: z.number().int().positive(),
+        price: z.number().nonnegative(),
+      }),
+    )
+    .max(100)
+    .default([]),
+});
+export type InboundOrder = z.infer<typeof InboundOrderSchema>;
+
+export const PushScanSchema = z.object({
+  scans: z
+    .array(
+      z.object({
+        awb: z.string().trim().min(4).max(40),
+        status: z.string().trim().min(2).max(60),
+        location: z.string().trim().max(120).default(''),
+        remark: z.string().trim().max(200).default(''),
+        at: z.coerce.date(),
+      }),
+    )
+    .min(1)
+    .max(500),
+});
+
+/** Couriers name statuses their own way; these are the words we have seen. Unknown words are refused, not guessed. */
+export function scanStatus(raw: string): ScanStatus | null {
+  const s = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (/^(RTO_DELIVERED|RTO_COMPLETED|RETURNED_TO_(SELLER|ORIGIN|SHIPPER)|RTO_RECEIVED)$/.test(s)) return 'RTO_DELIVERED';
+  if (/^(RTO|RTO_INITIATED|RTO_IN_TRANSIT|RETURN_TO_ORIGIN|RTO_OFD)$/.test(s)) return 'RTO_INITIATED';
+  if (/^(DELIVERED|DLVD)$/.test(s)) return 'DELIVERED';
+  if (/^(OUT_FOR_DELIVERY|OFD|DISPATCHED)$/.test(s)) return 'OUT_FOR_DELIVERY';
+  if (/^(NDR|UNDELIVERED|DELIVERY_FAILED|FAILED_DELIVERY|NOT_DELIVERED|FAILED_ATTEMPT)$/.test(s)) return 'NDR';
+  if (/^(PICKED_UP|PICKUP_DONE|PICKUP_COMPLETED|MANIFESTED_PICKED)$/.test(s)) return 'PICKED_UP';
+  if (/^(IN_TRANSIT|INTRANSIT|REACHED_HUB|AT_HUB|SHIPPED|CONNECTED|REACHED_AT_DESTINATION_HUB|IN_SCAN)$/.test(s)) return 'IN_TRANSIT';
+  return null;
+}
+
+const digits10 = (p: string) =>
+  p
+    .replace(/\D/g, '')
+    .replace(/^(91|0)(?=\d{10}$)/, '')
+    .slice(-10);
+
+/**
+ * Real-time intake: orders arrive from the store the moment they are placed,
+ * and courier scans the moment the courier pushes them. No sheets to upload,
+ * nothing waits for someone to notice.
+ */
+@Injectable()
+export class InboundService {
+  private readonly log = new Logger(InboundService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly brands: BrandService,
+    private readonly shipments: ShipmentsService,
+    private readonly tracking: TrackingService,
+  ) {}
+
+  /** Shopify's orders/create payload, mapped to our order. */
+  fromShopify(body: unknown): InboundOrder {
+    const b = body as Record<string, unknown> & {
+      shipping_address?: Record<string, string | null>;
+      customer?: {
+        phone?: string | null;
+        first_name?: string;
+        last_name?: string;
+        email?: string | null;
+      };
+      line_items?: Array<{
+        title?: string;
+        sku?: string | null;
+        quantity?: number;
+        price?: string;
+        grams?: number;
+      }>;
+      payment_gateway_names?: string[];
+    };
+    const a = b.shipping_address ?? {};
+    const gateways = (b.payment_gateway_names ?? []).join(' ');
+    // COD only when the customer chose it. A prepaid order still "pending" stays prepaid: the payment guard holds it until the money is in.
+    const cod = /cash on delivery|\bcod\b/i.test(gateways);
+    const total = Number(b.total_price ?? 0);
+    const paidOnline = Number(b.total_price ?? 0) - Number(b.total_outstanding ?? (cod ? total : 0));
+    const grams = Number(b.total_weight ?? 0);
+    const r = InboundOrderSchema.safeParse({
+      orderNumber: typeof b.name === 'string' ? b.name : typeof b.order_number === 'number' ? String(b.order_number) : '',
+      customerName: a.name ?? [b.customer?.first_name, b.customer?.last_name].filter(Boolean).join(' '),
+      customerPhone: a.phone ?? b.phone ?? b.customer?.phone ?? '',
+      customerEmail: (b.email as string | undefined) ?? b.customer?.email ?? undefined,
+      addressLine: [a.address1, a.address2].filter(Boolean).join(', '),
+      city: a.city ?? '',
+      state: a.province ?? '',
+      pincode: (a.zip ?? '').replace(/\s/g, ''),
+      paymentMode: cod ? 'COD' : 'PREPAID',
+      orderValue: total,
+      codAdvance: cod && paidOnline > 0 && paidOnline < total ? paidOnline : undefined,
+      weightGrams: grams > 0 ? Math.min(50_000, Math.round(grams)) : undefined,
+      items: (b.line_items ?? []).map((l) => ({
+        name: l.title ?? 'Item',
+        sku: l.sku ?? undefined,
+        qty: l.quantity ?? 1,
+        price: Number(l.price ?? 0),
+      })),
+    });
+    if (!r.success) throw new BadRequestException(r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
+    return r.data;
+  }
+
+  /**
+   * One order from the store. The same order sent twice is never made twice.
+   * With AUTO_BOOK=on it is booked at once with the recommended courier (a
+   * prepaid order still waits for its money); otherwise it waits in New orders.
+   * Missing details (no phone, bad pin code) open an issue at once, not after 24 hours.
+   */
+  async receive(o: InboundOrder, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const existing = await this.prisma.order.findUnique({
+      where: { brandId_orderNumber: { brandId, orderNumber: o.orderNumber } },
+    });
+    if (existing)
+      return {
+        orderId: existing.id,
+        orderNumber: o.orderNumber,
+        result: 'Already received',
+      };
+
+    const warehouse = o.warehouseCode
+      ? await this.prisma.warehouse.findUnique({
+          where: { brandId_code: { brandId, code: o.warehouseCode } },
+        })
+      : process.env.DEFAULT_WAREHOUSE_CODE
+        ? await this.prisma.warehouse.findUnique({
+            where: {
+              brandId_code: {
+                brandId,
+                code: process.env.DEFAULT_WAREHOUSE_CODE,
+              },
+            },
+          })
+        : await this.prisma.warehouse.findFirst({
+            where: { brandId },
+            orderBy: { createdAt: 'asc' },
+          });
+    if (!warehouse) throw new BadRequestException('No pickup warehouse set up: add one, or set DEFAULT_WAREHOUSE_CODE');
+
+    const phone = digits10(o.customerPhone);
+    const weight = o.weightGrams ?? Number(process.env.DEFAULT_WEIGHT_GRAMS ?? 500);
+    const cod = o.paymentMode === 'COD';
+    const advance = cod ? (o.codAdvance ?? 0) : 0;
+    const order = await this.prisma.order.create({
+      data: {
+        brandId,
+        orderNumber: o.orderNumber,
+        source: 'API',
+        status: 'NEW',
+        pickupWarehouseId: warehouse.id,
+        productBrand: o.productBrand ?? null,
+        customerName: o.customerName || 'Customer',
+        customerPhone: phone,
+        customerEmail: o.customerEmail ?? null,
+        addressLine: o.addressLine,
+        city: o.city,
+        state: o.state,
+        pincode: o.pincode,
+        paymentMode: o.paymentMode,
+        orderValue: o.orderValue,
+        codAdvance: advance,
+        codAmount: cod ? Math.round((o.orderValue - advance) * 100) / 100 : 0,
+        weightGrams: weight,
+        lengthCm: 20,
+        breadthCm: 15,
+        heightCm: 8,
+        items: o.items,
+        createdAt: now,
+      },
+    });
+
+    const problems = this.problems(order);
+    if (problems.length) {
+      const owner = await this.brands.ownerFor('OPS');
+      await this.prisma.redFlag.create({
+        data: {
+          brandId,
+          orderId: order.id,
+          type: 'ORDER_INCOMPLETE',
+          severity: 'WARNING',
+          ownerId: owner?.id,
+          waitingOn: 'OURS',
+          waitingSince: now,
+          createdAt: now,
+          title: `Order #${o.orderNumber} cannot be booked yet`,
+          message: `${problems.join('; ')}. Fix it on the order (or call the customer), then book.`,
+          action: 'Fix the details and book',
+          dueAt: new Date(now.getTime() + 4 * 3_600_000),
+        },
+      });
+      return {
+        orderId: order.id,
+        orderNumber: o.orderNumber,
+        result: `Received; needs details: ${problems.join('; ')}`,
+      };
+    }
+    if (process.env.AUTO_BOOK === 'on') {
+      const r = await this.book(order.id, now).catch((e: Error) => ({
+        error: e.message,
+      }));
+      return {
+        orderId: order.id,
+        orderNumber: o.orderNumber,
+        result: 'error' in r ? `Received; not booked yet: ${r.error}` : `Booked with ${r.courierName}, AWB ${r.awb}`,
+      };
+    }
+    return {
+      orderId: order.id,
+      orderNumber: o.orderNumber,
+      result: 'Received; waiting in New orders',
+    };
+  }
+
+  private problems(o: { customerPhone: string; pincode: string; addressLine: string; customerName: string }) {
+    const p: string[] = [];
+    if (!/^[6-9]\d{9}$/.test(o.customerPhone)) p.push('no valid 10-digit mobile number');
+    if (!/^[1-9]\d{5}$/.test(o.pincode)) p.push('pin code missing or wrong');
+    if (o.addressLine.trim().length < 8) p.push('address too short to deliver');
+    return p;
+  }
+
+  /** Books an order already in the system with its saved details and the recommended courier. */
+  async book(orderId: string, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const o = await this.prisma.order.findFirst({
+      where: { id: orderId, brandId },
+      include: { pickupWarehouse: true, rtoWarehouse: true },
+    });
+    if (!o) throw new NotFoundException('Order not found');
+    if (o.status === 'CANCELLED') throw new BadRequestException('This order is cancelled');
+    const problems = this.problems(o);
+    if (problems.length) throw new BadRequestException(`Fix the order first: ${problems.join('; ')}`);
+    const input: BookOrder = BookOrderSchema.parse({
+      orderNumber: o.orderNumber,
+      productBrand: o.productBrand ?? undefined,
+      customerName: o.customerName,
+      customerPhone: o.customerPhone,
+      addressLine: o.addressLine,
+      city: o.city || undefined,
+      state: o.state || undefined,
+      pincode: o.pincode,
+      warehouseCode: o.pickupWarehouse.code,
+      rtoWarehouseCode: o.rtoWarehouse?.code,
+      paymentMode: o.paymentMode,
+      orderValue: Number(o.orderValue),
+      codAdvance: Number(o.codAdvance) || undefined,
+      weightGrams: o.weightGrams,
+      lengthCm: o.lengthCm,
+      breadthCm: o.breadthCm,
+      heightCm: o.heightCm,
+      idempotencyKey: `order:${o.id}`,
+    });
+    return this.shipments.book(input, now);
+  }
+
+  /** Scans pushed by a courier. Unknown status words are reported back, never guessed. */
+  async scans(courierCode: string, body: z.infer<typeof PushScanSchema>, now = new Date()) {
+    const ok: Array<TrackingScan & { awb: string }> = [];
+    const unknown: string[] = [];
+    for (const s of body.scans) {
+      const status = scanStatus(s.status);
+      if (!status) unknown.push(`${s.awb}: "${s.status}"`);
+      else
+        ok.push({
+          awb: s.awb,
+          status,
+          location: s.location,
+          remark: s.remark,
+          occurredAt: s.at,
+        });
+    }
+    if (unknown.length) this.log.warn({ courierCode, unknown });
+    const r = ok.length ? await this.tracking.push(courierCode, ok, now) : { received: 0, outcomes: [] };
+    return { ...r, unknown };
+  }
+}
