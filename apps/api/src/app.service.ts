@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { heartbeat } from './jobs/jobs.service.js';
+import { verifyPassword } from './auth/passwords.js';
 import { PrismaService } from './prisma/prisma.service.js';
 
 @Injectable()
@@ -35,7 +36,13 @@ export class AppService {
   async goLive() {
     const env = (k: string) => !!process.env[k];
     const couriers = await this.prisma.courier.findMany({ where: { active: true }, select: { code: true, name: true, mode: true } });
+    // Sign-in safety: demo codes on screen or demo accounts with the published password let anyone in.
+    const demoUsers = await this.prisma.user.findMany({ where: { email: { endsWith: '@d2c.demo' }, active: true }, select: { passwordHash: true } });
+    const defaultPw = (await Promise.all(demoUsers.map((u) => (u.passwordHash ? verifyPassword(process.env.DEMO_PASSWORD ?? 'D2C@demo2026', u.passwordHash) : false)))).some(Boolean);
     const checks = [
+      { item: 'Sign-in codes sent to the phone, not shown on screen (OTP_DELIVERY)', ok: (process.env.OTP_DELIVERY ?? 'demo') !== 'demo', fix: 'While codes are shown on screen, the password alone lets anyone in. Connect SMS and set OTP_DELIVERY.' },
+      { item: 'Demo team accounts switched off or their password changed', ok: !defaultPw, fix: 'The demo accounts (…@d2c.demo) still use the published password. Add your real team in Settings, then switch the demo accounts off.' },
+      { item: 'No demo orders in the live database (SEED_DEMO_HISTORY=false)', ok: process.env.SEED_DEMO_HISTORY === 'false', fix: 'Use a fresh database with SEED_DEMO_HISTORY=false so sample orders never mix with real ones.' },
       { item: 'Public link for customer messages (PUBLIC_URL)', ok: env('PUBLIC_URL') || env('RENDER_EXTERNAL_URL'), fix: 'Set PUBLIC_URL to the site address, or every tracking link in SMS is broken.' },
       { item: 'Job loop running (deadlines, chasing, incidents)', ok: process.env.JOBS_ENABLED !== 'false', fix: 'Remove JOBS_ENABLED=false.' },
       { item: 'Payment guard on (prepaid ships only when the money is in)', ok: process.env.PAYMENT_GUARD !== 'off', fix: 'Remove PAYMENT_GUARD=off.' },
