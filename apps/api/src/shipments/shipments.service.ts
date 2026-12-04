@@ -1,3 +1,5 @@
+import { sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { AlertsService } from '../alerts/alerts.service.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slotLabel, slotWindow } from '../common/ist.js';
@@ -18,6 +20,7 @@ export class ShipmentsService {
     private readonly couriers: CouriersService,
     private readonly brands: BrandService,
     private readonly ledger: PaymentLedgerService,
+    private readonly alerts: AlertsService,
   ) {}
 
   /**
@@ -116,7 +119,9 @@ export class ShipmentsService {
     // A blocked order is kept in Orders on hold; it books by itself when the money arrives.
     let paid: GuardResult | null = null;
     if (guardOn()) {
-      paid = await this.ledger.check(brandId, input.orderNumber, { paymentMode: input.paymentMode, orderValue: input.orderValue, codAdvance: advance });
+      // The order's own value wins over a lower one typed at booking, so a partial payment cannot pass as full.
+      const value = Math.max(input.orderValue, Number(existing?.orderValue ?? 0));
+      paid = await this.ledger.check(brandId, input.orderNumber, { paymentMode: input.paymentMode, orderValue: value, codAdvance: advance });
       if (paid.status !== 'VERIFIED' && paid.status !== 'NOT_NEEDED') {
         const held = await this.prisma.order.upsert({
           where: { brandId_orderNumber: { brandId, orderNumber: input.orderNumber } },
@@ -220,7 +225,18 @@ export class ShipmentsService {
       return created;
     });
 
-    return { ...(await this.summary(shipment.id)), failedOver: failures };
+    const summary = await this.summary(shipment.id);
+    // Booked: an "order cannot be booked" issue for it is done.
+    await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: 'ORDER_INCOMPLETE', resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
+    // The customer gets the tracking link at once, so nobody has to call them.
+    const ord = await this.prisma.order.findUnique({ where: { id: shipment.orderId } });
+    if (ord) {
+      await sendCustomerUpdate(this.alerts, {
+        brandId, shipmentId: shipment.id, step: 'BOOKED', phone: ord.customerPhone, orderNumber: ord.orderNumber,
+        courier: summary.courierName, cod: ord.paymentMode === 'COD' ? Number(ord.codAmount) : 0, now,
+      });
+    }
+    return { ...summary, failedOver: failures };
   }
 
   /** Books many orders; each row succeeds or fails on its own. */
@@ -246,7 +262,7 @@ export class ShipmentsService {
     const open = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'BOOKING_FAILED', courierCode: e.courierCode, resolvedAt: null } });
     if (open) {
       await this.prisma.issueEvent.create({
-        data: { flagId: open.id, kind: 'SYSTEM', actorName: 'EcomNext', actorParty: 'SYSTEM', body: `Failed again for order #${orderNumber}: ${e.reason}`, createdAt: now },
+        data: { flagId: open.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `Failed again for order #${orderNumber}: ${e.reason}`, createdAt: now },
       });
       return;
     }

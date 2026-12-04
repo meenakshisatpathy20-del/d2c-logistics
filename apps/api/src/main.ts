@@ -4,7 +4,8 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // rawBody: gateway and store webhooks are signed over the exact bytes they sent.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   // Packing photos arrive as data URLs (resized on the phone first), so allow up to 6 MB.
   app.useBodyParser('json', { limit: '6mb' });
   app.setGlobalPrefix('api');

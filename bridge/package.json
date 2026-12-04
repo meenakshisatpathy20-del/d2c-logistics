@@ -1,0 +1,13 @@
+{
+  "name": "ecomnext-whatsapp-bridge",
+  "private": true,
+  "type": "module",
+  "description": "Links a company WhatsApp number to D2C Logistics: courier group messages go in, the agents' replies come out.",
+  "scripts": { "start": "node index.mjs" },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.24",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "0.12.0"
+  }
+}

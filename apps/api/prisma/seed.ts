@@ -186,10 +186,11 @@ async function main() {
 async function demoHistory(brandId: string) {
   const brands = new BrandService(prisma);
   const couriers = new CouriersService();
-  const ledger = new PaymentLedgerService(prisma, brands, new AlertsService(prisma, brands));
-  const shipments = new ShipmentsService(prisma, couriers, brands, ledger);
+  const alerts = new AlertsService(prisma, brands);
+  const ledger = new PaymentLedgerService(prisma, brands, alerts);
+  const shipments = new ShipmentsService(prisma, couriers, brands, ledger, alerts);
   const pickups = new PickupsService(prisma, couriers, brands);
-  const tracking = new TrackingService(prisma, couriers, brands);
+  const tracking = new TrackingService(prisma, couriers, brands, alerts);
 
   const products: Array<[string, string, number]> = [
     ['AccessHer', 'Gold-plated bangles set', 699],

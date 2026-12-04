@@ -1,13 +1,16 @@
 "use client";
 
-import { Card, DemoBadge } from "@/components/ui/primitives";
+import { Card } from "@/components/ui/primitives";
 import { getPayments } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { useLive } from "@/lib/use-live";
+import { CodPayouts } from "./cod-payouts";
 import { PaymentGuardPanel } from "./payment-guard";
+import { useShell } from "@/components/shell/app-shell";
 
 export function PaymentsView() {
   const { data } = useLive(getPayments, 60_000);
+  const { me } = useShell();
   if (!data) return <Card className="h-48 animate-pulse" />;
   const tiles = [
     { label: "COD with couriers", value: data.codOnTheWay.amount, sub: `${data.codOnTheWay.orders} parcels on the way`, dot: "bg-brand-blue" },
@@ -30,6 +33,7 @@ export function PaymentsView() {
         ))}
       </div>
 
+      <CodPayouts canImport={!!me && ["ADMIN", "FINANCE"].includes(me.role)} />
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="text-[15px] font-semibold text-ink">Advance COD</h2>
@@ -51,16 +55,6 @@ export function PaymentsView() {
               </div>
             ))}
           </dl>
-        </Card>
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold text-ink">Remittance and wallet</h2>
-            <DemoBadge />
-          </div>
-          <p className="mt-1 text-[13px] text-muted">
-            Courier COD remittance dates, wallet recharge and invoices connect when live courier accounts are added. Until then the amounts above come
-            from our own orders.
-          </p>
         </Card>
       </div>
     </>

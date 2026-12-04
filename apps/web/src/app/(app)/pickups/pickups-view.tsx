@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { CalendarClock, Check, FileText, Flag, Loader2, PackageCheck } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Timeline } from "@/app/(app)/today-view";
+import { Timeline } from "@/app/(app)/overview/today-view";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Card, DemoBadge, type Tone } from "@/components/ui/primitives";
 import { announceShipmentsChanged, type CourierInfo, getCouriers, getToday, getUpcomingPickups, postponePickup, type UpcomingPickup } from "@/lib/api";

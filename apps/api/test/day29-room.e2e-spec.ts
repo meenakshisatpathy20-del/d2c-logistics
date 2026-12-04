@@ -1,0 +1,114 @@
+import 'dotenv/config';
+import { INestApplication } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import request from 'supertest';
+import { App } from 'supertest/types.js';
+import { AppModule } from './../src/app.module.js';
+import { PrismaService } from './../src/prisma/prisma.service.js';
+import { signedIn } from './sign-in.js';
+
+process.env.JOBS_ENABLED = 'false';
+const TOKEN = 'test-agent-token-29xx';
+const run = `R${Date.now().toString(36).toUpperCase()}`;
+const HOUR = 3600_000;
+
+describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let founder: Awaited<ReturnType<typeof signedIn>>;
+
+  beforeAll(async () => {
+    process.env.AGENT_INBOUND_TOKEN = TOKEN;
+    const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleFixture.createNestApplication();
+    app.setGlobalPrefix('api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    founder = await signedIn(app.getHttpServer());
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  async function booked(n: string, courierCode = 'XPRESSBEES') {
+    const b = await founder
+      .post('/api/shipments')
+      .send({ orderNumber: `E2E-${run}-${n}`, customerName: 'Room Tester', customerPhone: '9812345676', addressLine: 'Flat 9, Hill Road, Bandra', city: 'Mumbai', pincode: '400050', warehouseCode: 'WHFQFV', paymentMode: 'COD', orderValue: 899, weightGrams: 400, lengthCm: 20, breadthCm: 15, heightCm: 8, courierCode, idempotencyKey: `e2e-${run}-${n}` })
+      .expect(201);
+    return prisma.shipment.findUniqueOrThrow({ where: { id: b.body.id } });
+  }
+
+  it('a courier excuse in the group is filed by Triage, checked by Proof and answered in the group', async () => {
+    const s = await booked('A');
+    await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Sakshi Shaw D2c', text: `kindly update on pickup ${s.awb}` }).expect(200);
+    await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Ravi N.', text: 'pickup attempted, warehouse closed' }).expect(200);
+    const feed = (await founder.get('/api/room/XPRESSBEES').expect(200)).body;
+    const agents = feed.messages.filter((m: { party: string }) => m.party === 'AGENT');
+    expect(agents.map((m: { agent: string }) => m.agent)).toEqual(expect.arrayContaining(['TRIAGE', 'CHASER', 'PROOF']));
+    const proof = agents.find((m: { agent: string }) => m.agent === 'PROOF');
+    expect(proof.toGroup).toBe(true);
+    expect(proof.reason).toMatch(/Star India is open/);
+    expect(proof.confidence).toBeTruthy();
+    expect(feed.cases.length).toBeGreaterThan(0);
+  });
+
+  it('"checking" gets the Chaser asking for a name and a time, in the group', async () => {
+    const s = await booked('B');
+    await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Sakshi Shaw D2c', text: `status of pickup ${s.awb}?` }).expect(200);
+    await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Ravi N.', text: 'checking' }).expect(200);
+    const feed = (await founder.get('/api/room/XPRESSBEES').expect(200)).body;
+    // The reply to "checking" (other tests leave simulated future reminders in this room, so not simply the last message).
+    const last = feed.messages.find((m: { agent: string | null; body: string }) => m.agent === 'CHASER' && m.body.includes(s.awb) && /name and a pickup time/.test(m.body));
+    expect(last?.agent).toBe('CHASER');
+    expect(last.body).toMatch(/name and a pickup time/);
+  });
+
+  it('the bridge collects what the agents say, once', async () => {
+    await request(app.getHttpServer()).get('/api/room/bridge/outbox').expect(401);
+    const first = await request(app.getHttpServer()).get('/api/room/bridge/outbox').set('x-agent-token', TOKEN).expect(200);
+    expect(first.body.length).toBeGreaterThan(0);
+    expect(first.body[0].text).toMatch(/D2C Logistics/);
+    const again = await request(app.getHttpServer()).get('/api/room/bridge/outbox').set('x-agent-token', TOKEN).expect(200);
+    expect(again.body.map((m: { id: string }) => m.id)).not.toContain(first.body[0].id);
+  });
+
+  it('14 stuck parcels become one incident with a cause; the fix is approved and the scans verify it', async () => {
+    const r = await founder.post('/api/incidents/demo/scenario').expect(200);
+    expect(r.body.parcels).toBe(14);
+    expect(r.body.incidentId).toBeTruthy();
+    const inc = (await founder.get(`/api/incidents/${r.body.incidentId}`).expect(200)).body;
+    expect(inc.cause).toBe('COURIER_HUB');
+    expect(inc.confidence).toBe('HIGH');
+    expect(inc.evidence[0].text).toMatch(/packed/);
+    expect(inc.parcels).toHaveLength(14);
+    expect(inc.valueHeld).toBeGreaterThan(0);
+
+    await founder.post(`/api/incidents/${inc.id}/demo-scans`).expect(400); // not before approval
+    const ok = (await founder.post(`/api/incidents/${inc.id}/approve`).expect(200)).body;
+    expect(ok.status).toBe('VERIFYING');
+    await founder.post(`/api/incidents/${inc.id}/approve`).expect(400); // never twice
+    const moved = await prisma.shipment.findMany({ where: { id: { in: inc.parcels.map((p: { id: string }) => p.id) } } });
+    expect(moved.every((m) => m.courierCode !== 'XPRESSBEES')).toBe(true);
+
+    const done = (await founder.post(`/api/incidents/${inc.id}/demo-scans`).expect(200)).body;
+    expect(done.status).toBe('RESOLVED');
+    expect(done.result).toMatch(/Verified: all 14 parcels/);
+  });
+
+  it('a fix that the scans do not confirm is Escalated, never Resolved', async () => {
+    const r = await founder.post('/api/incidents/demo/scenario').expect(200);
+    await founder.post(`/api/incidents/${r.body.incidentId}/approve`).expect(200);
+    const { IncidentsService } = await import('./../src/incidents/incidents.service.js');
+    await app.get(IncidentsService).verify(new Date(Date.now() + 5 * HOUR));
+    const inc = (await founder.get(`/api/incidents/${r.body.incidentId}`).expect(200)).body;
+    expect(inc.status).toBe('ESCALATED');
+    expect(inc.result).toMatch(/still not scanned/);
+  });
+  it('one click plays a demo chat through the real agents', async () => {
+    const r = await founder.post('/api/room/demo-chat').expect(200);
+    expect(r.body.awb).toBeTruthy();
+    const feed = (await founder.get('/api/room/XPRESSBEES').expect(200)).body;
+    const agents = feed.messages.filter((m: { party: string }) => m.party === 'AGENT').map((m: { agent: string }) => m.agent);
+    expect(agents).toEqual(expect.arrayContaining(['TRIAGE', 'CHASER', 'PROOF']));
+  });
+});

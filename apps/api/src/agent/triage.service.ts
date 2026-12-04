@@ -8,11 +8,14 @@ import { IssuesService } from '../issues/issues.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AGENT_NAME } from './agent.service.js';
 import { llmTriage } from './llm.js';
+import { RoomService } from './room.service.js';
 import { type ChatLine, cleanName, looksLikeAwb, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
 import { timeLabel } from './when.js';
 
 const HOUR = 3600_000;
 const MAX_MESSAGES = 600;
+/** The AI reads at most this many messages per import; the rest are filed by the rules alone, so a long export stays fast. */
+const MAX_AI_READS = 40;
 
 export const TriageSchema = z.object({
   text: z.string().trim().min(2, 'Paste the chat or a message').max(500_000),
@@ -24,13 +27,15 @@ export const TriageSchema = z.object({
 export const GroupMessageSchema = z.object({
   courierCode: z.string().trim().toUpperCase().optional(),
   sender: z.string().trim().min(1).max(80),
-  text: z.string().trim().min(1).max(4000),
+  text: z.string().trim().max(4000).default(''),
+  /** A photo sent with the message (data URL), e.g. a "warehouse closed" shutter. */
+  photo: z.string().max(8_000_000).optional(),
   at: z.coerce.date().optional(),
-});
+}).refine((m) => m.text.length > 0 || !!m.photo, 'Send a message or a photo');
 
 type Actor = { id: string; name: string; role: string };
 type Ship = Prisma.ShipmentGetPayload<{ include: { order: true; courier: true } }>;
-type Line = ChatLine & { party: Party };
+type Line = ChatLine & { party: Party; photoId?: string | null };
 export type TriageItem = { at: Date; sender: string; party: Party; text: string; kind: string; did: string[]; tone: 'red' | 'amber' | 'green' | 'blue' | 'grey'; href?: string };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -50,6 +55,7 @@ export class TriageService {
     private readonly prisma: PrismaService,
     private readonly brands: BrandService,
     private readonly issues: IssuesService,
+    private readonly room: RoomService,
   ) {}
 
   async triage(input: z.infer<typeof TriageSchema>, actor: Actor, now = new Date()) {
@@ -66,7 +72,7 @@ export class TriageService {
   }
 
   /** One live message from the WhatsApp (or Telegram) bridge. */
-  async groupMessage(m: z.infer<typeof GroupMessageSchema>, now = new Date()) {
+  async groupMessage(m: z.infer<typeof GroupMessageSchema>, now = new Date(), source: 'WEBHOOK' | 'PANEL' = 'WEBHOOK') {
     const brandId = await this.brands.currentBrandId();
     const courier = m.courierCode ? await this.prisma.courier.findUnique({ where: { code: m.courierCode } }) : null;
     const who = await this.people(brandId, courier?.code ?? null, []);
@@ -74,7 +80,10 @@ export class TriageService {
     // Cases it opens belong to the ops owner, as if they had filed them.
     const owner = await this.brands.ownerFor('OPS');
     if (!owner) throw new BadRequestException('No active ops team member to own the cases');
-    return this.process(brandId, [{ sender, sentAt: m.at ?? now, body: m.text, party: who(sender) }], courier, 'WEBHOOK', { id: owner.id, name: owner.name, role: 'OPS' }, now);
+    const photoId = m.photo ? await this.room.savePhoto(brandId, m.photo) : null;
+    // A photo alone in a pickup chat is most often the "closed" proof.
+    const body = m.text || (photoId ? 'Pickup attempted, warehouse closed (photo)' : '');
+    return this.process(brandId, [{ sender, sentAt: m.at ?? now, body, party: who(sender), photoId }], courier, source, { id: owner.id, name: owner.name, role: 'OPS' }, now);
   }
 
   /**
@@ -84,7 +93,7 @@ export class TriageService {
    */
   private async people(brandId: string, courierCode: string | null, ourNames: string[]) {
     const [team, contacts, vendors] = await Promise.all([
-      this.prisma.user.findMany({ where: { brandId, active: true, role: { notIn: ['VENDOR', 'COURIER'] } }, select: { name: true } }),
+      this.prisma.user.findMany({ where: { brandId, active: true, role: { notIn: ['VENDOR', 'COURIER'] } }, select: { name: true, phone: true } }),
       this.prisma.courierContact.findMany({ where: { brandId, active: true }, select: { name: true, phone: true } }),
       this.prisma.warehouse.findMany({ where: { brandId }, select: { contactName: true, contactPhone: true, name: true } }),
     ]);
@@ -92,11 +101,14 @@ export class TriageService {
     const teamFirst = new Set([...team.map((u) => first(u.name)), ...ourNames.map(first)].filter((n) => n.length > 2 && !['ops', 'founder', 'support', 'finance'].includes(n)));
     const ourFull = new Set(ourNames);
     const courierFirst = new Set(contacts.map((c) => first(c.name)));
-    const phones = new Map<string, Party>([...contacts.map((c) => [c.phone, 'COURIER'] as const), ...vendors.map((v) => [v.contactPhone, 'VENDOR'] as const)]);
+    // A phone number is proof of who is writing; a name is only a hint (anyone can call themselves "D2C").
+    const phones = new Map<string, Party>([...contacts.map((c) => [c.phone, 'COURIER'] as const), ...vendors.map((v) => [v.contactPhone, 'VENDOR'] as const), ...team.map((u) => [u.phone, 'OURS'] as const)]);
     return (sender: string): Party => {
       const s = sender.toLowerCase();
       const digits = sender.replace(/\D/g, '').slice(-10);
       if (digits.length === 10 && phones.has(digits)) return phones.get(digits)!;
+      // A known courier person's name wins over a "D2C" in the name.
+      if (courierFirst.has(first(sender)) && !ourFull.has(s)) return 'COURIER';
       if (ourFull.has(s) || /\bd2c\b|ecomnext|d2c ?mall/i.test(sender) || teamFirst.has(first(sender))) return 'OURS';
       if (vendors.some((v) => s.includes(v.name.toLowerCase()))) return 'VENDOR';
       if (courierFirst.has(first(sender))) return 'COURIER';
@@ -112,6 +124,7 @@ export class TriageService {
     const unmatchedAll = new Set<string>();
     let promises = 0;
     let skipped = 0;
+    let aiReads = 0;
     // A reply like "Aligned for tomorrow" names no AWB: it answers the last list in the chat.
     let context: { refs: string[]; at: Date } | null = await this.lastContext(brandId, courier?.code ?? null, lines[0]?.sentAt ?? now);
 
@@ -125,13 +138,15 @@ export class TriageService {
       }
       let r: Reading = read(l.body, l.sentAt);
       let readBy = 'RULES';
-      if (r.kind === 'INFO' && l.body.length >= 12) {
-        const ai = await llmTriage(l.body, l.sentAt).catch((e) => (this.log.warn(`Claude triage failed: ${(e as Error).message}`), null));
+      if (r.kind === 'INFO' && l.body.length >= 12 && aiReads++ < MAX_AI_READS) {
+        const ai = await llmTriage(l.body, l.sentAt).catch((e) => (this.log.warn(`AI triage failed: ${(e as Error).message}`), null));
         if (ai) {
           r = { ...r, ...ai, refs: r.refs };
-          readBy = 'CLAUDE';
+          readBy = 'AI';
         }
       }
+      // "checking", "ok ji" from the courier right after an ask is their answer to it, not small talk.
+      if (r.kind === 'INFO' && !r.refs.length && (l.party === 'COURIER' || l.party === 'UNKNOWN') && context) r = { ...r, kind: 'REPLY' };
       const own = r.refs.length > 0;
       const refs = own ? r.refs : context && l.sentAt.getTime() - context.at.getTime() < 24 * HOUR && ['PROMISE', 'DONE', 'CLAIM', 'REPLY'].includes(r.kind) ? context.refs : [];
       if (own) context = { refs: r.refs, at: l.sentAt };
@@ -164,16 +179,16 @@ export class TriageService {
           did.push(`${res.created ? 'Opened' : 'Updated'} ${RAISED[type]?.label.toLowerCase() ?? 'case'} for #${s.order.orderNumber} (${s.courier.name})`);
         }
         if (unmatched.length && courier && (party === 'OURS' || r.kind !== 'INFO')) {
-          // AWBs still booked outside EcomNext (Velocity, the courier's own panel): one case per courier and problem, with the list.
+          // AWBs still booked outside D2C Logistics (another panel or the courier's own): one case per courier and problem, with the list.
           const res = await this.fileOnCourier(brandId, courier, r.type && RAISED[r.type] ? r.type : 'PICKUP_PENDING', l, r, party, unmatched, me, now);
           if (res) {
             (res.created ? opened : updated).add(res.id);
             flagIds.push(res.id);
             href ??= `/issues/${res.id}`;
-            did.push(`${plural(unmatched.length, 'AWB')} not on EcomNext: ${res.created ? 'opened' : 'added to'} the ${courier.name} case`);
+            did.push(`${plural(unmatched.length, 'AWB')} not on D2C Logistics: ${res.created ? 'opened' : 'added to'} the ${courier.name} case`);
           }
         } else if (unmatched.length) {
-          did.push(`${plural(unmatched.length, 'AWB')} not on EcomNext${courier ? '' : '. Pick the courier for this chat to open a case for them'}`);
+          did.push(`${plural(unmatched.length, 'AWB')} not on D2C Logistics${courier ? '' : '. Pick the courier for this chat to open a case for them'}`);
         }
         unmatched.forEach((u) => unmatchedAll.add(u));
       } else if ((r.kind === 'MONEY' || r.kind === 'BLOCKED') && courier && r.type) {
@@ -211,9 +226,14 @@ export class TriageService {
           unmatched,
           readBy,
           hash,
+          photoId: l.photoId ?? null,
           createdAt: now,
         },
       });
+      // Live from the group: the agents answer in the room (an imported export is history, not answered).
+      if ((source === 'WEBHOOK' || source === 'PANEL') && courier) {
+        await this.room.afterLine({ brandId, courier, sender: l.sender, party: l.party, body: l.body, sentAt: l.sentAt, reading: r, readBy, refs, flagIds, photoId: l.photoId ?? null, now }).catch((e) => this.log.warn(`Room: ${(e as Error).message}`));
+      }
       items.push({
         at: l.sentAt,
         sender: l.sender,
@@ -227,7 +247,7 @@ export class TriageService {
     }
 
     const fresh = lines.length - skipped;
-    const summary = `Read ${plural(fresh, 'message')}${skipped ? ` (${skipped} already read before)` : ''}${courier ? ` from the ${courier.name} chat` : ''}: opened ${plural(opened.size, 'case')}, updated ${updated.size}, logged ${plural(promises, 'promise')}.${unmatchedAll.size ? ` ${plural(unmatchedAll.size, 'AWB')} are not on EcomNext yet.` : ''}`;
+    const summary = `Read ${plural(fresh, 'message')}${skipped ? ` (${skipped} already read before)` : ''}${courier ? ` from the ${courier.name} chat` : ''}: opened ${plural(opened.size, 'case')}, updated ${updated.size}, logged ${plural(promises, 'promise')}.${unmatchedAll.size ? ` ${plural(unmatchedAll.size, 'AWB')} are not on D2C Logistics yet.` : ''}`;
     if (fresh) {
       await this.prisma.agentMessage.create({
         data: {
@@ -286,13 +306,18 @@ export class TriageService {
     const list = awbs.length ? ` AWBs: ${awbs.join(', ')}.` : '';
     if (open) {
       await this.issues.logChat(open.id, { party, who: l.sender, body: `${l.body}${list}`.slice(0, 2000), kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
+      if (awbs.length) {
+        // The case title always names every AWB on it, so the courier sees which parcels without opening it.
+        const known = [...new Set([...(/AWBs?: ([\d,\s A-Z-]+)/.exec(open.message)?.[1] ?? '').split(/[,\s]+/).filter((x) => x.length >= 8), ...awbs])];
+        await this.prisma.redFlag.update({ where: { id: open.id }, data: { title: this.awbTitle(courier.name, type, known), message: `${open.message.replace(/ AWBs?: [\d,\s A-Z-]+\.?$/, '')} AWBs: ${known.join(', ')}.`.slice(0, 2000) } });
+      }
       return { id: open.id, created: false };
     }
     if (r.kind === 'DONE') return null;
     const raised = (await this.issues.raise(
       {
         type,
-        title: awbs.length ? `${courier.name}: ${plural(awbs.length, 'AWB')}, ${RAISED[type].label.toLowerCase()}` : undefined,
+        title: awbs.length ? this.awbTitle(courier.name, type, awbs) : undefined,
         body: `From the ${courier.name} WhatsApp group, ${l.sender}: ${l.body}${list}`.slice(0, 2000),
         courierCode: courier.code,
         waitingOn: party === 'OURS' ? 'COURIER' : 'OURS',
@@ -302,6 +327,12 @@ export class TriageService {
     )) as { id: string };
     if (party !== 'OURS' && r.promiseAt) await this.issues.logChat(raised.id, { party, who: l.sender, body: l.body, kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
     return { id: raised.id, created: true };
+  }
+
+  /** "Xpressbees: pickup pending · 375731260024, 375731164629 +1" */
+  private awbTitle(courier: string, type: string, awbs: string[]) {
+    const shown = awbs.slice(0, 2).join(', ');
+    return `${courier}: ${RAISED[type].label.toLowerCase()} · ${shown}${awbs.length > 2 ? ` +${awbs.length - 2}` : ''}`.slice(0, 120);
   }
 
   /** The Resolve Hub ledger: what was read, newest first. */

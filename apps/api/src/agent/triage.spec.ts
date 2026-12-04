@@ -45,6 +45,6 @@ describe('Triage: reading a courier WhatsApp chat', () => {
     expect(read('375731164629 picked up', now).kind).toBe('DONE');
     expect(read('is it not yet marked rto getting it update soon', now)).toMatchObject({ kind: 'PROMISE', promiseAt: null });
     expect(read('₹1,788 will be adjusted in next cycle', now)).toMatchObject({ kind: 'MONEY', type: 'CREDIT_NOTE_PENDING', amount: 1788 });
-    expect(read('business with velocity is on hold until these AWBs are picked', now)).toMatchObject({ kind: 'BLOCKED', type: 'BOOKING_BLOCKED' });
+    expect(read('business with you is on hold until these AWBs are picked', now)).toMatchObject({ kind: 'BLOCKED', type: 'BOOKING_BLOCKED' });
   });
 });

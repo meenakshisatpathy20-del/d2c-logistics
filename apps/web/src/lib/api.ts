@@ -267,6 +267,8 @@ export type OrderRow = {
   rtoRisk: "LOW" | "MEDIUM" | "HIGH" | null;
   canCancel: boolean;
   labelUrl: string | null;
+  /** Set when the payment check is holding the order: money not in our account, wrong QR or refunded. */
+  paymentHold: { status: "PENDING" | "MISMATCH" | "REFUNDED"; reason: string | null } | null;
 };
 
 export type OrdersPage = {
@@ -749,3 +751,104 @@ export type ProofCheck = {
 export const checkPaymentProof = (b: { orderNumber: string; dataUrl?: string; utr?: string; payee?: string }) =>
   request<ProofCheck>("/api/payments/proof", { method: "POST", body: JSON.stringify(b) });
 export const setPayees = (payees: string[]) => request<{ payees: string[] }>("/api/payments/accounts", { method: "PUT", body: JSON.stringify({ payees }) });
+
+// ---------- Live room: courier groups and agents ----------
+
+export type RoomSummary = { code: string; name: string; messages: number; openCases: number; last: { sender: string; body: string; at: string } | null };
+export const getRooms = () => request<{ bridge: boolean; rooms: RoomSummary[] }>("/api/room");
+export type RoomMessage = {
+  id: string;
+  at: string;
+  sender: string;
+  party: "OURS" | "COURIER" | "VENDOR" | "UNKNOWN" | "AGENT";
+  agent: "TRIAGE" | "CHASER" | "PROOF" | "PAYMENT" | "CLOCK" | null;
+  body: string;
+  kind: string;
+  refs: string[];
+  flagId: string | null;
+  toGroup: boolean;
+  outbox: string | null;
+  reason: string | null;
+  confidence: "HIGH" | "MEDIUM" | "NOT_SURE" | null;
+  readBy: string;
+  photoId: string | null;
+};
+export type RoomFeed = {
+  bridge: boolean;
+  contacts: { name: string; role: string }[];
+  messages: RoomMessage[];
+  cases: { id: string; title: string; waitingOn: string | null; waitingSince: string | null; promiseAt: string | null; promisesBroken: number; reminderCount: number }[];
+  incidents: { id: string; title: string; status: string; confidence: string; parcels: number }[];
+};
+export const getRoom = (code: string) => request<RoomFeed>(`/api/room/${code}`);
+export const postToRoom = (code: string, b: { sender: string; text: string; photo?: string }) => request<unknown>(`/api/room/${code}/message`, { method: "POST", body: JSON.stringify(b) });
+export const roomPhotoUrl = (id: string) => `${API_URL}/api/room/photos/${id}`;
+
+// ---------- Incidents ----------
+
+export type IncidentRow = {
+  id: string;
+  title: string;
+  kind: "PICKUP" | "GATEWAY";
+  gateway: string | null;
+  backup: string | null;
+  courier: string;
+  courierCode: string | null;
+  vendor: string;
+  cause: "COURIER_HUB" | "VENDOR_NOT_PACKED" | "GATEWAY_DOWN" | "CHECKOUT_BROKEN";
+  confidence: "HIGH" | "MEDIUM" | "NOT_SURE";
+  evidence: { text: string; points: number; for: string }[];
+  explain: string | null;
+  parcelsCount: number;
+  valueHeld: number;
+  codAtRisk: number;
+  status: "OPEN" | "VERIFYING" | "RESOLVED" | "ESCALATED";
+  action: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  verifyBy: string | null;
+  result: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+};
+export type IncidentDetail = IncidentRow & { parcels: { id: string; orderId: string; orderNumber: string; awb: string; courier: string; status: string; value: number; cod: number; packed: boolean }[] };
+export const getIncidents = () => request<IncidentRow[]>("/api/incidents");
+export const getIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}`);
+export const approveIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/approve`, { method: "POST" });
+export const undoIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/undo`, { method: "POST" });
+export type GoLive = { ready: boolean; done: number; total: number; checks: { item: string; ok: boolean; fix: string }[] };
+export const getGoLive = () => request<GoLive>("/api/go-live");
+export const demoIncident = () => request<{ parcels: number; incidentId: string | null }>("/api/incidents/demo/scenario", { method: "POST" });
+export const demoScans = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/demo-scans`, { method: "POST" });
+export type AgentsToday = { bridge: boolean; read: number; said: number; rejected: number; promises: number; incidentsOpen: number; incidentsResolved: number };
+export const getAgentsToday = () => request<AgentsToday>("/api/room/stats");
+export const playDemoChat = () => request<{ ok: boolean; awb: string }>("/api/room/demo-chat", { method: "POST" });
+
+// ---------- COD payouts (courier remittance, order by order) ----------
+
+export type CodBucket = { count: number; amount: number };
+export type CodStatus = {
+  remitDays: number;
+  totals: Record<"RECEIVED" | "SHORT" | "DUE" | "OVERDUE", CodBucket>;
+  couriers: ({ code: string; name: string } & Record<"RECEIVED" | "SHORT" | "DUE" | "OVERDUE", CodBucket>)[];
+  open: { shipmentId: string; orderId: string; orderNumber: string; awb: string; courier: string; cod: number; remitted: number; missing: number; state: "SHORT" | "OVERDUE"; dueAt: string; deliveredAt: string }[];
+};
+export const getCod = () => request<CodStatus>("/api/cod");
+export const importCodPayout = (csv: string) =>
+  request<{ rows: number; matched: number; errors: string[]; outcomes: { awb: string; result: string }[] }>("/api/cod/import", { method: "POST", body: JSON.stringify({ csv }) });
+
+// ---------- J.A.R.V.I.S. ----------
+
+export type Briefing = {
+  at: string;
+  atRisk: number;
+  items: { key: string; title: string; detail: string; amount: number; count: number; link: string }[];
+  today: { pickups: number; parcels: number };
+  text: string;
+};
+export type Trust = {
+  people: { person: string; courier: string; courierCode: string; kept: number; broken: number; pending: number; score: number | null }[];
+  couriers: { courierCode: string; courier: string; kept: number; broken: number; score: number | null }[];
+};
+export const getBriefing = () => request<Briefing>("/api/jarvis/briefing");
+export const getTrust = () => request<Trust>("/api/jarvis/trust");
