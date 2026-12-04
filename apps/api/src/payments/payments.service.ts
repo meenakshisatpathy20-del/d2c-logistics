@@ -12,12 +12,14 @@ const PRE_PICKUP = ['BOOKED', 'PICKUP_SCHEDULED'];
 
 /** One payment event in our own shape; a gateway's webhook is mapped to this. */
 export const PaymentEventSchema = z.object({
-  event: z.enum(['payment.captured', 'payment.failed', 'refund.processed']),
+  event: z.enum(['payment.authorized', 'payment.captured', 'payment.failed', 'refund.processed', 'payment.reversed']),
   orderNumber: z.string().trim().min(1).max(40).transform((v) => v.replace(/^#/, '')),
   reference: z.string().trim().min(4).max(80),
   amount: z.number().positive(),
   payee: z.string().trim().max(120).optional(),
   method: z.string().trim().max(30).optional(),
+  gateway: z.string().trim().max(30).optional(),
+  errorCode: z.string().trim().max(60).optional(),
   at: z.coerce.date().optional(),
 });
 export type PaymentEvent = z.infer<typeof PaymentEventSchema>;
@@ -60,7 +62,11 @@ export class PaymentsService {
     const brandId = await this.brands.currentBrandId();
     const at = e.at ?? now;
     const existing = await this.prisma.payment.findUnique({ where: { brandId_reference: { brandId, reference: e.reference } } });
-    if (e.event === 'refund.processed') {
+    if (e.event === 'payment.reversed') {
+      // A chargeback or reversal: the money left us, the same as a full refund.
+      if (!existing) throw new BadRequestException(`No payment ${e.reference} to reverse`);
+      await this.prisma.payment.update({ where: { id: existing.id }, data: { refundedAmount: existing.amount, status: 'REFUNDED', refundedAt: at } });
+    } else if (e.event === 'refund.processed') {
       if (!existing) throw new BadRequestException(`No payment ${e.reference} to refund`);
       const refunded = Math.min(Number(existing.amount), Number(existing.refundedAmount) + e.amount);
       await this.prisma.payment.update({
@@ -74,14 +80,86 @@ export class PaymentsService {
         method: e.method?.toUpperCase() ?? null,
         payee: e.payee || null,
         amount: e.amount,
-        status: e.event === 'payment.failed' ? 'FAILED' : 'CAPTURED',
+        status: e.event === 'payment.failed' ? 'FAILED' : e.event === 'payment.authorized' ? 'AUTHORIZED' : 'CAPTURED',
         paidAt: at,
+        gateway: e.gateway?.toUpperCase() ?? null,
+        errorCode: e.errorCode?.toUpperCase() ?? null,
       };
       // A refund already recorded is never undone by a late "captured" retry.
-      if (existing) await this.prisma.payment.update({ where: { id: existing.id }, data: existing.status.includes('REFUNDED') ? { orderNumber: e.orderNumber } : data });
+      // Nor does a late "authorized" downgrade money that was already captured.
+      const keep = existing && (existing.status.includes('REFUNDED') || (existing.status === 'CAPTURED' && data.status === 'AUTHORIZED'));
+      if (existing) await this.prisma.payment.update({ where: { id: existing.id }, data: keep ? { orderNumber: e.orderNumber } : data });
       else await this.prisma.payment.create({ data: { ...data, brandId, reference: e.reference, createdAt: now } });
     }
     return this.recheck(brandId, existing?.orderNumber ?? e.orderNumber, now, `${e.event} ${e.reference}`);
+  }
+
+  /**
+   * Razorpay's own webhook, mapped to our event. The order number comes from
+   * the order's notes (order_id / order_number) or its receipt.
+   */
+  fromRazorpay(body: unknown): PaymentEvent | null {
+    const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+    const b = body as { event?: string; created_at?: number; payload?: Record<string, { entity?: Record<string, unknown> }> };
+    const pay = b.payload?.payment?.entity ?? {};
+    const refund = b.payload?.refund?.entity;
+    const notes = (pay.notes ?? {}) as Record<string, unknown>;
+    const map: Record<string, PaymentEvent['event']> = {
+      'payment.authorized': 'payment.authorized',
+      'payment.captured': 'payment.captured',
+      'payment.failed': 'payment.failed',
+      'refund.processed': 'refund.processed',
+      'payment.dispute.lost': 'payment.reversed',
+    };
+    const event = map[b.event ?? ''];
+    if (!event) return null;
+    const orderNumber = str(notes.order_number ?? notes.order_id ?? notes.orderNumber ?? pay.receipt ?? pay.order_id ?? '').trim();
+    const paise = Number(refund && event === 'refund.processed' ? refund.amount : pay.amount);
+    const parsed = PaymentEventSchema.safeParse({
+      event,
+      orderNumber: orderNumber || 'UNKNOWN',
+      reference: str(pay.id ?? ''),
+      amount: paise / 100,
+      method: pay.method ? str(pay.method) : undefined,
+      payee: pay.vpa ? str(pay.vpa) : undefined,
+      gateway: 'RAZORPAY',
+      errorCode: pay.error_code ? str(pay.error_code) : undefined,
+      at: b.created_at ? new Date(b.created_at * 1000) : undefined,
+    });
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
+    return parsed.data;
+  }
+
+  /**
+   * Money in our account with no order behind it (the customer paid, the store
+   * never made the order). After 30 minutes it becomes one issue for finance:
+   * a person decides to create the order or refund. Nothing is refunded by itself.
+   */
+  async orphans(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const since = new Date(now.getTime() - 7 * 86_400_000);
+    const before = new Date(now.getTime() - Number(process.env.ORPHAN_PAYMENT_MIN ?? 30) * 60_000);
+    const paid = await this.prisma.payment.findMany({ where: { brandId, status: 'CAPTURED', paidAt: { gte: since, lte: before } }, take: 500 });
+    if (!paid.length) return 0;
+    const known = await this.prisma.order.findMany({ where: { brandId, orderNumber: { in: paid.map((p) => p.orderNumber) } }, select: { orderNumber: true } });
+    const have = new Set(known.map((o) => o.orderNumber));
+    const owner = await this.prisma.user.findFirst({ where: { brandId, role: { in: ['FINANCE', 'ADMIN'] }, active: true }, orderBy: [{ role: 'desc' }, { createdAt: 'asc' }] });
+    let n = 0;
+    for (const p of paid.filter((x) => !have.has(x.orderNumber))) {
+      const title = `${inr(Number(p.amount))} received with no order (${p.reference})`;
+      const exists = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'MONEY_WITHOUT_ORDER', title } });
+      if (exists) continue;
+      await this.prisma.redFlag.create({
+        data: {
+          brandId, type: 'MONEY_WITHOUT_ORDER', severity: 'CRITICAL', title, ownerId: owner?.id, waitingOn: 'OURS', waitingSince: now, createdAt: now,
+          message: `${p.gateway ?? p.source} payment ${p.reference}${p.orderNumber && p.orderNumber !== 'UNKNOWN' ? ` for "${p.orderNumber}"` : ''} on ${p.paidAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}, but no such order exists. The customer has paid and will be waiting.`,
+          action: 'Create the order, or refund the customer from the gateway',
+          dueAt: new Date(now.getTime() + 4 * 3_600_000),
+        },
+      });
+      n++;
+    }
+    return n;
   }
 
   /** The day's gateway export or bank/UPI statement, as CSV. Re-importing the same file changes nothing. */
@@ -122,6 +200,8 @@ export class PaymentsService {
       status: r.status,
       paidAt: r.paidAt ?? now,
       refundedAt: r.refundedAmount > 0 ? now : null,
+      gateway: r.gateway,
+      errorCode: r.errorCode,
     };
   }
 

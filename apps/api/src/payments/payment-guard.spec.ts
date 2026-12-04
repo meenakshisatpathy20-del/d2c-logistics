@@ -69,3 +69,17 @@ describe('Payment guard', () => {
     expect(parseStatement('name,phone\na,b').errors[0]).toMatch(/Columns not found/);
   });
 });
+
+describe('ship rule: captured, not authorised', () => {
+  it('an authorised payment is not money: the order stays held', () => {
+    const r = verdict({ paymentMode: 'PREPAID', orderValue: 999, codAdvance: 0 } as never, [{ reference: 'pay_A1', amount: 999, refundedAmount: 0, status: 'AUTHORIZED', payee: null }], ['ourbrand@icici']);
+    expect(r.status).toBe('PENDING');
+    expect(r.reason).toMatch(/only authorised, not captured/);
+  });
+
+  it('a gateway file row marked authorized or pending is read as AUTHORIZED', () => {
+    const r = parseStatement('Order ID,Payment ID,Amount,Status,Gateway,Error Code\n18950,pay_X1,999,authorized,razorpay,\n18951,pay_X2,499,failed,cashfree,BAD_REQUEST_ERROR');
+    expect(r.rows.map((x) => x.status)).toEqual(['AUTHORIZED', 'FAILED']);
+    expect(r.rows[1]).toMatchObject({ gateway: 'CASHFREE', errorCode: 'BAD_REQUEST_ERROR' });
+  });
+});

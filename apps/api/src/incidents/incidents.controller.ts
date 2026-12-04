@@ -28,6 +28,14 @@ export class IncidentsController {
     return this.incidents.approve(id, { id: req.user!.id, name: req.user!.name });
   }
 
+  /** Undo an approved payment-gateway switch (the only reversible fix). */
+  @Roles('ADMIN', 'OPS')
+  @Post(':id/undo')
+  @HttpCode(200)
+  undo(@Param('id') id: string, @Req() req: Req) {
+    return this.incidents.undo(id, { id: req.user!.id, name: req.user!.name });
+  }
+
   @Roles('ADMIN')
   @Post('demo/scenario')
   @HttpCode(200)

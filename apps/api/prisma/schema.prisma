@@ -585,7 +585,9 @@ model Payment {
   payee          String? // the account it was paid into; null = our own gateway
   amount         Decimal   @db.Decimal(12, 2)
   refundedAmount Decimal   @default(0) @db.Decimal(12, 2)
-  status         String // CAPTURED, FAILED, REFUNDED, PARTIALLY_REFUNDED
+  status         String // AUTHORIZED (not money yet), CAPTURED, FAILED, REFUNDED, PARTIALLY_REFUNDED
+  gateway        String? // which payment gateway took it, e.g. RAZORPAY, CASHFREE: outages are found per gateway
+  errorCode      String? // the gateway's failure code on a failed payment
   paidAt         DateTime
   refundedAt     DateTime?
   createdAt      DateTime  @default(now())
@@ -593,6 +595,7 @@ model Payment {
 
   @@unique([brandId, reference])
   @@index([brandId, orderNumber])
+  @@index([brandId, gateway, paidAt])
 }
 
 /**
@@ -651,9 +654,12 @@ model ChatPhoto {
 model Incident {
   id          String    @id @default(cuid())
   brandId     String
-  key         String // courier:warehouse
-  courierCode String
-  warehouseId String
+  key         String // courier:warehouse, or gateway:NAME
+  kind        String    @default("PICKUP") // PICKUP (courier at a vendor) or GATEWAY (payments failing)
+  courierCode String?
+  warehouseId String?
+  subject     String? // the gateway a GATEWAY incident is about
+  data        Json? // GATEWAY: the backup gateway and the success rule the fix is checked against
   title       String
   cause       String // COURIER_HUB, VENDOR_NOT_PACKED, BOOKING_FAILING
   confidence  String // HIGH, MEDIUM, NOT_SURE

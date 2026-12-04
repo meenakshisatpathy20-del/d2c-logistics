@@ -12,11 +12,28 @@ export const BRIEFING_HOUR = 9;
 
 export type BriefingItem = { key: string; title: string; detail: string; amount: number; count: number; link: string };
 
+const hello = (now: Date) => {
+  const h = istHour(now);
+  return h < 12 ? 'Good morning' : h < 17 ? 'Namaste' : 'Good evening';
+};
+
+const HI: Record<string, string> = {
+  conflicts: 'Courier ke scan aapas mein match nahi kar rahe',
+  gateway: 'Checkout pe payment fail ho rahe hain',
+  incidents: 'Bahut parcel atke, ek hi wajah',
+  orphans: 'Paisa aaya, par order nahi bana',
+  cod: 'COD jo courier ne abhi tak nahi diya',
+  payments: 'Payment ke liye ruke hue orders',
+  stuck: 'Parcel jinka scan band hai',
+  customers: 'Customer humare jawab ka wait kar rahe hain',
+  missed: 'Pichhle 3 din mein chhoote pickup',
+};
+
 /**
  * J.A.R.V.I.S.: the founder's view of the whole operation in one answer.
  * It joins what the agents, the rules and the money checks found, ranks it by
- * the rupees at stake, and says it every morning at 9 in WhatsApp and the app,
- * or whenever someone asks "Jarvis, aaj kya atka hai?".
+ * the rupees at stake, and says it every morning at 9 in the app (with an SMS
+ * link), in Hinglish unless BRIEFING_LANG=en, or whenever someone asks.
  */
 @Injectable()
 export class JarvisService {
@@ -73,9 +90,9 @@ export class JarvisService {
   async briefing(now = new Date()) {
     const brandId = await this.brands.currentBrandId();
     const open = { brandId, resolvedAt: null };
-    const [conflicts, incidents, cod, held, stuck, pickupsToday, missed, customers, trust] = await Promise.all([
+    const [conflicts, incidents, cod, held, stuck, pickupsToday, missed, customers, trust, orphans] = await Promise.all([
       this.prisma.redFlag.findMany({ where: { ...open, type: 'STATUS_CONFLICT' }, select: { shipment: { select: { order: { select: { codAmount: true, orderValue: true } } } } } }),
-      this.prisma.incident.findMany({ where: { brandId, status: { in: ['OPEN', 'VERIFYING', 'ESCALATED'] } }, select: { valueHeld: true } }),
+      this.prisma.incident.findMany({ where: { brandId, status: { in: ['OPEN', 'VERIFYING', 'ESCALATED'] } }, select: { valueHeld: true, kind: true } }),
       this.cod.status(now),
       this.prisma.order.findMany({ where: { brandId, status: { not: 'CANCELLED' }, paymentStatus: { in: ['PENDING', 'MISMATCH', 'REFUNDED'] } }, select: { orderValue: true } }),
       this.prisma.redFlag.findMany({ where: { ...open, type: { in: ['NO_SCAN_48H', 'NOT_AT_HUB'] } }, select: { shipment: { select: { order: { select: { orderValue: true } } } } } }),
@@ -83,12 +100,17 @@ export class JarvisService {
       this.prisma.pickup.count({ where: { brandId, status: 'MISSED', slotStart: { gte: new Date(now.getTime() - 3 * 24 * 3600_000) } } }),
       this.prisma.redFlag.count({ where: { ...open, type: { in: CUSTOMER_TYPES } } }),
       this.trust(now),
+      this.prisma.redFlag.findMany({ where: { ...open, type: 'MONEY_WITHOUT_ORDER' }, select: { title: true } }),
     ]);
     const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
     const items: BriefingItem[] = [];
     const add = (i: BriefingItem) => (i.count > 0 ? items.push(i) : 0);
     add({ key: 'conflicts', title: 'Courier scans that contradict each other', detail: 'e.g. return started, then delivered: held until there is proof and the COD', count: conflicts.length, amount: sum(conflicts.map((c) => Number(c.shipment?.order.codAmount || c.shipment?.order.orderValue || 0))), link: '/issues' });
-    add({ key: 'incidents', title: 'Incidents: many stuck parcels, one cause', detail: 'a fix is waiting for approval or its check', count: incidents.length, amount: sum(incidents.map((i) => Number(i.valueHeld))), link: '/incidents' });
+    const pickupInc = incidents.filter((i) => i.kind !== 'GATEWAY');
+    const gatewayInc = incidents.filter((i) => i.kind === 'GATEWAY');
+    add({ key: 'gateway', title: 'Payments failing at checkout', detail: 'a gateway is down or the checkout is broken: switch or fix it', count: gatewayInc.length, amount: sum(gatewayInc.map((i) => Number(i.valueHeld))), link: '/incidents' });
+    add({ key: 'incidents', title: 'Incidents: many stuck parcels, one cause', detail: 'a fix is waiting for approval or its check', count: pickupInc.length, amount: sum(pickupInc.map((i) => Number(i.valueHeld))), link: '/incidents' });
+    add({ key: 'orphans', title: 'Money received with no order', detail: 'the customer paid; create the order or refund them', count: orphans.length, amount: sum(orphans.map((o) => Number(/₹([\d,]+)/.exec(o.title)?.[1].replace(/,/g, '') ?? 0))), link: '/issues' });
     add({ key: 'cod', title: 'COD the couriers owe us', detail: `delivered and not paid after ${cod.remitDays} days, or paid short`, count: cod.totals.OVERDUE.count + cod.totals.SHORT.count, amount: cod.totals.OVERDUE.amount + cod.totals.SHORT.amount, link: '/payments' });
     add({ key: 'payments', title: 'Orders held for payment', detail: 'money not in our account, wrong QR or refunded', count: held.length, amount: sum(held.map((h) => Number(h.orderValue))), link: '/payments' });
     add({ key: 'stuck', title: 'Parcels gone quiet', detail: 'no scan for 2 days or not at the hub after pickup', count: stuck.length, amount: sum(stuck.map((s) => Number(s.shipment?.order.orderValue ?? 0))), link: '/issues' });
@@ -104,7 +126,14 @@ export class JarvisService {
       `Today: ${today.pickups} pickup${today.pickups === 1 ? '' : 's'}, ${today.parcels} parcels.`,
       ...(weakest ? [`Keep an eye on ${weakest.person} (${weakest.courier}): kept ${weakest.kept} of ${weakest.kept + weakest.broken} promised times.`] : []),
     ];
-    return { at: now, atRisk, items, today, weakest: weakest ?? null, text: lines.join('\n') };
+    // The same briefing in Hinglish, the way the team talks.
+    const hinglish = [
+      items.length ? `${hello(now)}! Aaj ${items.length} cheez${items.length > 1 ? 'on' : ''} pe aapka dhyan chahiye, ${rupees(atRisk)} daav pe hai.` : `${hello(now)}! Abhi kuch bhi atka nahi hai.`,
+      ...items.map((i, n) => `${n + 1}. ${HI[i.key] ?? i.title}: ${i.count}${i.amount ? ` · ${rupees(i.amount)}` : ''}`),
+      `Aaj ${today.pickups} pickup, ${today.parcels} parcel.`,
+      ...(weakest ? [`${weakest.person} (${weakest.courier}) pe nazar rakhein: ${weakest.kept + weakest.broken} waadon mein se ${weakest.kept} hi poore kiye.`] : []),
+    ];
+    return { at: now, atRisk, items, today, weakest: weakest ?? null, text: lines.join('\n'), hinglish: hinglish.join('\n') };
   }
 
   /** At 9 am, the briefing goes to the founder and the ops team in the app, with an SMS link. */
@@ -119,7 +148,7 @@ export class JarvisService {
     for (const u of people) {
       const title = `J.A.R.V.I.S. · good morning · ${b.items.length ? `${rupees(b.atRisk)} at stake` : 'all clear'}`;
       // In the app, with an SMS link to it (WhatsApp messages go only through the group bridge).
-      if (await this.alerts.send({ brandId, userId: u.id, channel: 'APP', to: u.name, kind: 'JARVIS_BRIEFING', title, body: b.text, link: '/', dedupeKey: `jarvis:${day}:${u.id}:app`, now })) sent++;
+      if (await this.alerts.send({ brandId, userId: u.id, channel: 'APP', to: u.name, kind: 'JARVIS_BRIEFING', title, body: process.env.BRIEFING_LANG === 'en' ? b.text : b.hinglish, link: '/', dedupeKey: `jarvis:${day}:${u.id}:app`, now })) sent++;
       await this.alerts.send({ brandId, userId: u.id, channel: 'SMS', to: `+91 ${u.phone}`, kind: 'JARVIS_BRIEFING', title, body: `D2C: ${title}. Open: ${fullLink('/')}`, link: '/', dedupeKey: `jarvis:${day}:${u.id}:sms`, now });
     }
     return { sent };

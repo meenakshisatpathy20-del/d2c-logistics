@@ -789,10 +789,13 @@ export const roomPhotoUrl = (id: string) => `${API_URL}/api/room/photos/${id}`;
 export type IncidentRow = {
   id: string;
   title: string;
+  kind: "PICKUP" | "GATEWAY";
+  gateway: string | null;
+  backup: string | null;
   courier: string;
-  courierCode: string;
+  courierCode: string | null;
   vendor: string;
-  cause: "COURIER_HUB" | "VENDOR_NOT_PACKED";
+  cause: "COURIER_HUB" | "VENDOR_NOT_PACKED" | "GATEWAY_DOWN" | "CHECKOUT_BROKEN";
   confidence: "HIGH" | "MEDIUM" | "NOT_SURE";
   evidence: { text: string; points: number; for: string }[];
   explain: string | null;
@@ -812,6 +815,9 @@ export type IncidentDetail = IncidentRow & { parcels: { id: string; orderId: str
 export const getIncidents = () => request<IncidentRow[]>("/api/incidents");
 export const getIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}`);
 export const approveIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/approve`, { method: "POST" });
+export const undoIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/undo`, { method: "POST" });
+export type GoLive = { ready: boolean; done: number; total: number; checks: { item: string; ok: boolean; fix: string }[] };
+export const getGoLive = () => request<GoLive>("/api/go-live");
 export const demoIncident = () => request<{ parcels: number; incidentId: string | null }>("/api/incidents/demo/scenario", { method: "POST" });
 export const demoScans = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/demo-scans`, { method: "POST" });
 export type AgentsToday = { bridge: boolean; read: number; said: number; rejected: number; promises: number; incidentsOpen: number; incidentsResolved: number };
