@@ -57,8 +57,9 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Sakshi Shaw D2c', text: `status of pickup ${s.awb}?` }).expect(200);
     await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Ravi N.', text: 'checking' }).expect(200);
     const feed = (await founder.get('/api/room/XPRESSBEES').expect(200)).body;
-    const last = feed.messages.at(-1);
-    expect(last.agent).toBe('CHASER');
+    // The reply to "checking" (other tests leave simulated future reminders in this room, so not simply the last message).
+    const last = feed.messages.find((m: { agent: string | null; body: string }) => m.agent === 'CHASER' && m.body.includes(s.awb) && /name and a pickup time/.test(m.body));
+    expect(last?.agent).toBe('CHASER');
     expect(last.body).toMatch(/name and a pickup time/);
   });
 
