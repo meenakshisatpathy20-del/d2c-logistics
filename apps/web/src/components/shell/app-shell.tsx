@@ -33,24 +33,24 @@ import { useLive } from "@/lib/use-live";
 
 type Counts = Partial<Record<string, number>>;
 
-/** The product is the AI team. These are its workspaces. */
+/** The daily work, in the order a shipping day runs: orders in, pickups out, problems solved, money in. */
 const SPACES = [
-  { href: "/", label: "Mission control", short: "Home", icon: Zap },
-  { href: "/room", label: "Live room", short: "Room", icon: Users },
-  { href: "/incidents", label: "Incidents", short: "Incidents", icon: Radar },
-  { href: "/payments", label: "Money check", short: "Money", icon: IndianRupee },
-  { href: "/triage", label: "Chat import", short: "Import", icon: MessagesSquare },
-  { href: "/agent", label: "Ask AI", short: "Ask AI", icon: Sparkles },
+  { href: "/", label: "Home", short: "Home", icon: Zap },
+  { href: "/orders", label: "Orders", short: "Orders", icon: Package, count: (c: Counts) => c.NEW },
+  { href: "/pickups", label: "Pickups", short: "Pickups", icon: Truck },
+  { href: "/issues", label: "Issues", short: "Issues", icon: Siren, count: (c: Counts) => c.ISSUES_OURS },
+  { href: "/payments", label: "Money", short: "Money", icon: IndianRupee },
+  { href: "/room", label: "Courier groups", short: "Groups", icon: Users },
 ] as const;
 
-/** The records the agents work on. Kept behind one menu: the agents are the product. */
+/** Everything else, one click away. */
 const RECORDS = [
+  { href: "/incidents", label: "Incidents", icon: Radar },
   { href: "/overview", label: "Today's numbers", icon: House },
-  { href: "/orders", label: "Orders", icon: Package, count: (c: Counts) => c.NEW },
-  { href: "/pickups", label: "Pickups", icon: Truck },
-  { href: "/rates", label: "Rate calculator", icon: Calculator },
-  { href: "/issues", label: "Cases", icon: Siren, count: (c: Counts) => c.ISSUES_OURS },
   { href: "/reports", label: "Reports", icon: ChartNoAxesColumn },
+  { href: "/rates", label: "Rate calculator", icon: Calculator },
+  { href: "/triage", label: "Chat import", icon: MessagesSquare },
+  { href: "/agent", label: "Ask AI", icon: Sparkles },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
@@ -104,19 +104,19 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="min-h-screen pb-24 md:pb-0">
         <header className="sticky top-0 z-30 border-b border-line bg-white/85 backdrop-blur-xl">
           <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-2 px-4 sm:gap-3 sm:px-6">
-            <Link href="/" className="min-w-0 shrink" aria-label="Mission control">
+            <Link href="/" className="min-w-0 shrink" aria-label="Home">
               <Logo compact />
             </Link>
             <CommandBar />
             <span className="ml-auto" />
             <TeamFaces />
-            <RecordsMenu counts={counts} />
+            <RecordsMenu />
             <BellMenu />
             <UserMenu me={me} />
           </div>
           <div className="mx-auto hidden h-14 max-w-[1400px] items-center gap-3 px-4 sm:px-6 md:flex">
             <Suspense fallback={<Spaces pathname={null} role={me?.role} />}>
-              <ActiveSpaces role={me?.role} />
+              <ActiveSpaces role={me?.role} counts={counts} />
             </Suspense>
             <span className="ml-auto" />
             <Suspense>
@@ -155,14 +155,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function ActiveSpaces({ role }: { role?: string }) {
-  return <Spaces pathname={usePathname()} role={role} />;
+function ActiveSpaces({ role, counts }: { role?: string; counts?: Counts }) {
+  return <Spaces pathname={usePathname()} role={role} counts={counts} />;
 }
 
 /** The AI workspaces: a black pill bar, the current one in yellow. */
-function Spaces({ pathname, role }: { pathname: string | null; role?: string }) {
+function Spaces({ pathname, role, counts = {} }: { pathname: string | null; role?: string; counts?: Counts }) {
   return (
-    <nav aria-label="AI workspaces" className="flex items-center gap-1 rounded-full bg-brand-orange p-1 shadow-[0_8px_20px_rgba(31,79,209,0.25)]">
+    <nav aria-label="Main" className="flex items-center gap-1 rounded-full bg-brand-orange p-1 shadow-[0_8px_20px_rgba(31,79,209,0.25)]">
       {SPACES.filter((s) => !hiddenFor(s.href, role)).map((s) => {
         const active = pathname !== null && isActive(pathname, s.href);
         const Icon = s.icon;
@@ -176,6 +176,7 @@ function Spaces({ pathname, role }: { pathname: string | null; role?: string }) 
             {active ? <motion.span layoutId="space-pill" className="absolute inset-0 rounded-full bg-brand-yellow" transition={{ type: "spring", stiffness: 420, damping: 34 }} /> : null}
             <Icon size={15} className="relative" />
             <span className="relative">{s.label}</span>
+            {"count" in s && s.count(counts) ? <span className="relative min-w-5 rounded-full bg-brand-pink px-1.5 text-center text-[11px] font-bold leading-5 text-white">{s.count(counts)}</span> : null}
           </Link>
         );
       })}
@@ -187,7 +188,7 @@ function PhoneDock({ role }: { role?: string }) {
   const pathname = usePathname() ?? "";
   return (
     <nav aria-label="AI workspaces" className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-full bg-brand-orange p-1.5 shadow-[0_12px_30px_rgba(31,79,209,0.35)] md:hidden">
-      {SPACES.filter((s) => s.href !== "/triage" && !hiddenFor(s.href, role)).map((s) => {
+      {SPACES.filter((s) => s.href !== "/room" && !hiddenFor(s.href, role)).map((s) => {
         const active = isActive(pathname, s.href);
         const Icon = s.icon;
         return (
@@ -260,20 +261,18 @@ function TeamFaces() {
   );
 }
 
-function RecordsMenu({ counts }: { counts: Counts }) {
+function RecordsMenu() {
   const [open, setOpen] = useState(false);
-  const total = (counts.NEW ?? 0) + (counts.ISSUES_OURS ?? 0);
   return (
     <div className="relative">
       <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] font-semibold text-ink-2 hover:bg-page">
-        <LayoutGrid size={15} /> <span className="hidden sm:inline">Records</span>
-        {total ? <span className="min-w-5 rounded-full bg-brand-pink px-1.5 text-center text-[11px] font-bold leading-5 text-white">{total}</span> : null}
+        <LayoutGrid size={15} /> <span className="hidden sm:inline">More</span>
         <ChevronDown size={14} className={clsx("hidden transition-transform sm:block", open && "rotate-180")} />
       </button>
       <AnimatePresence>
         {open ? (
           <>
-            <button className="fixed inset-0 z-40 cursor-default" aria-label="Close records" onClick={() => setOpen(false)} />
+            <button className="fixed inset-0 z-40 cursor-default" aria-label="Close menu" onClick={() => setOpen(false)} />
             <motion.div
               initial={{ opacity: 0, y: -6, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -281,15 +280,13 @@ function RecordsMenu({ counts }: { counts: Counts }) {
               transition={{ duration: 0.15 }}
               className="absolute right-0 top-12 z-50 w-[260px] overflow-hidden rounded-2xl border border-line bg-white p-2 shadow-xl"
             >
-              <p className="px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-faint">Records the agents work on</p>
+              <p className="px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-faint">More</p>
               {RECORDS.map((r) => {
                 const Icon = r.icon;
-                const n = "count" in r ? r.count(counts) : undefined;
                 return (
                   <Link key={r.href} href={r.href} onClick={() => setOpen(false)} className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium text-ink hover:bg-page">
                     <Icon size={16} className="text-muted" />
                     <span className="flex-1">{r.label}</span>
-                    {n ? <span className="min-w-5 rounded-full bg-brand-yellow px-1.5 text-center text-[11px] font-bold leading-5 text-navy">{n}</span> : null}
                   </Link>
                 );
               })}

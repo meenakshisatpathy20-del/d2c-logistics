@@ -71,6 +71,8 @@ describe('4 Dec: real-time orders from the store and scans from couriers (e2e)',
     const b2 = await founder.post(`/api/orders/${o.id}/book`).expect(201);
     expect(b2.body.awb).toBe(b.body.awb);
     expect(await prisma.shipment.count({ where: { orderId: o.id } })).toBe(1);
+    // The store's item list survives booking (labels and the vendor's pick list show the real product).
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).items).toEqual([{ name: 'Earrings', qty: 1, price: 899 }]);
   });
 
   it('an order with no phone or a bad pin code opens an issue at once, and booking says what to fix', async () => {

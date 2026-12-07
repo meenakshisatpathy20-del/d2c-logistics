@@ -86,7 +86,7 @@ export class AlertsService {
   /** Sends once per dedupe key; returns true if it was new. */
   async send(m: Send): Promise<boolean> {
     try {
-      await this.prisma.notification.create({
+      const n = await this.prisma.notification.create({
         data: {
           brandId: m.brandId,
           userId: m.userId ?? null,
@@ -102,6 +102,8 @@ export class AlertsService {
           createdAt: m.now,
         },
       });
+      // Goes out now (a tracking code cannot wait for the next job run); the job retries failures.
+      if (n.status === 'PENDING') void this.deliver().catch((e: Error) => this.log.warn(`SMS send failed: ${e.message}`));
       return true;
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return false;

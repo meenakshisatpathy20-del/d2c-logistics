@@ -5,6 +5,7 @@ import { BrandService } from '../common/brand.service.js';
 import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slotLabel, slotWindow } from '../common/ist.js';
 import { BookingError, CouriersService, RELIABLE_PICKUP_PCT } from '../couriers/couriers.service.js';
 import { sameOrder } from '../common/order-number.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookOrder, BulkBook } from './booking.schema.js';
 import { initials, laneFor } from './lanes.js';
@@ -118,7 +119,8 @@ export class ShipmentsService {
       lengthCm: input.lengthCm,
       breadthCm: input.breadthCm,
       heightCm: input.heightCm,
-      items: [{ name: input.productName ?? 'Order items', qty: 1, price: input.orderValue }],
+      // The store's own item list (names, SKUs, quantities) is kept; a hand-typed product replaces it.
+      items: !input.productName && Array.isArray(existing?.items) && existing.items.length ? (existing.items as Prisma.InputJsonValue) : [{ name: input.productName ?? 'Order items', qty: 1, price: input.orderValue }],
       rtoRisk: risk.score,
     };
 

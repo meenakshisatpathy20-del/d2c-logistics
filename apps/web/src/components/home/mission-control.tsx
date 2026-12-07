@@ -84,12 +84,15 @@ export function MissionControl() {
 
   return (
     <div className="space-y-6">
-      {/* Hero */}
+      {/* First: what needs the founder today, with the money at stake. */}
+      <JarvisCard />
+
+      {/* The AI team at work */}
       <motion.section
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45 }}
-        className="relative overflow-hidden rounded-[28px] bg-brand-orange px-6 py-8 text-white shadow-[0_20px_50px_rgba(31,79,209,0.28)] sm:px-10 sm:py-10"
+        className="relative overflow-hidden rounded-[28px] bg-brand-orange px-6 py-6 text-white shadow-[0_20px_50px_rgba(31,79,209,0.28)] sm:px-10 sm:py-7"
       >
         <motion.div aria-hidden className="pointer-events-none absolute -right-24 -top-28 hidden size-72 rounded-full bg-brand-yellow lg:block" animate={{ scale: [1, 1.06, 1] }} transition={{ duration: 6, repeat: Infinity }} />
         <div aria-hidden className="pointer-events-none absolute -bottom-24 -left-10 size-72 rounded-full bg-brand-pink/50 blur-3xl" />
@@ -102,9 +105,9 @@ export function MissionControl() {
               </span>
               AI ops team · live
             </span>
-            <h1 className="mt-4 font-display text-[30px] font-bold leading-[1.1] tracking-tight sm:text-[40px]">
+            <h2 className="mt-3 font-display text-[24px] font-bold leading-[1.15] tracking-tight sm:text-[30px]">
               Your couriers are being chased. <span className="text-brand-yellow">Not by you.</span>
-            </h1>
+            </h2>
             <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-white/85">
               Four AI agents sit in your courier WhatsApp groups. They read every message, hold every promise, check every excuse and every payment, until the parcel is delivered.
             </p>
@@ -148,8 +151,6 @@ export function MissionControl() {
           </motion.div>
         ))}
       </section>
-
-      <JarvisCard />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         {/* The team */}
