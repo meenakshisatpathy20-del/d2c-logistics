@@ -1,7 +1,7 @@
 import { weightWarning } from "./weight-check";
 
 /**
- * Bulk order CSV checks. Columns follow our current Velocity bulk sheet so the
+ * Bulk order CSV checks. Columns follow the usual bulk order sheet so the
  * team does not relearn a format. Every row is checked before anything books.
  */
 export const BULK_COLUMNS = [

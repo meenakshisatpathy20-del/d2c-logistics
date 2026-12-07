@@ -57,3 +57,28 @@ export function sessionCookie(token: string | null): string {
 export function readSessionToken(token: string | undefined, now = new Date()): string | null {
   return readSession(token, now)?.uid ?? null;
 }
+
+/**
+ * A small signed token for people who are not users (a customer tracking an
+ * order). It carries its own kind so it can never be used as a session.
+ */
+export function createToken(kind: string, data: Record<string, string>, minutes: number, now = new Date()): string {
+  const payload = Buffer.from(JSON.stringify({ ...data, kind, exp: now.getTime() + minutes * 60_000 })).toString('base64url');
+  return `${payload}.${sign(payload)}`;
+}
+
+export function readToken(kind: string, token: string | undefined, now = new Date()): Record<string, string> | null {
+  if (!token) return null;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return null;
+  const expected = Buffer.from(sign(payload));
+  const given = Buffer.from(sig);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  try {
+    const d = JSON.parse(Buffer.from(payload, 'base64url').toString()) as Record<string, unknown>;
+    if (d.kind !== kind || typeof d.exp !== 'number' || d.exp <= now.getTime()) return null;
+    return Object.fromEntries(Object.entries(d).filter(([, v]) => typeof v === 'string')) as Record<string, string>;
+  } catch {
+    return null;
+  }
+}

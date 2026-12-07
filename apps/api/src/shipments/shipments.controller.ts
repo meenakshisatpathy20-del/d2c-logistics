@@ -7,6 +7,7 @@ import { DocumentsService } from './documents.service.js';
 import { FlagActionSchema, FlagsService } from './flags.service.js';
 import { CancelSchema, EditOrderSchema, OrdersQuerySchema, OrdersService } from './orders.service.js';
 import { ShipmentsService } from './shipments.service.js';
+import { WeightService } from './weight.service.js';
 
 function parse<T>(schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: { issues: { message: string; path: PropertyKey[] }[] } } }, body: unknown): T {
   const r = schema.safeParse(body);
@@ -21,7 +22,24 @@ export class ShipmentsController {
     private readonly documents: DocumentsService,
     private readonly orders: OrdersService,
     private readonly flags: FlagsService,
+    private readonly weight: WeightService,
   ) {}
+
+  // ---------- Weight disputes ----------
+
+  /** The courier's weight file (AWB, billed weight, extra): every overcharge becomes a dispute, already written. */
+  @Roles(...MONEY)
+  @Post('weight/import')
+  importWeight(@Body() body: { csv?: unknown }) {
+    if (typeof body?.csv !== 'string' || !body.csv.trim() || body.csv.length > 2_000_000) throw new BadRequestException('Paste the courier weight file: AWB, billed weight, extra charge');
+    return this.weight.importFile(body.csv);
+  }
+
+  @Roles(...MONEY)
+  @Get('weight/summary')
+  weightSummary() {
+    return this.weight.summary();
+  }
 
   // ---------- Orders screen ----------
 

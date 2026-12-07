@@ -50,7 +50,15 @@ export function MessagesView() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13.5px] font-semibold text-ink">{m.title}</span>
                       <Badge>{KIND[m.kind] ?? m.kind}</Badge>
-                      {m.status === "DEMO" ? <Badge tone="amber">Demo · not sent</Badge> : <Badge tone="green">Sent</Badge>}
+                      {m.status === "DEMO" ? (
+                        <Badge tone="amber">Demo · not sent</Badge>
+                      ) : m.status === "PENDING" ? (
+                        <Badge tone="blue">Sending…</Badge>
+                      ) : m.status === "FAILED" ? (
+                        <span title={m.error ?? undefined}><Badge tone="red">Failed{m.error ? ` · ${m.error.slice(0, 40)}` : ""}</Badge></span>
+                      ) : (
+                        <Badge tone="green">Sent</Badge>
+                      )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted">
                       {ch.label} to {m.to} · {new Date(m.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}

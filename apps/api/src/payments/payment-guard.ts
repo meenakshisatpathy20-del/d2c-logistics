@@ -14,7 +14,7 @@ export type LedgerPayment = {
   reference: string;
   amount: number;
   refundedAmount: number;
-  status: string; // CAPTURED, FAILED, REFUNDED, PARTIALLY_REFUNDED
+  status: string; // AUTHORIZED, CAPTURED, FAILED, REFUNDED, PARTIALLY_REFUNDED
   payee: string | null;
 };
 
@@ -59,7 +59,9 @@ export function verdict(o: GuardOrder, payments: LedgerPayment[], ourPayees: str
   const base = { need, received: 0, refunded: 0, wrongAccount: 0, reference: null as string | null };
   if (need <= 0) return { ...base, status: 'NOT_NEEDED', reason: 'Cash on delivery with no advance: nothing to collect online.' };
 
-  const taken = payments.filter((p) => p.status !== 'FAILED');
+  // Only money that actually moved counts: captured (and any refund of it). Authorised or failed is not money.
+  const taken = payments.filter((p) => ['CAPTURED', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(p.status));
+  const authorised = payments.filter((p) => p.status === 'AUTHORIZED').reduce((n, p) => n + p.amount, 0);
   const ours = taken.filter((p) => isOurs(p.payee, ourPayees));
   const theirs = taken.filter((p) => !isOurs(p.payee, ourPayees));
   const gross = ours.reduce((n, p) => n + p.amount, 0);
@@ -82,6 +84,7 @@ export function verdict(o: GuardOrder, payments: LedgerPayment[], ourPayees: str
   if (received > 0) {
     return { ...r, status: 'PENDING', reason: `Only ${inr(received)} of ${inr(need)} received.` };
   }
+  if (authorised > 0) return { ...r, status: 'PENDING', reason: `${inr(authorised)} is only authorised, not captured yet. It ships once the gateway captures it.` };
   return { ...r, status: 'PENDING', reason: `No payment of ${inr(need)} found in our account yet.` };
 }
 
@@ -95,10 +98,12 @@ export type StatementRow = {
   reference: string;
   amount: number;
   refundedAmount: number;
-  status: 'CAPTURED' | 'FAILED' | 'REFUNDED' | 'PARTIALLY_REFUNDED';
+  status: 'AUTHORIZED' | 'CAPTURED' | 'FAILED' | 'REFUNDED' | 'PARTIALLY_REFUNDED';
   payee: string | null;
   method: string | null;
   paidAt: Date | null;
+  gateway: string | null;
+  errorCode: string | null;
 };
 
 const HEADERS: Record<keyof StatementRow, string[]> = {
@@ -110,10 +115,12 @@ const HEADERS: Record<keyof StatementRow, string[]> = {
   payee: ['payee', 'paid to', 'vpa', 'upi id', 'account', 'merchant', 'beneficiary'],
   method: ['method', 'mode', 'payment method'],
   paidAt: ['date', 'paid at', 'created at', 'created_at', 'time', 'transaction date'],
+  gateway: ['gateway', 'payment gateway', 'pg', 'provider'],
+  errorCode: ['error code', 'error_code', 'failure reason', 'error'],
 };
 
 /** Splits one CSV line, keeping commas inside quotes. */
-function cells(line: string): string[] {
+export function cells(line: string): string[] {
   const out: string[] = [];
   let cur = '';
   let q = false;
@@ -134,7 +141,7 @@ function cells(line: string): string[] {
 }
 
 /** Amounts written "₹1,299.00", "1299", "Rs 1299". Razorpay exports paise in "amount" only via its API, not CSV. */
-const money = (v: string | undefined) => {
+export const money = (v: string | undefined) => {
   const n = Number((v ?? '').replace(/[₹,\s]|rs\.?|inr/gi, ''));
   return Number.isFinite(n) ? n : NaN;
 };
@@ -142,6 +149,8 @@ const money = (v: string | undefined) => {
 function readStatus(v: string, amount: number, refunded: number): StatementRow['status'] {
   const s = v.toLowerCase();
   if (/fail|declin|reject|cancel/.test(s)) return 'FAILED';
+  // Authorised (or still pending) is a hold on the card, not money: it never lets an order ship.
+  if (/authori[sz]|pending|created|initiated|processing|attempted/.test(s)) return 'AUTHORIZED';
   if (refunded > 0) return refunded + TOLERANCE >= amount ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
   if (/partial/.test(s) && /refund/.test(s)) return 'PARTIALLY_REFUNDED';
   if (/refund|reversed|chargeback/.test(s)) return 'REFUNDED';
@@ -181,6 +190,8 @@ export function parseStatement(csv: string): { rows: StatementRow[]; errors: str
       refundedAmount,
       status: readStatus(get('status') ?? '', amount, refundedAmount),
       payee: get('payee')?.trim() || null,
+      gateway: get('gateway')?.trim().toUpperCase() || null,
+      errorCode: get('errorCode')?.trim().toUpperCase() || null,
       method: get('method')?.trim().toUpperCase() || null,
       paidAt: when && !Number.isNaN(when.getTime()) ? when : null,
     });

@@ -1,0 +1,45 @@
+import type { AlertsService } from './alerts.service.js';
+import { fullLink } from './alerts.service.js';
+
+/**
+ * Automatic updates to the customer at each step, each with the tracking
+ * link where they can pick another day, fix the address or tell us something
+ * went wrong. Nobody on the team has to call. SMS (and WhatsApp once Meta
+ * approves the templates); kept as Demo in Messages until SMS is connected.
+ */
+export type CustomerStep = 'BOOKED' | 'OUT_FOR_DELIVERY' | 'NDR' | 'RTO_INITIATED' | 'DELIVERED';
+
+export function customerText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null }, link: string) {
+  const pay = o.cod > 0 ? ` Keep ₹${o.cod.toLocaleString('en-IN')} ready (cash or UPI to the courier only).` : '';
+  switch (step) {
+    case 'BOOKED':
+      return `Your order ${o.orderNumber} is on its way with ${o.courier}. Track it, pick a delivery day or fix the address: ${link}`;
+    case 'OUT_FOR_DELIVERY':
+      return `Your order ${o.orderNumber} arrives today.${pay} Not home? Pick another day: ${link}`;
+    case 'NDR':
+      return `We could not deliver order ${o.orderNumber}${o.remark ? ` (${o.remark})` : ''}. Pick a new day or fix the address. Nobody came? Tell us: ${link}`;
+    case 'RTO_INITIATED':
+      return `Order ${o.orderNumber} is being sent back to us. Still want it? Tell us today: ${link}`;
+    case 'DELIVERED':
+      return `Order ${o.orderNumber} is delivered. Did not get it? Tell us within 48 hours: ${link}`;
+  }
+}
+
+export async function sendCustomerUpdate(
+  alerts: AlertsService,
+  m: { brandId: string; shipmentId: string; step: CustomerStep; phone: string; orderNumber: string; courier: string; cod: number; remark?: string | null; now: Date },
+) {
+  const link = fullLink(`/track?o=${encodeURIComponent(m.orderNumber)}`);
+  return alerts.send({
+    brandId: m.brandId,
+    channel: 'SMS',
+    to: `+91 ${m.phone.replace(/\D/g, '').slice(-10)}`,
+    kind: `CUSTOMER_${m.step}`,
+    title: `Customer update: ${m.step.replace(/_/g, ' ').toLowerCase()} · ${m.orderNumber}`,
+    body: customerText(m.step, m, link),
+    link: `/track?o=${encodeURIComponent(m.orderNumber)}`,
+    // One message per step per parcel, however often tracking runs.
+    dedupeKey: `customer:${m.shipmentId}:${m.step}`,
+    now: m.now,
+  });
+}

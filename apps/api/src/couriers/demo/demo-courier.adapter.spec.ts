@@ -184,4 +184,25 @@ describe('CouriersService.compareRates', () => {
     );
     expect(cheaperReliable).toHaveLength(0);
   });
+
+  it('learns from our own deliveries: a cheap courier that brings a third of parcels back from this area is not recommended', async () => {
+    const { CouriersService } = await import('../couriers.service.js');
+    const svc = new CouriersService();
+    const req = { originPincode: '400097', destinationPincode: '110017', weightGrams: 900, lengthCm: 20, breadthCm: 15, heightCm: 8, paymentMode: 'COD' as const, codAmount: 1499 };
+    const before = svc.compareRates(req).find((q) => q.recommended)!;
+    // The recommended courier returns 35 of 100 parcels to 110xxx; every other courier delivers 97 of 100.
+    const stats: Record<string, { delivered: number; rto: number }> = {};
+    for (const q of svc.compareRates(req)) stats[`${q.courierCode}:110`] = q.courierCode === before.courierCode ? { delivered: 65, rto: 35 } : { delivered: 97, rto: 3 };
+    svc.setLaneStats(stats);
+    const after = svc.compareRates(req);
+    const pick = after.find((q) => q.recommended)!;
+    expect(pick.courierCode).not.toBe(before.courierCode);
+    expect(after.find((q) => q.courierCode === before.courierCode)).toMatchObject({ deliveredPct: 65, laneParcels: 100 });
+    expect(pick.deliveredPct).toBe(97);
+    // Another area with no history: unchanged.
+    expect(svc.compareRates({ ...req, destinationPincode: '560001' }).find((q) => q.recommended)!.deliveredPct).toBeNull();
+    // Too few parcels to judge: ignored.
+    svc.setLaneStats({ [`${before.courierCode}:110`]: { delivered: 2, rto: 3 } });
+    expect(svc.compareRates(req).find((q) => q.recommended)!.courierCode).toBe(before.courierCode);
+  });
 });

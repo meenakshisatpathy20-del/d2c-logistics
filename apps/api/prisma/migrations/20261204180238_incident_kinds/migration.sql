@@ -1,0 +1,6 @@
+-- AlterTable
+ALTER TABLE "Incident" ADD COLUMN     "data" JSONB,
+ADD COLUMN     "kind" TEXT NOT NULL DEFAULT 'PICKUP',
+ADD COLUMN     "subject" TEXT,
+ALTER COLUMN "courierCode" DROP NOT NULL,
+ALTER COLUMN "warehouseId" DROP NOT NULL;

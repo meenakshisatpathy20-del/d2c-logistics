@@ -1,12 +1,19 @@
+import { JarvisService } from '../jarvis/jarvis.service.js';
+import { CodService } from '../cod/cod.service.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { AgentService } from '../agent/agent.service.js';
+import { RoomService } from '../agent/room.service.js';
+import { IncidentsService } from '../incidents/incidents.service.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { IssuesService } from '../issues/issues.service.js';
 import { PickupsService } from '../pickups/pickups.service.js';
 import { TrackingService } from '../tracking/tracking.service.js';
 import { ScorecardsService } from '../couriers/scorecards.service.js';
 import { WatchdogService } from './watchdog.service.js';
+import { InboundService } from '../inbound/inbound.service.js';
+import { ReturnsService } from '../returns/returns.service.js';
 
 /**
  * Heartbeat of the job loop, read by /api/health. If the loop stops (crash,
@@ -37,6 +44,13 @@ export class JobsService implements OnApplicationBootstrap {
     private readonly watchdog: WatchdogService,
     private readonly scorecards: ScorecardsService,
     private readonly agent: AgentService,
+    private readonly room: RoomService,
+    private readonly incidents: IncidentsService,
+    private readonly cod: CodService,
+    private readonly jarvis: JarvisService,
+    private readonly payments: PaymentsService,
+    private readonly inbound: InboundService,
+    private readonly returns: ReturnsService,
   ) {}
 
   private scoredAt = 0;
@@ -81,9 +95,23 @@ export class JobsService implements OnApplicationBootstrap {
       this.scoredAt = now.getTime();
     }
     const issues = await this.issues.run(now);
+    // Many stuck parcels become one incident; approved fixes are checked against the scans.
+    const incidents = await this.incidents.run(now);
+    // Delivered COD that the courier has not paid on time, or paid short: one money case per courier.
+    const cod = await this.cod.run(now);
+    // Money that came in with no order behind it: one issue each for finance.
+    const orphans = await this.payments.orphans(now);
+    // Orders held for an address check that the customer has now confirmed.
+    const confirmed = await this.inbound.bookConfirmed(now);
+    // Return pickups: picked up from the customer?
+    const returns = await this.returns.track(now);
+    // What the watch clock did is also said in the courier's group.
+    const room = await this.room.clockTick(now);
     // The agent's 9 am and 6 pm pending lists to every courier.
     const agent = await this.agent.routines(now);
     const alerts = await this.alerts.run(now);
-    return { pickups, tracking, watchdog, issues, agent, alerts };
+    // 9 am: the J.A.R.V.I.S. briefing to the founder and the ops team.
+    const jarvis = await this.jarvis.morning(now);
+    return { pickups, tracking, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis };
   }
 }

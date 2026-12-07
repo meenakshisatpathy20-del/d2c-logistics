@@ -1,45 +1,45 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
-@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/dm-sans";
+@import "@fontsource-variable/unbounded";
 
 /*
- * D2C Logistics design system.
- * Brand colours are the official D2C Ecommerce palette: saffron, leaf green
- * and navy blue from the logo, with yellow as an accent.
- * Status colours are fixed everywhere: orange = action needed from us,
- * blue = moving, green = done, amber = attention, red = red flag only.
+ * D2C Logistics design system: brand blue, warm black, sunny yellow and pink on
+ * warm white, bold wide headings, rounded friendly cards.
+ * Status colours stay fixed: primary blue = act, sky = moving, green = done,
+ * amber = attention, red = red flag only.
  */
 @theme {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk Variable", "Inter Variable", ui-sans-serif, sans-serif;
+  --font-sans: "DM Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Unbounded Variable", "DM Sans Variable", ui-sans-serif, sans-serif;
 
-  /* Official D2C Ecommerce palette (logo + d2cecommerce.in) */
-  --color-brand-orange: #fe5f00; /* saffron: "D2C" in the logo */
-  --color-brand-orange-dark: #e05400;
-  --color-brand-orange-soft: #fff3eb;
-  --color-brand-blue: #2a2ab0; /* navy blue: the cart in the logo */
-  --color-brand-blue-deep: #00007f;
-  --color-brand-blue-soft: #eeeefb;
-  --color-brand-green: #128807; /* leaf green: "ECOMMERCE" in the logo */
-  --color-brand-green-soft: #edf8ec;
-  --color-brand-amber: #f79009;
-  --color-brand-amber-soft: #fffaeb;
-  --color-brand-yellow: #ffb400;
-  --color-flag-red: #d92d20;
-  --color-flag-red-soft: #fef3f2;
+  --color-brand-orange: #1f4fd1; /* primary action: brand blue */
+  --color-brand-orange-dark: #173db4;
+  --color-brand-orange-soft: #e9effd;
+  --color-brand-blue: #4b6bff; /* links, moving */
+  --color-brand-blue-deep: #111114;
+  --color-brand-blue-soft: #eef2ff;
+  --color-brand-green: #149a4e;
+  --color-brand-green-soft: #e6f6ec;
+  --color-brand-amber: #f59e0b;
+  --color-brand-amber-soft: #fff7e0;
+  --color-brand-yellow: #ffd60a;
+  --color-brand-pink: #f2547d;
+  --color-brand-pink-soft: #fde8ee;
+  --color-flag-red: #e0342a;
+  --color-flag-red-soft: #fdeeed;
 
-  --color-navy: #05051f;
-  --color-navy-2: #00005c;
-  --color-ink: #101828;
-  --color-ink-2: #344054;
-  --color-muted: #667085;
-  --color-faint: #98a2b3;
-  --color-line: #e6eaf0;
-  --color-page: #f8f9fb;
+  --color-navy: #111114; /* headings: warm black */
+  --color-navy-2: #1f4fd1;
+  --color-ink: #16161b;
+  --color-ink-2: #3d3d48;
+  --color-muted: #6b6b78;
+  --color-faint: #a3a3ae;
+  --color-line: #ece8df;
+  --color-page: #faf8f3;
   --color-card: #ffffff;
 
-  --radius-card: 14px;
-  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.06);
+  --radius-card: 22px;
+  --shadow-card: 0 1px 2px rgb(17 17 20 / 0.05), 0 8px 24px rgb(31 79 209 / 0.06);
 }
 
 html {
@@ -48,9 +48,11 @@ html {
 
 body {
   background: var(--color-page);
+  background-image: radial-gradient(circle at 100% 0%, rgb(255 214 10 / 0.18) 0, transparent 28rem), radial-gradient(circle at 0% 100%, rgb(242 84 125 / 0.10) 0, transparent 26rem);
+  background-attachment: fixed;
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-feature-settings: "tnum" 1, "cv11" 1;
+  font-feature-settings: "tnum" 1;
 }
 
 :focus-visible {
@@ -65,4 +67,8 @@ body {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+h1, h2 {
+  letter-spacing: -0.01em;
 }

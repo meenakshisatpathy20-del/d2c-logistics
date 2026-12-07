@@ -6,6 +6,11 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import {
+  getGoLive,
+  getBookedElsewhere,
+  importBookedElsewhere,
+  type SwitchOver,
+  type GoLive,
   type CourierContactRow,
   getCourierContacts,
   importCourierContacts,
@@ -65,6 +70,9 @@ export function SettingsView() {
         </div>
       ) : null}
 
+      {isAdmin ? <GoLiveCard /> : null}
+      {canManage ? <SwitchOverCard /> : null}
+
       <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">
         <TeamCard team={team} isAdmin={isAdmin} meId={me?.id} onChanged={load} />
         <ChangePassword />
@@ -83,6 +91,95 @@ export function SettingsView() {
         </a>
       </Card>
     </div>
+  );
+}
+
+// ---------- Go-live ----------
+
+/** What is live and what is still demo, before the team stops using the old aggregator. */
+function GoLiveCard() {
+  const [g, setG] = useState<GoLive | null>(null);
+  useEffect(() => {
+    getGoLive().then(setG, () => {});
+  }, []);
+  if (!g) return null;
+  return (
+    <Card>
+      <CardTop title={`Go-live checklist · ${g.done} of ${g.total} ready`} />
+      <ul className="divide-y divide-line">
+        {g.checks.map((c) => (
+          <li key={c.item} className="flex items-start gap-3 px-5 py-3">
+            <span className={clsx("mt-1 h-2.5 w-2.5 shrink-0 rounded-full", c.ok ? "bg-brand-green" : "bg-brand-amber")} />
+            <span className="min-w-0">
+              <span className="block text-[13.5px] font-medium text-ink">{c.item}</span>
+              {c.ok ? null : <span className="block text-[12.5px] text-muted">{c.fix}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+// ---------- Switch-over ----------
+
+/** While Velocity/Shiprocket still runs: their booked orders are never booked again here. */
+function SwitchOverCard() {
+  const [csv, setCsv] = useState("");
+  const [platform, setPlatform] = useState("Velocity");
+  const [counts, setCounts] = useState<{ platform: string; orders: number }[]>([]);
+  const [result, setResult] = useState<SwitchOver | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    getBookedElsewhere().then(setCounts, () => {});
+  }, [result]);
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await importBookedElsewhere(csv, platform));
+      setCsv("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card>
+      <CardTop title="Switch-over from the old platform" />
+      <div className="space-y-3 px-5 py-4 text-[13px]">
+        <p className="text-muted">
+          Paste the orders already booked on Velocity or Shiprocket (order number, AWB: one per line, straight from their export). They are never booked again
+          here, even if the store sends them again.
+          {counts.length ? ` Imported so far: ${counts.map((c) => `${c.orders} on ${c.platform}`).join(", ")}.` : ""}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {["Velocity", "Shiprocket"].map((p) => (
+            <button key={p} onClick={() => setPlatform(p)} className={clsx("rounded-full border px-3 py-1 text-xs font-medium", platform === p ? "border-brand-blue bg-brand-blue text-white" : "border-line text-ink")}>
+              {p}
+            </button>
+          ))}
+        </div>
+        <textarea value={csv} onChange={(e) => setCsv(e.target.value)} rows={4} placeholder={"Order ID,AWB\n1042,VEL1234567\n1043,VEL1234568"} className="w-full rounded-lg border border-line px-3 py-2 font-mono text-xs" />
+        <Button size="sm" disabled={busy || !csv.trim()} onClick={save}>
+          {busy ? "Saving…" : `Mark as booked on ${platform}`}
+        </Button>
+        {error ? <p className="rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
+        {result ? (
+          <div className="rounded-lg bg-page px-3 py-2">
+            <p className="font-medium text-ink">{result.added} new order{result.added === 1 ? "" : "s"} marked as booked on {result.platform}.</p>
+            {result.doubleBooked.length ? (
+              <p className="mt-1 text-flag-red">Booked on both, cancel one side: {result.doubleBooked.join("; ")}</p>
+            ) : (
+              <p className="mt-1 text-muted">No order is booked on both.</p>
+            )}
+            {result.skipped.length ? <p className="mt-1 text-muted">Skipped (not an order number): {result.skipped.slice(0, 5).join(", ")}</p> : null}
+          </div>
+        ) : null}
+      </div>
+    </Card>
   );
 }
 
@@ -379,7 +476,7 @@ function WarehouseForm({ existing, onDone }: { existing?: WarehouseFull; onDone:
       }}
     >
       {!existing ? (
-        <Field label="Code" hint="Same as the Velocity warehouse ID">
+        <Field label="Code" hint="The warehouse ID you already use">
           <input className={inputClass} value={f.code} onChange={set("code")} maxLength={12} />
         </Field>
       ) : null}

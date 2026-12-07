@@ -1,7 +1,11 @@
+import { sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { AlertsService } from '../alerts/alerts.service.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slotLabel, slotWindow } from '../common/ist.js';
 import { BookingError, CouriersService, RELIABLE_PICKUP_PCT } from '../couriers/couriers.service.js';
+import { sameOrder } from '../common/order-number.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookOrder, BulkBook } from './booking.schema.js';
 import { initials, laneFor } from './lanes.js';
@@ -18,6 +22,7 @@ export class ShipmentsService {
     private readonly couriers: CouriersService,
     private readonly brands: BrandService,
     private readonly ledger: PaymentLedgerService,
+    private readonly alerts: AlertsService,
   ) {}
 
   /**
@@ -37,6 +42,12 @@ export class ShipmentsService {
     });
     if (existing?.shipments.length) {
       throw new ConflictException(`Order #${input.orderNumber} is already booked (AWB ${existing.shipments[0].awb})`);
+    }
+
+    // Switch-over: an order already booked on the old platform is never booked again.
+    const elsewhere = await this.prisma.bookedElsewhere.findFirst({ where: { brandId, orderNumber: { in: sameOrder(input.orderNumber) } } });
+    if (elsewhere) {
+      throw new ConflictException(`Order #${input.orderNumber} is already booked on ${elsewhere.platform}${elsewhere.awb ? ` (AWB ${elsewhere.awb})` : ''}. Not booked again.`);
     }
 
     const warehouse = await this.prisma.warehouse.findUnique({
@@ -108,7 +119,8 @@ export class ShipmentsService {
       lengthCm: input.lengthCm,
       breadthCm: input.breadthCm,
       heightCm: input.heightCm,
-      items: [{ name: input.productName ?? 'Order items', qty: 1, price: input.orderValue }],
+      // The store's own item list (names, SKUs, quantities) is kept; a hand-typed product replaces it.
+      items: !input.productName && Array.isArray(existing?.items) && existing.items.length ? (existing.items as Prisma.InputJsonValue) : [{ name: input.productName ?? 'Order items', qty: 1, price: input.orderValue }],
       rtoRisk: risk.score,
     };
 
@@ -116,7 +128,9 @@ export class ShipmentsService {
     // A blocked order is kept in Orders on hold; it books by itself when the money arrives.
     let paid: GuardResult | null = null;
     if (guardOn()) {
-      paid = await this.ledger.check(brandId, input.orderNumber, { paymentMode: input.paymentMode, orderValue: input.orderValue, codAdvance: advance });
+      // The order's own value wins over a lower one typed at booking, so a partial payment cannot pass as full.
+      const value = Math.max(input.orderValue, Number(existing?.orderValue ?? 0));
+      paid = await this.ledger.check(brandId, input.orderNumber, { paymentMode: input.paymentMode, orderValue: value, codAdvance: advance });
       if (paid.status !== 'VERIFIED' && paid.status !== 'NOT_NEEDED') {
         const held = await this.prisma.order.upsert({
           where: { brandId_orderNumber: { brandId, orderNumber: input.orderNumber } },
@@ -150,7 +164,19 @@ export class ShipmentsService {
       }
       if (open.slotStart.getTime() - now.getTime() < 2 * 60 * 60 * 1000 || closedReason(open.slotStart)) continue;
       try {
-        const booked = await this.couriers.bookWith(q.courierCode, { ...rateReq, orderNumber: input.orderNumber, idempotencyKey: input.idempotencyKey }, now);
+        const booked = await this.couriers.bookWith(
+          q.courierCode,
+          {
+            ...rateReq,
+            orderNumber: input.orderNumber,
+            idempotencyKey: input.idempotencyKey,
+            consignee: { name: input.customerName, phone: input.customerPhone, address: input.addressLine, city: input.city ?? '', state: input.state ?? '', pincode: input.pincode },
+            pickupLocation: warehouse.name,
+            orderValue: input.orderValue,
+            productName: input.productName ?? (Array.isArray(existing?.items) ? (existing.items[0] as { name?: string })?.name : undefined),
+          },
+          now,
+        );
         chosen = { quote: q, booked, ...open };
         break;
       } catch (e) {
@@ -220,7 +246,23 @@ export class ShipmentsService {
       return created;
     });
 
-    return { ...(await this.summary(shipment.id)), failedOver: failures };
+    // A live courier is asked for an executive once per pickup slot (the first parcel in it).
+    if (adapter.requestPickup && shipment.pickupId) {
+      const p = await this.prisma.pickup.findUnique({ where: { id: shipment.pickupId }, select: { _count: { select: { shipments: true } } } });
+      if (p?._count.shipments === 1) void adapter.requestPickup(warehouse.name, slotStart, 1);
+    }
+    const summary = await this.summary(shipment.id);
+    // Booked: an "order cannot be booked" issue for it is done.
+    await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: { in: ['ORDER_INCOMPLETE', 'ADDRESS_UNCLEAR'] }, resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
+    // The customer gets the tracking link at once, so nobody has to call them.
+    const ord = await this.prisma.order.findUnique({ where: { id: shipment.orderId } });
+    if (ord) {
+      await sendCustomerUpdate(this.alerts, {
+        brandId, shipmentId: shipment.id, step: 'BOOKED', phone: ord.customerPhone, orderNumber: ord.orderNumber,
+        courier: summary.courierName, cod: ord.paymentMode === 'COD' ? Number(ord.codAmount) : 0, now,
+      });
+    }
+    return { ...summary, failedOver: failures };
   }
 
   /** Books many orders; each row succeeds or fails on its own. */
@@ -246,7 +288,7 @@ export class ShipmentsService {
     const open = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'BOOKING_FAILED', courierCode: e.courierCode, resolvedAt: null } });
     if (open) {
       await this.prisma.issueEvent.create({
-        data: { flagId: open.id, kind: 'SYSTEM', actorName: 'EcomNext', actorParty: 'SYSTEM', body: `Failed again for order #${orderNumber}: ${e.reason}`, createdAt: now },
+        data: { flagId: open.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `Failed again for order #${orderNumber}: ${e.reason}`, createdAt: now },
       });
       return;
     }

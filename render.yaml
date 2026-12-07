@@ -2,13 +2,13 @@
 # Creates the database and one web service (website + API), and redeploys
 # automatically on every push to main.
 databases:
-  - name: d2c-logistics-db
+  - name: ecomnext-ai-db
     region: singapore
     plan: free
 
 services:
   - type: web
-    name: d2c-logistics
+    name: ecomnext-ai
     runtime: node
     region: singapore
     plan: free
@@ -24,7 +24,7 @@ services:
         value: Asia/Kolkata
       - key: DATABASE_URL
         fromDatabase:
-          name: d2c-logistics-db
+          name: ecomnext-ai-db
           property: connectionString
       # Signs the sign-in cookie. Render makes a random value once.
       - key: SESSION_SECRET
@@ -33,3 +33,15 @@ services:
         value: "true"
       - key: COOKIE_SECURE
         value: "true"
+      # The WhatsApp bridge signs its calls with this. Render makes a random value once; copy it to the bridge.
+      - key: AGENT_INBOUND_TOKEN
+        generateValue: true
+      - key: PAYMENT_WEBHOOK_TOKEN
+        generateValue: true
+      # AI: set both in the Render dashboard. Without them the agents run on rules alone.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: AGENT_MODEL
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false

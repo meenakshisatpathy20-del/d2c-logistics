@@ -287,7 +287,18 @@ export class PickupsService {
         let booked: Awaited<ReturnType<CouriersService['bookWith']>> | null = null;
         for (const q of ranked) {
           try {
-            booked = await this.couriers.bookWith(q.courierCode, { ...req, orderNumber: s.order.orderNumber, idempotencyKey: `${s.idempotencyKey}:${q.courierCode}` }, now);
+            booked = await this.couriers.bookWith(
+              q.courierCode,
+              {
+                ...req,
+                orderNumber: s.order.orderNumber,
+                idempotencyKey: `${s.idempotencyKey}:${q.courierCode}`,
+                consignee: { name: s.order.customerName, phone: s.order.customerPhone, address: s.order.addressLine, city: s.order.city, state: s.order.state, pincode: s.order.pincode },
+                pickupLocation: from.warehouse.name,
+                orderValue: Number(s.order.orderValue),
+              },
+              now,
+            );
             best = q;
             break;
           } catch {

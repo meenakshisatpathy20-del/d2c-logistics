@@ -18,7 +18,7 @@ export function AgentStrip() {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-[13.5px] font-semibold text-ink">
-          EcomNext Agent · {s ? `${s.actions} chases today · ${s.promisesWatched} promises on the clock` : "loading…"}
+          D2C Agent · {s ? `${s.actions} chases today · ${s.promisesWatched} promises on the clock` : "loading…"}
           {s?.approvalsWaiting ? <span className="text-brand-orange"> · {s.approvalsWaiting} waiting for your OK</span> : null}
         </span>
         <span className="block truncate text-[12.5px] text-muted">{last ? last.body : "Tell it what to chase in plain words. It messages couriers and vendors for you."}</span>

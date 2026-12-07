@@ -90,6 +90,19 @@ export class DemoCourierAdapter implements CourierAdapter {
     };
   }
 
+  /** Demo return pickup: an AWB of its own (R…), from the customer back to the warehouse. */
+  async bookReturn(req: BookingRequest, now: Date = new Date()): Promise<BookingResult> {
+    const q = this.quote({ ...req, paymentMode: 'PREPAID', codAmount: 0 });
+    const digits = hashNumber(`${this.code}:return:${req.idempotencyKey}`).toString().padStart(18, '0');
+    return {
+      awb: ('R' + this.profile.awbPrefix + digits).slice(0, this.profile.awbLength + 1),
+      chargedAmount: q.total,
+      chargedWeightGrams: q.chargedWeightGrams,
+      expectedDelivery: new Date(now.getTime() + (q.etaDays + 2) * DAY),
+      labelUrl: null,
+    };
+  }
+
   async cancel(awb: string): Promise<{ cancelled: boolean }> {
     return { cancelled: awb.startsWith(this.profile.awbPrefix) };
   }

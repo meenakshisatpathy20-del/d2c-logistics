@@ -44,11 +44,11 @@ export function Button({
   return (
     <button
       className={clsx(
-        "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex items-center justify-center gap-2 rounded-full font-semibold transition-all duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" && "h-8 px-3 text-[13px]",
         size === "md" && "h-10 px-4 text-sm",
         size === "lg" && "h-12 px-5 text-[15px]",
-        variant === "primary" && "bg-brand-orange text-white hover:bg-brand-orange-dark",
+        variant === "primary" && "bg-brand-orange text-white shadow-[0_6px_16px_rgba(31,79,209,0.28)] hover:-translate-y-0.5 hover:bg-brand-orange-dark",
         variant === "secondary" && "border border-line bg-white text-ink-2 hover:bg-page",
         variant === "ghost" && "text-ink-2 hover:bg-page",
         className,
@@ -63,8 +63,8 @@ export type Tone = "orange" | "blue" | "green" | "amber" | "red" | "grey";
 const toneClass: Record<Tone, string> = {
   orange: "bg-brand-orange-soft text-brand-orange-dark",
   blue: "bg-brand-blue-soft text-brand-blue",
-  green: "bg-brand-green-soft text-[#0e6e05]",
-  amber: "bg-brand-amber-soft text-[#b54708]",
+  green: "bg-brand-green-soft text-[#0f7a3e]",
+  amber: "bg-brand-amber-soft text-[#a15c00]",
   red: "bg-flag-red-soft text-flag-red",
   grey: "bg-page text-ink-2 border border-line",
 };

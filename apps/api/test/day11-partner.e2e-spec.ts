@@ -129,7 +129,10 @@ describe('Day 11: courier partner app, no WhatsApp (e2e)', () => {
 
     await agent.post(`/api/partner/issues/${raised.body.id}/answer`).send({ kind: 'DONE', body: 'Picked up 6 parcels' }).expect(200);
     f = await prisma.redFlag.findUniqueOrThrow({ where: { id: raised.body.id } });
-    expect(f.waitingOn).toBe('OURS');
+    // "Done" without a scan does not silence the chase: the scan is due within 2 hours.
+    expect(f.waitingOn).toBe('COURIER');
+    expect(f.promiseText).toMatch(/scan due/);
+    await prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'OURS', promiseAt: null, promiseText: null } });
     // Our owner hears about it in the app.
     expect(await prisma.notification.count({ where: { kind: 'ISSUE_ANSWERED', link: `/issues/${raised.body.id}` } })).toBeGreaterThan(0);
     // "Done" from the courier is not a scan: closing still needs proof.

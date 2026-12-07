@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { ArrowUp, Check, ChevronRight, X } from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type AgentItem, type AgentMsg, askAgent, decideAgent, getAgentFeed } from "@/lib/api";
 import { useLive } from "@/lib/use-live";
@@ -60,7 +61,7 @@ function Bubble({ m, approval, onDecide, onTip, busy }: { m: AgentMsg; approval?
       <span className="grid size-8 shrink-0 place-items-center rounded-full bg-navy text-[11px] font-bold text-white">EN</span>
       <div className="min-w-0 max-w-[85%] flex-1">
         <div className="mb-1 flex items-center gap-2 text-[12px] text-muted">
-          <span className="font-semibold text-ink-2">EcomNext Agent</span>
+          <span className="font-semibold text-ink-2">D2C Agent</span>
           <span>{time(m.at)}</span>
           {d.routine ? <span className="rounded bg-brand-blue-soft px-1.5 text-[11px] font-medium text-brand-blue">by itself</span> : null}
           {d.inbound ? <span className="rounded bg-brand-green-soft px-1.5 text-[11px] font-medium text-brand-green">partner replied</span> : null}
@@ -134,6 +135,18 @@ export function AgentChat() {
       setBusy(false);
     }
   };
+  // A question typed in the top command bar arrives as ?q= and is asked once.
+  const params = useSearchParams();
+  const router = useRouter();
+  const asked = useRef<string | null>(null);
+  const q = params.get("q");
+  useEffect(() => {
+    if (!q || asked.current === q) return;
+    asked.current = q;
+    router.replace("/agent");
+    void send(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
   const decide = async (id: string, ok: boolean) => {
     setBusy(true);
     try {
@@ -159,7 +172,7 @@ export function AgentChat() {
             <span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-white bg-brand-green" />
           </span>
           <div className="min-w-0 flex-1">
-            <h1 className="font-display text-[17px] font-bold text-navy">EcomNext Agent</h1>
+            <h1 className="font-display text-[17px] font-bold text-navy">D2C Agent</h1>
             <p className="truncate text-[12.5px] text-muted">Chases couriers and vendors for us, holds them to their time, and asks before anything risky.</p>
           </div>
         </header>

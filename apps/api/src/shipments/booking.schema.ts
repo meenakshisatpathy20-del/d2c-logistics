@@ -3,7 +3,7 @@ import { SLOT_STARTS } from '../common/ist.js';
 
 const pincode = z.string().regex(/^[1-9]\d{5}$/, 'Pin code must be 6 digits');
 
-/** One order to book. Mirrors our Velocity bulk sheet, so CSV rows map 1:1. */
+/** One order to book. Matches the usual Indian bulk order sheet, so CSV rows map 1:1. */
 export const BookOrderSchema = z.object({
   orderNumber: z.string().trim().min(1, 'Order ID is required').max(40),
   productBrand: z.string().trim().max(60).optional(),

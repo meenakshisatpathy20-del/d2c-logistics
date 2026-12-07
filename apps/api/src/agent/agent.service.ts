@@ -1,3 +1,4 @@
+import { JarvisService } from '../jarvis/jarvis.service.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { AlertsService } from '../alerts/alerts.service.js';
@@ -25,7 +26,7 @@ export const SUMMARY_HOUR = 19;
 const BOOK_CAP = 50;
 const CHASE_CAP = 40;
 
-export const AGENT_NAME = 'EcomNext Agent';
+export const AGENT_NAME = 'D2C Agent';
 export const AskSchema = z.object({ text: z.string().trim().min(1, 'Type what you need').max(1000) });
 export const InboundSchema = z.object({ phone: z.string().trim().min(10).max(16), text: z.string().trim().min(1).max(2000) });
 
@@ -41,6 +42,7 @@ export type Intent =
   | { kind: 'credit'; amount: number; courier?: string; note: string; by: Date | null }
   | { kind: 'lists' }
   | { kind: 'summary' }
+  | { kind: 'briefing' }
   | { kind: 'unknown' };
 
 /** One line the page draws as a row: a parcel, a pickup, an issue or a courier. */
@@ -69,13 +71,15 @@ export function amountIn(text: string): number | null {
 /**
  * Reads what the team typed into an intent, with plain rules first: they are
  * instant, free and predictable. Only a message the rules cannot read goes to
- * Claude (when a key is set), and Claude only picks the intent; the code does
+ * the AI model (when one is set up), and it only picks the intent; the code does
  * the work and checks it, so a model mistake cannot move a parcel.
  */
 export function readIntent(text: string, now: Date): Intent {
   const t = text.toLowerCase().replace(/\s+/g, ' ').trim();
   const refs = refsIn(text);
   const amount = amountIn(text);
+  // J.A.R.V.I.S.: one answer for the whole operation.
+  if (/\bjarvis\b|kya atka|kya atke|what'?s stuck|\bbriefing\b|what needs me/.test(t)) return { kind: 'briefing' };
   if (/^(help|\?|hi|hello|what can you do)/.test(t)) return { kind: 'help' };
   if (/\b(morning|evening|9 ?am|6 ?pm)\b.*\blists?\b|\bsend (the )?lists?\b/.test(t)) return { kind: 'lists' };
   if (/\b(summary|report|how did (we|today) do|day so far)\b/.test(t)) return { kind: 'summary' };
@@ -121,6 +125,7 @@ export class AgentService {
     private readonly pickups: PickupsService,
     private readonly shipments: ShipmentsService,
     private readonly alerts: AlertsService,
+    private readonly jarvis: JarvisService,
   ) {}
 
   // ---------- Team chat ----------
@@ -144,8 +149,12 @@ export class AgentService {
     const brandId = await this.brands.currentBrandId();
     await this.prisma.agentMessage.create({ data: { brandId, userId: actor.id, role: 'USER', body: text, createdAt: now } });
     let intent = readIntent(text, now);
-    if (intent.kind === 'unknown') intent = (await llmIntent(text, now).catch((e) => (this.log.warn(`Claude intent failed: ${(e as Error).message}`), null))) ?? intent;
+    if (intent.kind === 'unknown') intent = (await llmIntent(text, now).catch((e) => (this.log.warn(`AI intent failed: ${(e as Error).message}`), null))) ?? intent;
     if (intent.kind === 'summary') return (await this.daySummary(now, true))!;
+    if (intent.kind === 'briefing') {
+      const b = await this.jarvis.briefing(now);
+      return this.say(brandId, { body: `J.A.R.V.I.S.: ${b.text}`, items: b.items.map((i) => ({ label: `${i.title}: ${i.count}`, sub: i.amount ? `₹${Math.round(i.amount).toLocaleString('en-IN')} · ${i.detail}` : i.detail, tone: i.amount ? 'red' : 'amber', href: i.link })) }, now, { intent: 'briefing' });
+    }
     let reply: Reply;
     try {
       reply = await this.run(intent, actor, brandId, now);
@@ -483,7 +492,7 @@ export class AgentService {
     const vendor = await this.findVendor(brandId, vendorWord);
     if (!courier && !vendor) return { body: 'Which pickup? Say for example "switch Ekart at Star India".' };
     const p = await this.prisma.pickup.findFirst({
-      where: { brandId, status: { in: ['SCHEDULED', 'CONFIRMED', 'MISSED'] }, parcelCount: { gt: 0 }, ...(courier ? { courierCode: courier.code } : {}), ...(vendor ? { warehouseId: vendor.id } : {}) },
+      where: { brandId, status: { in: ['SCHEDULED', 'CONFIRMED', 'MISSED'] }, shipments: { some: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } } }, ...(courier ? { courierCode: courier.code } : {}), ...(vendor ? { warehouseId: vendor.id } : {}) },
       include: { courier: true, warehouse: true, _count: { select: { shipments: { where: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } } } } } },
       orderBy: { slotStart: 'asc' },
     });
@@ -674,10 +683,14 @@ export class AgentService {
     const contact = await this.prisma.courierContact.findFirst({ where: { brandId, phone, active: true } });
     if (contact) {
       const courier = await this.prisma.courier.findUnique({ where: { code: contact.courierCode } });
-      const f = await this.prisma.redFlag.findFirst({
-        where: { brandId, resolvedAt: null, waitingOn: 'COURIER', OR: [{ courierContactId: contact.id }, { courierCode: contact.courierCode }, { shipment: { courierCode: contact.courierCode } }, { pickup: { courierCode: contact.courierCode } }] },
-        orderBy: [{ lastReminderAt: { sort: 'desc', nulls: 'last' } }, { waitingSince: 'asc' }],
-      });
+      // The case this person was chased on comes first; then any open case of their courier.
+      const order = [{ lastReminderAt: { sort: 'desc', nulls: 'last' } }, { waitingSince: 'asc' }] as const;
+      const f =
+        (await this.prisma.redFlag.findFirst({ where: { brandId, resolvedAt: null, waitingOn: 'COURIER', courierContactId: contact.id }, orderBy: [...order] })) ??
+        (await this.prisma.redFlag.findFirst({
+          where: { brandId, resolvedAt: null, waitingOn: 'COURIER', OR: [{ courierCode: contact.courierCode }, { shipment: { courierCode: contact.courierCode } }, { pickup: { courierCode: contact.courierCode } }] },
+          orderBy: [...order],
+        }));
       if (!f) return this.noIssue(brandId, `${contact.name} (${courier?.name})`, text, now);
       const user = await this.prisma.user.findFirst({ where: { brandId, phone, active: true } });
       const kind = done ? 'DONE' : at ? 'PROMISE' : 'MESSAGE';
