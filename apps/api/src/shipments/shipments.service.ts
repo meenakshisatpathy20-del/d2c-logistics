@@ -4,6 +4,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { BrandService } from '../common/brand.service.js';
 import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slotLabel, slotWindow } from '../common/ist.js';
 import { BookingError, CouriersService, RELIABLE_PICKUP_PCT } from '../couriers/couriers.service.js';
+import { sameOrder } from '../common/order-number.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookOrder, BulkBook } from './booking.schema.js';
 import { initials, laneFor } from './lanes.js';
@@ -40,6 +41,12 @@ export class ShipmentsService {
     });
     if (existing?.shipments.length) {
       throw new ConflictException(`Order #${input.orderNumber} is already booked (AWB ${existing.shipments[0].awb})`);
+    }
+
+    // Switch-over: an order already booked on the old platform is never booked again.
+    const elsewhere = await this.prisma.bookedElsewhere.findFirst({ where: { brandId, orderNumber: { in: sameOrder(input.orderNumber) } } });
+    if (elsewhere) {
+      throw new ConflictException(`Order #${input.orderNumber} is already booked on ${elsewhere.platform}${elsewhere.awb ? ` (AWB ${elsewhere.awb})` : ''}. Not booked again.`);
     }
 
     const warehouse = await this.prisma.warehouse.findUnique({

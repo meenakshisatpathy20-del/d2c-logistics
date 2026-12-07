@@ -45,6 +45,7 @@ The commit history shows what was built when.
 | 2 Dec | J.A.R.V.I.S.: a 9 am briefing of what needs a person, ranked by the money at stake, in the app and as an SMS link, and on Mission control, or by asking "Jarvis, aaj kya atka hai?"; Courier Trust Score from promised times kept and broken; customers can ask to stop a return and have the parcel delivered again |
 | 3 Dec | Payments: an order ships only on captured money (an authorised or pending payment never counts); one payment gateway failing becomes one incident with its cause, confidence and a working backup (or "checkout broken" when every gateway fails), the founder approves the switch, new payments prove it fixed or it is escalated, and the switch can be undone; Razorpay's signed webhook; money that reached us with no order opens a case for finance (create the order or refund, never automatic); the morning briefing in Hinglish |
 | 4 Dec | Real time: orders arrive from the store the moment they are placed (Shopify signed webhook, or any store with a token), are never made twice, and open an issue at once if the phone, pin code or address is unusable; couriers push scans to their own webhook and they are applied at once with the same truth check, customer updates and flags as pulled scans; one-click booking of a received order; a go-live checklist in Settings showing what is live and what is still demo |
+| 5 Dec | Real SMS: customer and team messages go out through MSG91 (DLT template), each sent once, retried up to three times, and shown as Sent or Failed with the reason in the message log; sign-in codes go to the phone (`OTP_DELIVERY=sms`) and are never shown on screen; switch-over from Velocity/Shiprocket: paste their booked orders in Settings and those orders are never booked again here, with any order booked on both listed to cancel one side |
 
 ## What is here
 
@@ -150,7 +151,7 @@ Settings → Go-live checklist shows each item below as ready or not. Every hook
 | Courier scans pushed live | `COURIER_WEBHOOK_TOKEN_<CODE>` | The courier POSTs `{ scans: [{ awb, status, location, remark, at }] }` to `/api/couriers/<code>/webhook` with header `X-Courier-Token`; unknown status words are reported back, not guessed |
 | Links in customer messages | `PUBLIC_URL` | The site address, or tracking links in messages are broken |
 
-Before real people sign in: sign-in codes must go to the phone (`OTP_DELIVERY`, needs SMS), the demo accounts (…@d2c.demo) must be switched off once your team is added, and the live database must start with `SEED_DEMO_HISTORY=false` so sample orders never mix with real ones.
+Before real people sign in: sign-in codes must go to the phone (`OTP_DELIVERY=sms` with `MSG91_AUTH_KEY` and a DLT-approved `MSG91_TEMPLATE_ID`; `MSG91_TEMPLATE_OTP` for a separate OTP template), the demo accounts (…@d2c.demo) must be switched off once your team is added, and the live database must start with `SEED_DEMO_HISTORY=false` so sample orders never mix with real ones.
 
 Not built yet, and shown as not ready in the checklist: sending SMS through a provider (messages are written and kept in the app), and each courier's live booking API (built when the account and API keys are shared).
 

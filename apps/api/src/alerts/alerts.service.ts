@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { closedReason, istAt, istDateKey, istDayStart, istHour, slotLabel } from '../common/ist.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { sendSms, smsLive } from './sms.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -50,13 +51,36 @@ export class AlertsService {
     private readonly brands: BrandService,
   ) {}
 
+  /**
+   * Sends waiting SMS: three tries, then Failed with the reason, shown in the
+   * message log. A customer or courier never gets the same message twice.
+   */
+  async deliver(now = new Date()) {
+    if (!smsLive()) return 0;
+    const due = await this.prisma.notification.findMany({ where: { channel: 'SMS', status: 'PENDING', attempts: { lt: 3 } }, orderBy: { createdAt: 'asc' }, take: 50 });
+    let sent = 0;
+    for (const n of due) {
+      // Claimed first, so two job runs never send the same message.
+      const claimed = await this.prisma.notification.updateMany({ where: { id: n.id, status: 'PENDING', attempts: n.attempts }, data: { attempts: { increment: 1 } } });
+      if (!claimed.count) continue;
+      const r = await sendSms(n.to, n.body, n.kind);
+      await this.prisma.notification.update({
+        where: { id: n.id },
+        data: r.ok ? { status: 'SENT', sentAt: now, error: null } : { status: n.attempts + 1 >= 3 ? 'FAILED' : 'PENDING', error: r.error ?? 'Unknown error' },
+      });
+      if (r.ok) sent++;
+    }
+    return sent;
+  }
+
   async run(now: Date = new Date()) {
+    const delivered = await this.deliver(now);
     const alerted = await this.alertOwners(now);
     const escalated = await this.escalate(now);
     const summary = istHour(now) >= SUMMARY_HOUR ? await this.dailySummary(now) : null;
     const vendorLists = istHour(now) >= VENDOR_LIST_HOUR ? await this.vendorPickupLists(now) : 0;
     if (alerted || escalated || vendorLists || summary?.sent) this.log.log({ alerted, escalated, vendorLists, summary: !!summary?.sent });
-    return { alerted, escalated, summary: !!summary?.sent, vendorLists };
+    return { delivered, alerted, escalated, summary: !!summary?.sent, vendorLists };
   }
 
   /** Sends once per dedupe key; returns true if it was new. */
@@ -72,8 +96,8 @@ export class AlertsService {
           title: m.title,
           body: m.body,
           link: m.link,
-          // Outside channels are not connected yet: kept as DEMO. The app bell is real.
-          status: m.channel === 'APP' ? 'SENT' : (process.env.MESSAGING_MODE ?? 'DEMO') === 'DEMO' ? 'DEMO' : 'PENDING',
+          // SMS goes out once MSG91 is set up; until then it is kept as DEMO. Email stays DEMO. The app bell is real.
+          status: m.channel === 'APP' ? 'SENT' : m.channel === 'SMS' && smsLive() ? 'PENDING' : 'DEMO',
           dedupeKey: m.dedupeKey,
           createdAt: m.now,
         },
@@ -365,7 +389,7 @@ export class AlertsService {
       this.prisma.notification.count({ where }),
       this.prisma.notification.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * size, take: size }),
     ]);
-    return { total, page, pages: Math.max(1, Math.ceil(total / size)), rows: rows.map((n) => ({ id: n.id, channel: n.channel, to: n.to, kind: n.kind, title: n.title, body: n.body, status: n.status, at: n.createdAt })) };
+    return { total, page, pages: Math.max(1, Math.ceil(total / size)), rows: rows.map((n) => ({ id: n.id, channel: n.channel, to: n.to, kind: n.kind, title: n.title, body: n.body, status: n.status, error: n.error, at: n.createdAt })) };
   }
 
   async latestSummary() {

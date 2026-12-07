@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
 import type { ScanStatus, TrackingScan } from '../couriers/courier.types.js';
+import { sameOrder } from '../common/order-number.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BookOrderSchema, type BookOrder } from '../shipments/booking.schema.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
@@ -162,6 +163,8 @@ export class InboundService {
         orderNumber: o.orderNumber,
         result: 'Already received',
       };
+    const elsewhere = await this.prisma.bookedElsewhere.findFirst({ where: { brandId, orderNumber: { in: sameOrder(o.orderNumber) } } });
+    if (elsewhere) return { orderId: null, orderNumber: o.orderNumber, result: `Already booked on ${elsewhere.platform}; not taken in again` };
 
     const warehouse = o.warehouseCode
       ? await this.prisma.warehouse.findUnique({
@@ -262,6 +265,41 @@ export class InboundService {
     if (!/^[1-9]\d{5}$/.test(o.pincode)) p.push('pin code missing or wrong');
     if (o.addressLine.trim().length < 8) p.push('address too short to deliver');
     return p;
+  }
+
+  /**
+   * Switch-over from Velocity/Shiprocket: paste their export (order number,
+   * AWB, one per line). Those orders are never booked again here. An order we
+   * already booked ourselves is listed back as a double booking to cancel on
+   * one side.
+   */
+  async importBookedElsewhere(csv: string, platform: string) {
+    const brandId = await this.brands.currentBrandId();
+    const name = platform.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 30) || 'OLD_PLATFORM';
+    let added = 0;
+    const doubles: string[] = [];
+    const skipped: string[] = [];
+    for (const line of csv.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+      const [num, awb] = line.split(/[,\t;]/).map((c) => c.trim().replace(/^"|"$/g, '').replace(/^#/, ''));
+      if (!num || /order/i.test(num)) continue; // blank line or header
+      if (!/^[\w\-/]{1,40}$/.test(num)) { skipped.push(num.slice(0, 40)); continue; }
+      const had = await this.prisma.bookedElsewhere.findUnique({ where: { brandId_orderNumber: { brandId, orderNumber: num } } });
+      await this.prisma.bookedElsewhere.upsert({
+        where: { brandId_orderNumber: { brandId, orderNumber: num } },
+        create: { brandId, orderNumber: num, platform: name, awb: awb || null },
+        update: { platform: name, awb: awb || null },
+      });
+      if (!had) added++;
+      const ours = await this.prisma.shipment.findFirst({ where: { brandId, status: { not: 'CANCELLED' }, order: { orderNumber: { in: sameOrder(num) } } } });
+      if (ours) doubles.push(`#${num}: ours ${ours.awb}, ${name} ${awb || '(no AWB)'}`);
+    }
+    return { platform: name, added, doubleBooked: doubles, skipped };
+  }
+
+  async bookedElsewhere() {
+    const brandId = await this.brands.currentBrandId();
+    const rows = await this.prisma.bookedElsewhere.groupBy({ by: ['platform'], where: { brandId }, _count: true });
+    return rows.map((r) => ({ platform: r.platform, orders: r._count }));
   }
 
   /** Books an order already in the system with its saved details and the recommended courier. */

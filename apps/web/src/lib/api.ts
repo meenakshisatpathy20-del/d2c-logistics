@@ -421,7 +421,7 @@ export const getBell = () => request<{ unread: number; items: BellItem[] }>("/ap
 export const markAllRead = () => request<{ ok: boolean }>("/api/notifications/read", { method: "POST" });
 export const markRead = (id: string) => request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: "POST" });
 
-export type OutboxRow = { id: string; channel: "WHATSAPP" | "SMS" | "EMAIL"; to: string; kind: string; title: string; body: string; status: string; at: string };
+export type OutboxRow = { id: string; channel: "WHATSAPP" | "SMS" | "EMAIL"; to: string; kind: string; title: string; body: string; status: string; error?: string | null; at: string };
 export const getOutbox = (page = 1) => request<{ total: number; page: number; pages: number; rows: OutboxRow[] }>(`/api/messages?page=${page}`);
 
 export type DailySummaryData = {
@@ -818,6 +818,10 @@ export const approveIncident = (id: string) => request<IncidentDetail>(`/api/inc
 export const undoIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/undo`, { method: "POST" });
 export type GoLive = { ready: boolean; done: number; total: number; checks: { item: string; ok: boolean; fix: string }[] };
 export const getGoLive = () => request<GoLive>("/api/go-live");
+export type SwitchOver = { platform: string; added: number; doubleBooked: string[]; skipped: string[] };
+export const getBookedElsewhere = () => request<{ platform: string; orders: number }[]>("/api/switch-over/booked-elsewhere");
+export const importBookedElsewhere = (csv: string, platform: string) =>
+  request<SwitchOver>("/api/switch-over/booked-elsewhere", { method: "POST", body: JSON.stringify({ csv, platform }) });
 export const demoIncident = () => request<{ parcels: number; incidentId: string | null }>("/api/incidents/demo/scenario", { method: "POST" });
 export const demoScans = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/demo-scans`, { method: "POST" });
 export type AgentsToday = { bridge: boolean; read: number; said: number; rejected: number; promises: number; incidentsOpen: number; incidentsResolved: number };

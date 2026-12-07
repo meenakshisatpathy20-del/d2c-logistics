@@ -1,5 +1,6 @@
 import { createHash, randomInt } from 'node:crypto';
 import { HttpException, HttpStatus, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { sendSms } from '../alerts/sms.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 import { RateLimiter } from './rate-limit.js';
@@ -28,8 +29,8 @@ export function maskEmail(email: string): string {
 
 /**
  * Sign-in in two steps: email + password, then a 6-digit code.
- * Until an email/SMS provider is connected the code is shown on screen
- * (OTP_DELIVERY=demo), clearly marked as demo.
+ * The code goes by SMS (OTP_DELIVERY=sms, with MSG91 set up). In demo mode
+ * (OTP_DELIVERY=demo) it is shown on screen, clearly marked as demo.
  */
 @Injectable()
 export class AuthService {
@@ -47,7 +48,8 @@ export class AuthService {
     const ok = await verifyPassword(password, user?.passwordHash);
     if (!user || !user.active || !ok) throw new UnauthorizedException('Email or password is wrong');
 
-    return this.challenge(user.id, maskEmail(user.email!), now);
+    const bySms = process.env.OTP_DELIVERY === 'sms' && !!user.phone;
+    return this.challenge(user.id, bySms ? `+91 ${user.phone.slice(0, 2)}••••••${user.phone.slice(-2)}` : maskEmail(user.email!), now, user.phone);
   }
 
   /**
@@ -65,7 +67,7 @@ export class AuthService {
     if ((process.env.OTP_DELIVERY ?? 'demo') === 'demo' && !isDemoVendorPhone(phone)) {
       throw new HttpException('Vendor sign-in by SMS starts once SMS is connected. Until then, only demo vendor numbers can sign in.', HttpStatus.SERVICE_UNAVAILABLE);
     }
-    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now);
+    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now, phone);
   }
 
   /**
@@ -91,10 +93,10 @@ export class AuthService {
     } else if (!user.active) {
       throw new UnauthorizedException('This login is switched off. Ask D2C operations.');
     }
-    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now);
+    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now, phone);
   }
 
-  private async challenge(userId: string, sentTo: string, now: Date) {
+  private async challenge(userId: string, sentTo: string, now: Date, phone?: string | null) {
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const challenge = await this.prisma.loginChallenge.create({
       data: { userId, codeHash: 'pending', expiresAt: new Date(now.getTime() + OTP_MINUTES * 60_000), createdAt: now },
@@ -102,6 +104,11 @@ export class AuthService {
     await this.prisma.loginChallenge.update({ where: { id: challenge.id }, data: { codeHash: hashCode(challenge.id, code) } });
     const demo = (process.env.OTP_DELIVERY ?? 'demo') === 'demo';
     if (demo) this.log.log(`Demo sign-in code for ${sentTo}: ${code}`);
+    else {
+      // The code goes straight to the phone, never through the queue, and is never stored in plain text.
+      const r = phone ? await sendSms(phone, `${code} is your D2C Logistics sign-in code. It expires in ${OTP_MINUTES} minutes. Do not share it.`, 'OTP') : { ok: false, error: 'No mobile number on this login' };
+      if (!r.ok) throw new HttpException(`Could not send the sign-in code: ${r.error}. Ask the admin to check the mobile number or SMS setup.`, HttpStatus.SERVICE_UNAVAILABLE);
+    }
     return { challengeId: challenge.id, sentTo, expiresInMinutes: OTP_MINUTES, ...(demo ? { demoCode: code } : {}) };
   }
 

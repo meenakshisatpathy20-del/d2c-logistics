@@ -49,7 +49,8 @@ export class AppService {
       { item: 'Orders from the store (Shopify or ORDER_WEBHOOK_TOKEN)', ok: env('SHOPIFY_WEBHOOK_SECRET') || env('ORDER_WEBHOOK_TOKEN'), fix: 'Set SHOPIFY_WEBHOOK_SECRET and add the orders/create webhook, or ORDER_WEBHOOK_TOKEN for another store.' },
       { item: 'Payments from the gateway (Razorpay or PAYMENT_WEBHOOK_TOKEN)', ok: env('RAZORPAY_WEBHOOK_SECRET') || env('PAYMENT_WEBHOOK_TOKEN'), fix: 'Set RAZORPAY_WEBHOOK_SECRET and add the webhook in Razorpay.' },
       // Not built yet: said plainly, so nobody goes live thinking customers are being texted.
-      { item: 'SMS sending to customers and the team', ok: false, fix: 'Not connected yet: messages are written and kept in the app. Connect an SMS provider before customers rely on them.' },
+      { item: 'SMS sending to customers and the team (MSG91)', ok: env('MSG91_AUTH_KEY') && env('MSG91_TEMPLATE_ID'), fix: 'Set MSG91_AUTH_KEY and a DLT-approved MSG91_TEMPLATE_ID. Until then messages are written and kept in the app as Demo.' },
+      { item: 'Old platform bookings imported (no double booking)', ok: (await this.prisma.bookedElsewhere.count()) > 0, fix: 'Settings → Switch-over: paste the Velocity/Shiprocket export of orders already booked there, so none is booked twice.' },
       ...couriers.map((c) => ({
         item: `${c.name}: live booking and scans`,
         ok: c.mode === 'LIVE' && env(`COURIER_WEBHOOK_TOKEN_${c.code}`),

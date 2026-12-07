@@ -351,6 +351,19 @@ enum FlagSeverity {
   CRITICAL
 }
 
+/// Orders already booked on the old platform (Velocity, Shiprocket) during the
+/// switch-over, so they are never booked a second time here.
+model BookedElsewhere {
+  id          String   @id @default(cuid())
+  brandId     String
+  orderNumber String
+  platform    String // VELOCITY, SHIPROCKET, ...
+  awb         String?
+  createdAt   DateTime @default(now())
+
+  @@unique([brandId, orderNumber])
+}
+
 model RedFlag {
   id         String       @id @default(cuid())
   brandId    String
@@ -454,13 +467,17 @@ model Notification {
   title     String
   body      String
   link      String? // opens the exact screen the alert is about
-  status    String    @default("DEMO") // DEMO (kept, not sent), SENT, FAILED
+  status    String    @default("DEMO") // DEMO (kept, not sent), PENDING (to send), SENT, FAILED
+  attempts  Int       @default(0)
+  error     String?
+  sentAt    DateTime?
   dedupeKey String?   @unique // the same alert is never sent twice
   readAt    DateTime?
   createdAt DateTime  @default(now())
 
   @@index([brandId, createdAt])
   @@index([userId, readAt])
+  @@index([status, channel])
 }
 
 /// The 9 pm summary for management, one per day.

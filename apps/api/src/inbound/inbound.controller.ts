@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Headers, HttpCode, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { Public } from '../auth/public.decorator.js';
@@ -36,6 +36,20 @@ export class InboundController {
     if (!secret || !req.rawBody) throw new UnauthorizedException();
     if (!same(sig, createHmac('sha256', secret).update(req.rawBody).digest('base64'))) throw new UnauthorizedException();
     return this.inbound.receive(this.inbound.fromShopify(body));
+  }
+
+  /** Switch-over: orders already booked on Velocity/Shiprocket, never to be booked again here. */
+  @Roles(...SHIPPERS)
+  @Post('switch-over/booked-elsewhere')
+  importElsewhere(@Body() body: { csv?: unknown; platform?: unknown }) {
+    if (typeof body?.csv !== 'string' || !body.csv.trim() || body.csv.length > 2_000_000) throw new BadRequestException('Paste the order numbers (and AWBs), one per line');
+    return this.inbound.importBookedElsewhere(body.csv, typeof body.platform === 'string' ? body.platform : 'VELOCITY');
+  }
+
+  @Roles(...SHIPPERS)
+  @Get('switch-over/booked-elsewhere')
+  listElsewhere() {
+    return this.inbound.bookedElsewhere();
   }
 
   /** One click: book a received order with its saved details and the recommended courier. */
