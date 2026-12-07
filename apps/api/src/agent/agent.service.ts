@@ -492,7 +492,7 @@ export class AgentService {
     const vendor = await this.findVendor(brandId, vendorWord);
     if (!courier && !vendor) return { body: 'Which pickup? Say for example "switch Ekart at Star India".' };
     const p = await this.prisma.pickup.findFirst({
-      where: { brandId, status: { in: ['SCHEDULED', 'CONFIRMED', 'MISSED'] }, parcelCount: { gt: 0 }, ...(courier ? { courierCode: courier.code } : {}), ...(vendor ? { warehouseId: vendor.id } : {}) },
+      where: { brandId, status: { in: ['SCHEDULED', 'CONFIRMED', 'MISSED'] }, shipments: { some: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } } }, ...(courier ? { courierCode: courier.code } : {}), ...(vendor ? { warehouseId: vendor.id } : {}) },
       include: { courier: true, warehouse: true, _count: { select: { shipments: { where: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } } } } } },
       orderBy: { slotStart: 'asc' },
     });
@@ -683,10 +683,14 @@ export class AgentService {
     const contact = await this.prisma.courierContact.findFirst({ where: { brandId, phone, active: true } });
     if (contact) {
       const courier = await this.prisma.courier.findUnique({ where: { code: contact.courierCode } });
-      const f = await this.prisma.redFlag.findFirst({
-        where: { brandId, resolvedAt: null, waitingOn: 'COURIER', OR: [{ courierContactId: contact.id }, { courierCode: contact.courierCode }, { shipment: { courierCode: contact.courierCode } }, { pickup: { courierCode: contact.courierCode } }] },
-        orderBy: [{ lastReminderAt: { sort: 'desc', nulls: 'last' } }, { waitingSince: 'asc' }],
-      });
+      // The case this person was chased on comes first; then any open case of their courier.
+      const order = [{ lastReminderAt: { sort: 'desc', nulls: 'last' } }, { waitingSince: 'asc' }] as const;
+      const f =
+        (await this.prisma.redFlag.findFirst({ where: { brandId, resolvedAt: null, waitingOn: 'COURIER', courierContactId: contact.id }, orderBy: [...order] })) ??
+        (await this.prisma.redFlag.findFirst({
+          where: { brandId, resolvedAt: null, waitingOn: 'COURIER', OR: [{ courierCode: contact.courierCode }, { shipment: { courierCode: contact.courierCode } }, { pickup: { courierCode: contact.courierCode } }] },
+          orderBy: [...order],
+        }));
       if (!f) return this.noIssue(brandId, `${contact.name} (${courier?.name})`, text, now);
       const user = await this.prisma.user.findFirst({ where: { brandId, phone, active: true } });
       const kind = done ? 'DONE' : at ? 'PROMISE' : 'MESSAGE';

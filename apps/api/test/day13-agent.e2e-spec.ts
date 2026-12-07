@@ -83,9 +83,10 @@ describe('Day 13: the ops agent does the chasing (e2e)', () => {
 
   it('a courier reply with a time becomes a promise (WhatsApp webhook seam)', async () => {
     const f = await prisma.redFlag.findFirstOrThrow({ where: { pickupId: shipment.pickupId, resolvedAt: null } });
-    const contact = await prisma.courierContact.findFirst({ where: { courierCode: shipment.courierCode, active: true } });
-    if (!contact) return; // no contact seeded for this courier
-    await prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'COURIER', courierContactId: contact.id, lastReminderAt: new Date() } });
+    // A contact of its own, so cases from other tests cannot take the reply.
+    const brand = await prisma.brand.findFirstOrThrow();
+    const contact = await prisma.courierContact.create({ data: { brandId: brand.id, courierCode: shipment.courierCode, name: `Pickup Lead ${run}`, phone: `9${String(Date.now()).slice(-9)}`, role: 'PICKUP_LEAD', active: true } });
+    await prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'COURIER', courierContactId: contact.id, lastReminderAt: new Date(), promisesBroken: 0 } }); // the case may be shared with other tests; two broken promises would (rightly) block a new one
     await request(app.getHttpServer()).post('/api/agent/inbound').send({ phone: contact.phone, text: 'hi' }).expect(401);
     const r = await request(app.getHttpServer()).post('/api/agent/inbound').set('x-agent-token', 'test-inbound-token-123').send({ phone: `+91${contact.phone}`, text: 'Ramesh will reach in 2 hours' }).expect(200);
     expect(r.body.kind).toBe('PROMISE');
