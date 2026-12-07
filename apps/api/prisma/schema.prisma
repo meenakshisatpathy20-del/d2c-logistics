@@ -243,6 +243,8 @@ model Shipment {
   chargedAmount    Decimal        @db.Decimal(12, 2)
   chargedWeightG   Int
   courierWeightG   Int? // weight the courier measured at pickup; above chargedWeightG = weight dispute
+  weightExtra      Decimal?       @db.Decimal(12, 2) // extra freight the courier billed for its higher weight
+  returnRequest    ReturnRequest?
   labelUrl         String?
   packingProofUrls String[]
   packedAt         DateTime? // vendor marked "packed and ready"
@@ -262,6 +264,8 @@ model Shipment {
 
   @@unique([courierCode, awb])
   @@index([brandId, status])
+  @@index([orderId])
+  @@index([pickupId])
 }
 
 model TrackingEvent {
@@ -351,6 +355,35 @@ enum FlagSeverity {
   CRITICAL
 }
 
+/// A customer return after delivery: asked on the tracking page, approved by a
+/// person, picked up from the customer, checked at the warehouse, refunded by
+/// finance. Never refunded automatically.
+model ReturnRequest {
+  id           String    @id @default(cuid())
+  brandId      String
+  orderId      String
+  shipmentId   String    @unique // the delivered parcel being returned
+  shipment     Shipment  @relation(fields: [shipmentId], references: [id])
+  reason       String // WRONG_SIZE, DAMAGED, WRONG_ITEM, NOT_AS_SHOWN, CHANGED_MIND
+  note         String?
+  status       String    @default("REQUESTED") // REQUESTED, PICKUP_BOOKED, REJECTED, PICKED_UP, RECEIVED, REFUNDED
+  courierCode  String?
+  reverseAwb   String?
+  condition    String? // OK, DAMAGED, WRONG_ITEM, MISSING (checked at the warehouse)
+  refundAmount Decimal?  @db.Decimal(12, 2)
+  refundRef    String?
+  decidedBy    String?
+  rejectReason String?
+  decidedAt    DateTime?
+  pickedUpAt   DateTime?
+  receivedAt   DateTime?
+  refundedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([brandId, status])
+}
+
 /// Orders already booked on the old platform (Velocity, Shiprocket) during the
 /// switch-over, so they are never booked a second time here.
 model BookedElsewhere {
@@ -406,6 +439,7 @@ model RedFlag {
 
   @@index([type, shipmentId, pickupId])
   @@index([brandId, resolvedAt])
+  @@index([orderId])
 }
 
 enum SenderType {

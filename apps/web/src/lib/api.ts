@@ -17,6 +17,9 @@ export type RateQuote = {
   switchedOff?: boolean;
   failingNow?: boolean;
   pickupPctSource?: "earned" | "contract";
+  deliveredPct?: number | null;
+  laneParcels?: number;
+  effectiveCost?: number;
 };
 
 export type RateRequest = {
@@ -856,3 +859,40 @@ export type Trust = {
 };
 export const getBriefing = () => request<Briefing>("/api/jarvis/briefing");
 export const getTrust = () => request<Trust>("/api/jarvis/trust");
+
+// ---------- Returns ----------
+
+export type ReturnRow = {
+  id: string;
+  status: string;
+  reason: string;
+  note: string | null;
+  orderNumber: string;
+  customer: string;
+  city: string;
+  product: string;
+  value: number;
+  paymentMode: string;
+  courier: string | null;
+  reverseAwb: string | null;
+  condition: string | null;
+  refundAmount: number | null;
+  refundRef: string | null;
+  rejectReason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  pickedUpAt: string | null;
+  receivedAt: string | null;
+  refundedAt: string | null;
+};
+export const getReturns = (status = "REQUESTED") => request<{ counts: Record<string, number>; rows: ReturnRow[] }>(`/api/returns?status=${status}`);
+export const approveReturn = (id: string) => request(`/api/returns/${id}/approve`, { method: "POST" });
+export const rejectReturn = (id: string, reason: string) => request(`/api/returns/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+export const returnReceived = (id: string, condition: string, note?: string) => request(`/api/returns/${id}/received`, { method: "POST", body: JSON.stringify({ condition, note }) });
+export const returnRefunded = (id: string, reference: string) => request(`/api/returns/${id}/refunded`, { method: "POST", body: JSON.stringify({ reference }) });
+
+// ---------- Weight disputes ----------
+
+export type WeightImport = { rows: number; matched: number; disputes: number; extra: number; errors: string[]; outcomes: { awb: string; result: string }[] };
+export const importWeightFile = (csv: string) => request<WeightImport>("/api/weight/import", { method: "POST", body: JSON.stringify({ csv }) });
+export const getWeightSummary = () => request<{ days: number; overcharged: number; recovered: number; open: number; openAmount: number }>("/api/weight/summary");

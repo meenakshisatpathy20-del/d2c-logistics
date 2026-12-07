@@ -26,12 +26,13 @@ import { TodayController } from '../today/today.controller.js';
 import { TodayService } from '../today/today.service.js';
 import { TrackingService } from '../tracking/tracking.service.js';
 import { JobsService } from './jobs.service.js';
+import { ReturnsModule } from '../returns/returns.module.js';
 import { InboundController } from '../inbound/inbound.controller.js';
 import { InboundService } from '../inbound/inbound.service.js';
 import { WatchdogService } from './watchdog.service.js';
 
 @Module({
-  imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule],
+  imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule, ReturnsModule],
   controllers: [InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
   providers: [InboundService, JarvisService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
   exports: [JobsService],

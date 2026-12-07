@@ -20,7 +20,9 @@ const hello = (now: Date) => {
 const HI: Record<string, string> = {
   conflicts: 'Courier ke scan aapas mein match nahi kar rahe',
   saves: 'Delivery fail ya return: aaj call karke bacha sakte hain',
-  incomplete: 'Order ship nahi ho sakte: phone, pin ya address galat',
+  incomplete: 'Order abhi ship nahi ho sakte: phone, pin ya address galat',
+  weight: 'Courier ne zyada weight charge kiya: dispute bhejiye',
+  returns: 'Return aur refund aapke paas ruke hain',
   gateway: 'Checkout pe payment fail ho rahe hain',
   incidents: 'Bahut parcel atke, ek hi wajah',
   orphans: 'Paisa aaya, par order nahi bana',
@@ -92,7 +94,7 @@ export class JarvisService {
   async briefing(now = new Date()) {
     const brandId = await this.brands.currentBrandId();
     const open = { brandId, resolvedAt: null };
-    const [conflicts, incidents, cod, held, stuck, pickupsToday, missed, customers, trust, orphans, saves, incomplete] = await Promise.all([
+    const [conflicts, incidents, cod, held, stuck, pickupsToday, missed, customers, trust, orphans, saves, incomplete, weight, returns] = await Promise.all([
       this.prisma.redFlag.findMany({ where: { ...open, type: 'STATUS_CONFLICT' }, select: { shipment: { select: { order: { select: { codAmount: true, orderValue: true } } } } } }),
       this.prisma.incident.findMany({ where: { brandId, status: { in: ['OPEN', 'VERIFYING', 'ESCALATED'] } }, select: { valueHeld: true, kind: true } }),
       this.cod.status(now),
@@ -104,7 +106,9 @@ export class JarvisService {
       this.trust(now),
       this.prisma.redFlag.findMany({ where: { ...open, type: 'MONEY_WITHOUT_ORDER' }, select: { title: true } }),
       this.prisma.redFlag.findMany({ where: { ...open, type: { in: ['NDR', 'RTO'] } }, select: { shipment: { select: { order: { select: { orderValue: true } } } } } }),
-      this.prisma.redFlag.findMany({ where: { ...open, type: 'ORDER_INCOMPLETE' }, select: { order: { select: { orderValue: true } } } }),
+      this.prisma.redFlag.findMany({ where: { ...open, type: { in: ['ORDER_INCOMPLETE', 'ADDRESS_UNCLEAR'] } }, select: { order: { select: { orderValue: true } } } }),
+      this.prisma.redFlag.findMany({ where: { ...open, type: 'WEIGHT_DISPUTE' }, select: { shipment: { select: { weightExtra: true } } } }),
+      this.prisma.redFlag.findMany({ where: { ...open, waitingOn: 'OURS', type: { in: ['RETURN_REQUESTED', 'RETURN_PROBLEM', 'REFUND_DUE'] } }, select: { type: true, order: { select: { orderValue: true } } } }),
     ]);
     const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
     const items: BriefingItem[] = [];
@@ -118,7 +122,9 @@ export class JarvisService {
     add({ key: 'cod', title: 'COD the couriers owe us', detail: `delivered and not paid after ${cod.remitDays} days, or paid short`, count: cod.totals.OVERDUE.count + cod.totals.SHORT.count, amount: cod.totals.OVERDUE.amount + cod.totals.SHORT.amount, link: '/payments' });
     add({ key: 'payments', title: 'Orders held for payment', detail: 'money not in our account, wrong QR or refunded', count: held.length, amount: sum(held.map((h) => Number(h.orderValue))), link: '/payments' });
     add({ key: 'saves', title: 'Failed deliveries and returns we can still save', detail: 'customer not reached or refused: call today before it comes back', count: saves.length, amount: sum(saves.map((x) => Number(x.shipment?.order.orderValue ?? 0))), link: '/issues' });
-    add({ key: 'incomplete', title: 'Orders that cannot ship', detail: 'phone, pin code or address missing: fix and book', count: incomplete.length, amount: sum(incomplete.map((x) => Number(x.order?.orderValue ?? 0))), link: '/issues' });
+    add({ key: 'weight', title: 'Weight overcharges to dispute', detail: 'the courier billed more than we declared: send the dispute before the window closes', count: weight.length, amount: sum(weight.map((w) => Number(w.shipment?.weightExtra ?? 0))), link: '/issues?group=WEIGHT' });
+    add({ key: 'returns', title: 'Returns and refunds waiting on us', detail: 'approve or reject, check what came back, refund the customer', count: returns.length, amount: sum(returns.filter((r) => r.type === 'REFUND_DUE').map((r) => Number(r.order?.orderValue ?? 0))), link: '/returns' });
+    add({ key: 'incomplete', title: 'Orders that cannot ship yet', detail: 'phone, pin code or address missing or unclear: fix, or wait for the customer', count: incomplete.length, amount: sum(incomplete.map((x) => Number(x.order?.orderValue ?? 0))), link: '/issues' });
     add({ key: 'stuck', title: 'Parcels gone quiet', detail: 'no scan for 2 days or not at the hub after pickup', count: stuck.length, amount: sum(stuck.map((s) => Number(s.shipment?.order.orderValue ?? 0))), link: '/issues' });
     add({ key: 'customers', title: 'Customers waiting on us', detail: 'new day, new address, nobody came or not received', count: customers, amount: 0, link: '/issues' });
     add({ key: 'missed', title: 'Pickups missed in the last 3 days', detail: 'moved to the next slot or another courier', count: missed, amount: 0, link: '/pickups' });

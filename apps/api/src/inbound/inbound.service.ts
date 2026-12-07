@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
 import type { ScanStatus, TrackingScan } from '../couriers/courier.types.js';
 import { sameOrder } from '../common/order-number.js';
+import { checkAddress } from '../common/address-check.js';
+import { AlertsService, fullLink } from '../alerts/alerts.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BookOrderSchema, type BookOrder } from '../shipments/booking.schema.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
@@ -94,6 +96,7 @@ export class InboundService {
     private readonly brands: BrandService,
     private readonly shipments: ShipmentsService,
     private readonly tracking: TrackingService,
+    private readonly alerts: AlertsService,
   ) {}
 
   /** Shopify's orders/create payload, mapped to our order. */
@@ -242,6 +245,12 @@ export class InboundService {
         result: `Received; needs details: ${problems.join('; ')}`,
       };
     }
+    // An address the delivery boy may not find: ask the customer before we ship, not after it comes back.
+    const addr = checkAddress(order);
+    if (!addr.ok) {
+      await this.askToConfirmAddress(order, addr.warnings, now);
+      return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; asked the customer to confirm the address (${addr.warnings.join('; ')})` };
+    }
     if (process.env.AUTO_BOOK === 'on') {
       const r = await this.book(order.id, now).catch((e: Error) => ({
         error: e.message,
@@ -257,6 +266,60 @@ export class InboundService {
       orderNumber: o.orderNumber,
       result: 'Received; waiting in New orders',
     };
+  }
+
+  private async askToConfirmAddress(order: { id: string; brandId: string; orderNumber: string; customerPhone: string }, warnings: string[], now: Date) {
+    const owner = await this.brands.ownerFor('SUPPORT');
+    await this.prisma.redFlag.create({
+      data: {
+        brandId: order.brandId,
+        orderId: order.id,
+        type: 'ADDRESS_UNCLEAR',
+        severity: 'WARNING',
+        ownerId: owner?.id,
+        waitingOn: 'CUSTOMER',
+        waitingSince: now,
+        createdAt: now,
+        title: `Order #${order.orderNumber}: address may not be found`,
+        message: `${warnings.join('; ')}. The customer has an SMS to confirm or fix it; it books as soon as they do. Or call them and book.`,
+        action: 'Call the customer, then book',
+        dueAt: new Date(now.getTime() + 24 * 3_600_000),
+      },
+    });
+    await this.alerts.send({
+      brandId: order.brandId,
+      channel: 'SMS',
+      to: `+91 ${order.customerPhone}`,
+      kind: 'CUSTOMER_ADDRESS_CHECK',
+      title: 'Please confirm your address',
+      body: `D2C: Please confirm your delivery address for order ${order.orderNumber} so it reaches you first time: ${fullLink('/track')}`,
+      dedupeKey: `address-check:${order.id}`,
+      now,
+    });
+  }
+
+  /**
+   * Orders held for an address check that the customer has now confirmed or
+   * fixed: booked by the job loop when AUTO_BOOK=on, else they wait in New orders.
+   */
+  async bookConfirmed(now = new Date()) {
+    if (process.env.AUTO_BOOK !== 'on') return 0;
+    const brandId = await this.brands.currentBrandId();
+    const ready = await this.prisma.order.findMany({
+      where: {
+        brandId,
+        status: 'NEW',
+        shipments: { none: {} },
+        redFlags: { some: { type: 'ADDRESS_UNCLEAR', outcome: 'Customer confirmed the address' }, none: { resolvedAt: null, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE'] } } },
+      },
+      take: 50,
+    });
+    let booked = 0;
+    for (const o of ready) {
+      const r = await this.book(o.id, now).catch(() => null);
+      if (r) booked++;
+    }
+    return booked;
   }
 
   private problems(o: { customerPhone: string; pincode: string; addressLine: string; customerName: string }) {

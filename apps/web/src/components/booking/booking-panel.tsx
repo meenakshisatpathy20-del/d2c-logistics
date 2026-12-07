@@ -569,6 +569,13 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                                 {q.pickupOnTimePct}%
                               </span>
                               {q.pickupPctSource === "contract" ? <span className="text-faint"> (contract, no history yet)</span> : null}
+                              {q.deliveredPct != null ? (
+                                <>
+                                  {" "}· delivered to this area{" "}
+                                  <span className={clsx("font-semibold", q.deliveredPct < 85 ? "text-flag-red" : "text-[#0e6e05]")}>{q.deliveredPct}%</span>
+                                  <span className="text-faint"> of {q.laneParcels}</span>
+                                </>
+                              ) : null}
                             </>
                           ) : q.switchedOff ? (
                             "Switched off by our team"

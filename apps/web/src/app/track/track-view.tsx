@@ -26,8 +26,22 @@ type View = {
   delivered: boolean;
   events: { status: string; at: string; place: string | null; remark: string | null }[];
   requests: { title: string; at: string; open: boolean; outcome: string | null }[];
+  addressCheck: string | null;
+  canReturn: boolean;
+  returnDays: number;
+  returnReasons: Record<string, string>;
+  return: { status: string; reverseAwb: string | null; refundAmount: number | null; rejectReason: string | null } | null;
 };
-type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION";
+type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION" | "CONFIRM_ADDRESS" | "RETURN";
+
+const RETURN_STATUS: Record<string, string> = {
+  REQUESTED: "Asked: our team is checking it",
+  PICKUP_BOOKED: "Approved: the courier will pick it up in 1-2 days",
+  PICKED_UP: "Picked up: on its way back to us",
+  RECEIVED: "Received: refund on its way",
+  REFUNDED: "Refunded",
+  REJECTED: "Not accepted",
+};
 
 const STEPS = [
   { key: "BOOKED", label: "Order packed", hi: "पैक हुआ" },
@@ -209,16 +223,19 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
   const [address, setAddress] = useState("");
   const [pincode, setPincode] = useState("");
   const [text, setText] = useState("");
+  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const options: { kind: Kind; label: string; icon: typeof CalendarDays; show: boolean }[] = [
+    { kind: "CONFIRM_ADDRESS", label: "Yes, this address is right", icon: MapPin, show: !!v.addressCheck },
     { kind: "RESCHEDULE", label: "Pick another delivery day", icon: CalendarDays, show: v.canChange },
     { kind: "ADDRESS", label: "Change the delivery address", icon: MapPin, show: v.canChange },
     { kind: "REATTEMPT", label: "I still want it: deliver again", icon: RotateCcw, show: v.status === "NDR" || v.status === "RTO_INITIATED" },
     { kind: "NOBODY_CAME", label: "Nobody came to deliver", icon: UserX, show: v.status === "NDR" || v.status.startsWith("RTO") },
     { kind: "NOT_RECEIVED", label: "Shows delivered, I did not get it", icon: ShieldAlert, show: v.delivered },
+    { kind: "RETURN", label: `Return this order (within ${v.returnDays} days)`, icon: PackageCheck, show: v.canReturn },
     { kind: "QUESTION", label: "Ask us something", icon: MessageCircle, show: true },
   ];
   const [tomorrow] = useState(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
@@ -228,7 +245,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
     setBusy(true);
     setErr(null);
     try {
-      const r = await call<{ message: string }>("request", { method: "POST", token, body: JSON.stringify({ kind: open, date: date || undefined, address: address || undefined, pincode: pincode || undefined, text: text || undefined }) });
+      const r = await call<{ message: string }>("request", { method: "POST", token, body: JSON.stringify({ kind: open, date: date || undefined, address: address || undefined, pincode: pincode || undefined, text: text || undefined, reason: open === "RETURN" ? reason : undefined }) });
       setMsg(r.message);
       setOpen(null);
       setText("");
@@ -242,6 +259,24 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
 
   return (
     <section className="mt-4 space-y-2">
+      {v.return ? (
+        <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
+          <p className="font-bold text-ink">Your return</p>
+          <p className="mt-1 text-muted">
+            {RETURN_STATUS[v.return.status] ?? v.return.status}
+            {v.return.reverseAwb ? ` · pickup AWB ${v.return.reverseAwb}` : ""}
+            {v.return.status === "REJECTED" && v.return.rejectReason ? `: ${v.return.rejectReason}` : ""}
+            {v.return.status === "REFUNDED" && v.return.refundAmount ? ` · ₹${v.return.refundAmount.toLocaleString("en-IN")}` : ""}
+          </p>
+        </div>
+      ) : null}
+      {v.addressCheck ? (
+        <div className="rounded-2xl border border-brand-amber bg-brand-amber-soft px-4 py-3 text-[14px] text-[#8a4b00]">
+          <p className="font-bold">Please confirm your address before we ship</p>
+          <p className="mt-1">{v.addressLine}, {v.pincode}</p>
+          <p className="mt-1 text-[13px]">The courier may not find it: {v.addressCheck}. Confirm it below (add a landmark if you can), or change it.</p>
+        </div>
+      ) : null}
       {msg ? <p className="rounded-2xl bg-brand-green-soft px-4 py-3 text-[14px] font-semibold text-[#0f7a3e]">{msg}</p> : null}
       {options.filter((o) => o.show).map((o) => {
         const Icon = o.icon;
@@ -253,13 +288,23 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
             {open === o.kind ? (
               <form onSubmit={send} className="space-y-2 border-t border-line px-4 pb-4 pt-3">
                 {o.kind === "RESCHEDULE" || o.kind === "REATTEMPT" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required={o.kind === "RESCHEDULE"} aria-label="Delivery day" /> : null}
+                {o.kind === "RETURN" ? (
+                  <select className={input} value={reason} onChange={(e) => setReason(e.target.value)} required aria-label="Why are you returning it?">
+                    <option value="">Why are you returning it?</option>
+                    {Object.entries(v.returnReasons).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
                 {o.kind === "ADDRESS" ? (
                   <>
                     <input className={input} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House, street, area, landmark" required aria-label="New address" />
                     <input className={input} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Pincode" inputMode="numeric" required aria-label="Pincode" />
                   </>
                 ) : null}
-                <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : "Anything we should know (optional)"} required={o.kind === "QUESTION"} aria-label="Message" />
+                <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : o.kind === "CONFIRM_ADDRESS" ? "Landmark, e.g. opposite SBI ATM (optional)" : "Anything we should know (optional)"} required={o.kind === "QUESTION"} aria-label="Message" />
                 {err ? <p className="text-[13px] font-semibold text-flag-red">{err}</p> : null}
                 <button disabled={busy} className="h-11 w-full rounded-2xl bg-brand-orange text-[15px] font-bold text-white disabled:opacity-60">{busy ? "Sending…" : "Send"}</button>
               </form>

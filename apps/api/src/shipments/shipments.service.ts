@@ -164,7 +164,19 @@ export class ShipmentsService {
       }
       if (open.slotStart.getTime() - now.getTime() < 2 * 60 * 60 * 1000 || closedReason(open.slotStart)) continue;
       try {
-        const booked = await this.couriers.bookWith(q.courierCode, { ...rateReq, orderNumber: input.orderNumber, idempotencyKey: input.idempotencyKey }, now);
+        const booked = await this.couriers.bookWith(
+          q.courierCode,
+          {
+            ...rateReq,
+            orderNumber: input.orderNumber,
+            idempotencyKey: input.idempotencyKey,
+            consignee: { name: input.customerName, phone: input.customerPhone, address: input.addressLine, city: input.city ?? '', state: input.state ?? '', pincode: input.pincode },
+            pickupLocation: warehouse.name,
+            orderValue: input.orderValue,
+            productName: input.productName ?? (Array.isArray(existing?.items) ? (existing.items[0] as { name?: string })?.name : undefined),
+          },
+          now,
+        );
         chosen = { quote: q, booked, ...open };
         break;
       } catch (e) {
@@ -234,9 +246,14 @@ export class ShipmentsService {
       return created;
     });
 
+    // A live courier is asked for an executive once per pickup slot (the first parcel in it).
+    if (adapter.requestPickup && shipment.pickupId) {
+      const p = await this.prisma.pickup.findUnique({ where: { id: shipment.pickupId }, select: { _count: { select: { shipments: true } } } });
+      if (p?._count.shipments === 1) void adapter.requestPickup(warehouse.name, slotStart, 1);
+    }
     const summary = await this.summary(shipment.id);
     // Booked: an "order cannot be booked" issue for it is done.
-    await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: 'ORDER_INCOMPLETE', resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
+    await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: { in: ['ORDER_INCOMPLETE', 'ADDRESS_UNCLEAR'] }, resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
     // The customer gets the tracking link at once, so nobody has to call them.
     const ord = await this.prisma.order.findUnique({ where: { id: shipment.orderId } });
     if (ord) {

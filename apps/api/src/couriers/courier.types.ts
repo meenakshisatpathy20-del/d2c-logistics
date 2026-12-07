@@ -38,6 +38,11 @@ export interface RateQuote {
   pickupOnTimePct: number;
   /** earned = from our own pickups; contract = not enough history yet. */
   pickupPctSource?: 'earned' | 'contract';
+  /** Our own delivery success with this courier to this area (pin code's first 3 digits), once there are enough parcels. */
+  deliveredPct?: number | null;
+  laneParcels?: number;
+  /** Price plus the expected cost of parcels coming back (RTO), used to recommend. */
+  effectiveCost?: number;
   /** Set by the comparison: the cheapest reliable courier for this parcel. */
   recommended: boolean;
   /** Our team switched this courier off (account on hold, too many misses). */
@@ -46,9 +51,24 @@ export interface RateQuote {
   failingNow?: boolean;
 }
 
+/** Who receives the parcel (forward) or gives it back (return). A live courier needs it; the demo does not. */
+export interface Consignee {
+  name: string;
+  phone: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+
 export interface BookingRequest extends RateRequest {
   idempotencyKey: string;
   orderNumber: string;
+  consignee?: Consignee;
+  /** The pickup address as registered with the courier (our warehouse name). */
+  pickupLocation?: string;
+  orderValue?: number;
+  productName?: string;
 }
 
 export const BookingRequestSchema = RateRequestSchema.extend({
@@ -93,4 +113,8 @@ export interface CourierAdapter {
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
   cancel(awb: string): Promise<{ cancelled: boolean }>;
+  /** Return pickup: the courier collects from the customer (consignee) and brings it to our warehouse. */
+  bookReturn(req: BookingRequest, now?: Date): Promise<BookingResult>;
+  /** Tells the courier to send an executive to the warehouse (live couriers only). */
+  requestPickup?(pickupLocation: string, slotStart: Date, parcels: number): Promise<void>;
 }

@@ -5,6 +5,7 @@ import { RateLimiter } from '../auth/rate-limit.js';
 import { createToken, readToken } from '../auth/session.js';
 import { BrandService } from '../common/brand.service.js';
 import { firstTurn } from '../issues/issue-rules.js';
+import { RETURN_REASONS, ReturnsService, returnDays, type ReturnReason } from '../returns/returns.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const CODE_MINUTES = 10;
@@ -23,6 +24,8 @@ export const REQUESTS = {
   NOBODY_CAME: { type: 'FAKE_ATTEMPT', title: 'Customer says nobody came to deliver', severity: 'CRITICAL' },
   REATTEMPT: { type: 'REATTEMPT_REQUESTED', title: 'Customer still wants it: stop the return, deliver again', severity: 'CRITICAL' },
   QUESTION: { type: 'CUSTOMER_QUESTION', title: 'Customer asked a question', severity: 'WARNING' },
+  CONFIRM_ADDRESS: { type: 'ADDRESS_UNCLEAR', title: 'Customer confirmed the address', severity: 'WARNING' },
+  RETURN: { type: 'RETURN_REQUESTED', title: 'Return asked', severity: 'WARNING' },
 } as const;
 export type RequestKind = keyof typeof REQUESTS;
 
@@ -41,6 +44,7 @@ export class TrackService {
     private readonly prisma: PrismaService,
     private readonly brands: BrandService,
     private readonly alerts: AlertsService,
+    private readonly returns: ReturnsService,
   ) {}
 
   private async findOrder(ref: string) {
@@ -93,7 +97,7 @@ export class TrackService {
     const o = await this.prisma.order.findUniqueOrThrow({
       where: { id },
       include: {
-        shipments: { orderBy: { createdAt: 'desc' }, include: { courier: true, events: { orderBy: { occurredAt: 'asc' } } } },
+        shipments: { orderBy: { createdAt: 'desc' }, include: { courier: true, events: { orderBy: { occurredAt: 'asc' } }, returnRequest: true } },
         redFlags: { where: { raisedById: null, type: { in: Object.values(REQUESTS).map((r) => r.type) } }, orderBy: { createdAt: 'desc' }, take: 5 },
       },
     });
@@ -116,12 +120,23 @@ export class TrackService {
       canChange: CHANGEABLE.includes(status) || status === 'NOT_SHIPPED',
       delivered: status === 'DELIVERED',
       events: (s?.events ?? []).map((e) => ({ status: e.status, at: e.occurredAt, place: e.location, remark: e.remark })),
+      // We asked the customer to confirm the address before shipping: why, in plain words.
+      addressCheck: (await this.prisma.redFlag.findFirst({ where: { orderId: o.id, type: 'ADDRESS_UNCLEAR', resolvedAt: null } }))?.message.split('. The customer')[0] ?? null,
+      canReturn: !!s && !s.returnRequest && ReturnsService.notReturnable(s, now) === null,
+      returnDays: returnDays(),
+      returnReasons: RETURN_REASONS,
+      return: s?.returnRequest ? { status: s.returnRequest.status, reverseAwb: s.returnRequest.reverseAwb, refundAmount: s.returnRequest.refundAmount === null ? null : Number(s.returnRequest.refundAmount), rejectReason: s.returnRequest.rejectReason } : null,
       requests: o.redFlags.map((f) => ({ title: f.title, at: f.createdAt, open: !f.resolvedAt, outcome: f.outcome })),
     };
   }
 
-  async request(token: string | undefined, body: { kind: RequestKind; date?: string; address?: string; pincode?: string; text?: string }, now = new Date()) {
+  async request(token: string | undefined, body: { kind: RequestKind; date?: string; address?: string; pincode?: string; text?: string; reason?: ReturnReason }, now = new Date()) {
     const id = this.orderIdFrom(token, now);
+    if (body.kind === 'RETURN') {
+      if (!body.reason) throw new BadRequestException('Tell us why you are returning it.');
+      await this.returns.request(id, body.reason, body.text, now);
+      return { ok: true, message: 'Your return request is with our team. We will message you once it is approved, with the pickup details.' };
+    }
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id }, include: { shipments: { orderBy: { createdAt: 'desc' } } } });
     const s = o.shipments.find((x) => x.status !== 'CANCELLED') ?? o.shipments[0] ?? null;
     const status: string = s?.status ?? 'NOT_SHIPPED';
@@ -139,6 +154,20 @@ export class TrackService {
           : body.kind === 'ADDRESS'
           ? `New address: ${body.address ?? ''}${body.pincode ? `, ${body.pincode}` : ''}.`
           : '';
+    // Not shipped yet and we asked: the customer's answer goes straight onto the order, and it books.
+    const asked = await this.prisma.redFlag.findFirst({ where: { orderId: o.id, type: 'ADDRESS_UNCLEAR', resolvedAt: null } });
+    if (asked && status === 'NOT_SHIPPED' && (body.kind === 'ADDRESS' || body.kind === 'CONFIRM_ADDRESS')) {
+      const landmark = body.text?.trim().slice(0, 100);
+      if (body.kind === 'ADDRESS' && (!body.address || body.address.trim().length < 8)) throw new BadRequestException('Please write the full address: house number, street and area.');
+      const addressLine = body.kind === 'ADDRESS' ? body.address!.trim().slice(0, 200) : landmark ? `${o.addressLine}, ${landmark}`.slice(0, 200) : o.addressLine;
+      await this.prisma.order.update({ where: { id: o.id }, data: { addressLine, ...(body.kind === 'ADDRESS' && body.pincode ? { pincode: body.pincode } : {}) } });
+      await this.prisma.redFlag.update({ where: { id: asked.id }, data: { resolvedAt: now, outcome: 'Customer confirmed the address', waitingOn: null, note: body.kind === 'ADDRESS' ? `New address: ${addressLine}` : 'Customer says the address is right' } });
+      await this.prisma.issueEvent.create({
+        data: { flagId: asked.id, kind: 'MESSAGE', actorName: `${o.customerName} (customer)`, actorParty: 'CUSTOMER', body: body.kind === 'ADDRESS' ? `Fixed the address: ${addressLine}` : `The address is right${landmark ? `; landmark: ${landmark}` : ''}`, via: 'TRACKING_PAGE', createdAt: now },
+      });
+      return { ok: true, message: 'Thank you. Your order will be packed and shipped to this address.' };
+    }
+    if (body.kind === 'CONFIRM_ADDRESS') throw new BadRequestException('Nothing to confirm on this order.');
     const text = [detail, body.text?.trim()].filter(Boolean).join(' ').slice(0, 1000) || r.title;
     const owner = await this.brands.ownerFor('SUPPORT');
     const flag = await this.prisma.redFlag.create({

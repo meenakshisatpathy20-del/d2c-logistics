@@ -8,11 +8,12 @@ import { FlagsService } from './flags.service.js';
 import { OrdersService } from './orders.service.js';
 import { ShipmentsController } from './shipments.controller.js';
 import { ShipmentsService } from './shipments.service.js';
+import { WeightService } from './weight.service.js';
 
 @Module({
   imports: [CouriersModule, AlertsModule],
   controllers: [ShipmentsController],
-  providers: [ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
+  providers: [WeightService, ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
   exports: [ShipmentsService, BrandService, DocumentsService, OrdersService, PaymentLedgerService],
 })
 export class ShipmentsModule {}

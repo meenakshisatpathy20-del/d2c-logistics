@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Req } from '@nestjs/common';
 import { z } from 'zod';
+import { RETURN_REASONS, type ReturnReason } from '../returns/returns.service.js';
 import { Public } from '../auth/public.decorator.js';
 import { REQUESTS, TrackService } from './track.service.js';
 
@@ -16,6 +17,7 @@ const Request = z.object({
   address: z.string().trim().max(300).optional(),
   pincode: z.string().regex(/^\d{6}$/, 'Enter a 6-digit pincode').optional(),
   text: z.string().trim().max(1000).optional(),
+  reason: z.enum(Object.keys(RETURN_REASONS) as [ReturnReason, ...ReturnReason[]]).optional(),
 });
 type Req = { ip?: string };
 

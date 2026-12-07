@@ -49,7 +49,27 @@ export class ScorecardsService {
   async refresh(now = new Date()) {
     const cards = await this.all(30, now);
     this.couriers.setEarnedPickupPct(Object.fromEntries(cards.filter((c) => c.pickups.pct !== null).map((c) => [c.code, c.pickups.pct!])));
+    await this.refreshLanes(now);
     return cards.length;
+  }
+
+  /**
+   * Delivery success per courier per area (first 3 digits of the pin code),
+   * from our own parcels in the last 90 days: the courier that is cheapest on
+   * paper is not the cheapest if a third of its parcels to that area come back.
+   */
+  async refreshLanes(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const from = new Date(now.getTime() - 90 * DAY);
+    const rows = await this.prisma.$queryRaw<{ code: string; lane: string; delivered: bigint; rto: bigint }[]>`
+      SELECT s."courierCode" AS code, substr(o.pincode, 1, 3) AS lane,
+             count(*) FILTER (WHERE s.status = 'DELIVERED') AS delivered,
+             count(*) FILTER (WHERE s.status IN ('RTO_INITIATED', 'RTO_DELIVERED')) AS rto
+      FROM "Shipment" s JOIN "Order" o ON o.id = s."orderId"
+      WHERE s."brandId" = ${brandId} AND s."createdAt" >= ${from} AND s.status IN ('DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED')
+      GROUP BY 1, 2`;
+    this.couriers.setLaneStats(Object.fromEntries(rows.map((r) => [`${r.code}:${r.lane}`, { delivered: Number(r.delivered), rto: Number(r.rto) }])));
+    return rows.length;
   }
 
   async all(days = 30, now = new Date()): Promise<Scorecard[]> {

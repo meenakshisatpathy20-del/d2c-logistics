@@ -18,6 +18,7 @@ import {
   Settings,
   Sparkles,
   Truck,
+  Undo2,
   Upload,
   Users,
   Zap,
@@ -45,6 +46,7 @@ const SPACES = [
 
 /** Everything else, one click away. */
 const RECORDS = [
+  { href: "/returns", label: "Returns", icon: Undo2 },
   { href: "/incidents", label: "Incidents", icon: Radar },
   { href: "/overview", label: "Today's numbers", icon: House },
   { href: "/reports", label: "Reports", icon: ChartNoAxesColumn },

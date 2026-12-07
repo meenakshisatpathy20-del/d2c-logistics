@@ -6,6 +6,7 @@ import { formatINR } from "@/lib/format";
 import { useLive } from "@/lib/use-live";
 import { CodPayouts } from "./cod-payouts";
 import { PaymentGuardPanel } from "./payment-guard";
+import { WeightDisputes } from "./weight-disputes";
 import { useShell } from "@/components/shell/app-shell";
 
 export function PaymentsView() {
@@ -34,6 +35,7 @@ export function PaymentsView() {
       </div>
 
       <CodPayouts canImport={!!me && ["ADMIN", "FINANCE"].includes(me.role)} />
+      <WeightDisputes canImport={!!me && ["ADMIN", "FINANCE", "OPS"].includes(me.role)} />
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="text-[15px] font-semibold text-ink">Advance COD</h2>

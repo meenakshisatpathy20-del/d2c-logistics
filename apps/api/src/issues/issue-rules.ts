@@ -62,6 +62,10 @@ export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party
   ATTEMPTS_3: { label: '3 or more failed delivery attempts', group: 'DELIVERY', turn: 'OURS' },
   STATUS_CONFLICT: { label: 'Courier scans contradict each other (e.g. return started, then delivered)', group: 'DELIVERY', turn: 'COURIER' },
   ORDER_INCOMPLETE: { label: 'Order from the store cannot be booked: details missing or wrong', group: 'BOOKING', turn: 'OURS' },
+  ADDRESS_UNCLEAR: { label: 'Address may not be found: customer asked to confirm', group: 'BOOKING', turn: 'CUSTOMER' },
+  RETURN_REQUESTED: { label: 'Customer asked to return a delivered order', group: 'RETURNS', turn: 'OURS' },
+  REFUND_DUE: { label: 'Return received: refund the customer', group: 'MONEY', turn: 'OURS' },
+  RETURN_PROBLEM: { label: 'Return came back damaged, wrong or missing', group: 'RETURNS', turn: 'OURS' },
 };
 
 /**

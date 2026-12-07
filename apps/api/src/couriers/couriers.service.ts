@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, type OnModuleInit, Optional } from '@nes
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookingRequest, BookingResult, CourierAdapter, RateQuote, RateRequest } from './courier.types.js';
 import { DemoCourierAdapter } from './demo/demo-courier.adapter.js';
+import { DelhiveryAdapter } from './live/delhivery.adapter.js';
 import { DEMO_COURIERS } from './demo/profiles.js';
 
 /**
@@ -10,6 +11,8 @@ import { DEMO_COURIERS } from './demo/profiles.js';
  */
 /** Couriers below this pickup on-time % are never recommended while a reliable one is available. */
 export const RELIABLE_PICKUP_PCT = 85;
+/** Parcels to an area before its delivery success counts. */
+export const LANE_MIN = 10;
 
 /** A courier's booking connection failed; carries which courier, for failover and the issue. */
 export class BookingError extends Error {
@@ -24,8 +27,9 @@ export class BookingError extends Error {
 
 @Injectable()
 export class CouriersService implements OnModuleInit {
+  // A courier with its API token set books live; every other courier stays in demo.
   private readonly adapters = new Map<string, CourierAdapter>(
-    DEMO_COURIERS.map((p) => [p.code, new DemoCourierAdapter(p)]),
+    DEMO_COURIERS.map((p) => [p.code, p.code === 'DELHIVERY' && process.env.DELHIVERY_API_TOKEN ? new DelhiveryAdapter(p, process.env.DELHIVERY_API_TOKEN) : new DemoCourierAdapter(p)]),
   );
   /** Couriers switched off by our team (account on hold, too many misses): never offered or used. */
   private readonly off = new Set<string>();
@@ -38,6 +42,8 @@ export class CouriersService implements OnModuleInit {
 
   async onModuleInit() {
     if (!this.prisma) return;
+    // The go-live checklist and screens read the mode from the database: keep it true to the adapter.
+    for (const a of this.adapters.values()) await this.prisma.courier.updateMany({ where: { code: a.code, NOT: { mode: a.mode } }, data: { mode: a.mode } });
     const rows = await this.prisma.courier.findMany({ select: { code: true, active: true, simulateError: true, lastBookedAt: true, lastFailedAt: true } });
     for (const r of rows) {
       if (!r.active) this.off.add(r.code);
@@ -123,6 +129,20 @@ export class CouriersService implements OnModuleInit {
     }));
   }
 
+  /** Delivered vs returned per courier per area ("EKART:400"), from our own parcels. */
+  private lanes: Record<string, { delivered: number; rto: number }> = {};
+
+  setLaneStats(stats: Record<string, { delivered: number; rto: number }>) {
+    this.lanes = stats;
+  }
+
+  /** Delivery success to this pin code's area, once there are at least LANE_MIN parcels to judge by. */
+  laneSuccess(code: string, pincode: string): { pct: number | null; parcels: number } {
+    const l = this.lanes[`${code}:${pincode.slice(0, 3)}`];
+    const parcels = l ? l.delivered + l.rto : 0;
+    return { pct: l && parcels >= LANE_MIN ? Math.round((l.delivered / parcels) * 100) : null, parcels };
+  }
+
   /** Earned pickup on-time %, from the scorecards (refreshed with the job loop). */
   private earned: Record<string, number> = {};
 
@@ -160,13 +180,18 @@ export class CouriersService implements OnModuleInit {
 
   /**
    * Quotes from every courier: serviceable first, then cheapest, then fastest on a price tie.
-   * One quote is marked recommended: the cheapest courier whose pickups are reliable,
-   * so a courier that keeps missing pickups is not suggested just because it is cheap.
+   * One quote is marked recommended: among couriers whose pickups are reliable, the
+   * cheapest once its returns to this area are counted (our own delivery history),
+   * so a courier that keeps missing pickups or bringing parcels back is not suggested just because it is cheap.
    */
   compareRates(req: RateRequest): RateQuote[] {
     const quotes = [...this.adapters.values()]
       .map((a) => {
-        const q = { ...a.quote(req), pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code) };
+        const lane = this.laneSuccess(a.code, req.destinationPincode);
+        const base = a.quote(req);
+        // A parcel that comes back costs the forward freight again for the return, and the sale.
+        const effectiveCost = Math.round(base.total + (lane.pct === null ? 0 : ((100 - lane.pct) / 100) * 2 * base.total));
+        const q = { ...base, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, effectiveCost };
         return this.isActive(a.code) ? q : { ...q, serviceable: false, switchedOff: true };
       })
       .sort(
@@ -180,8 +205,9 @@ export class CouriersService implements OnModuleInit {
     };
     const serviceable = quotes.filter((q) => q.serviceable);
     const healthy = serviceable.filter((q) => !failingNow(q.courierCode));
-    const pick =
-      healthy.find((q) => q.pickupOnTimePct >= RELIABLE_PICKUP_PCT) ?? healthy[0] ?? serviceable[0];
+    // Recommended: among couriers that pick up reliably, the lowest price once returns to this area are counted.
+    const byEffective = (xs: RateQuote[]) => [...xs].sort((a, b) => (a.effectiveCost ?? a.total) - (b.effectiveCost ?? b.total) || a.etaDays - b.etaDays)[0];
+    const pick = byEffective(healthy.filter((q) => q.pickupOnTimePct >= RELIABLE_PICKUP_PCT)) ?? healthy[0] ?? serviceable[0];
     return quotes.map((q) => ({ ...q, recommended: q === pick, ...(failingNow(q.courierCode) ? { failingNow: true } : {}) }));
   }
 }
