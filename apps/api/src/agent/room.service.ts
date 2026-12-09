@@ -21,6 +21,35 @@ const BRIDGE_FRESH_MS = 10 * 60_000;
 const clock = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
 const first = (s: string) => s.replace(/\(.*?\)/g, '').trim().split(' ')[0];
 
+/** What the courier owes us on each kind of case, so the agent never asks for a pickup time on a delivery problem. */
+export function needFor(type: string | null | undefined, awbs: string): string {
+  const on = awbs ? ` for AWB ${awbs}` : '';
+  switch (type) {
+    case 'NOT_RECEIVED':
+    case 'FAKE_ATTEMPT':
+      return `the delivery proof${on} (signature or photo with GPS and time) or the call record`;
+    case 'DAMAGED':
+      return `photos of the parcel and the box${on}, and the condition report`;
+    case 'DELAYED':
+    case 'MISROUTED':
+      return `the current location${on} and a firm delivery date`;
+    case 'ADDRESS_CHANGE':
+      return `the new delivery date${on}`;
+    case 'RTO_STATUS':
+      return `the date the return${on} reaches our warehouse`;
+    case 'WEIGHT_CHARGE':
+      return `the weight photo with the scale reading${on}`;
+    case 'REVERSE_PICKUP_PENDING':
+      return `the executive's name and a return pickup time${on}`;
+    case 'COD_REMITTANCE_LATE':
+      return 'the UTR (bank reference) and the date of payment';
+    case 'CREDIT_NOTE_PENDING':
+      return 'the credit note number, or the statement line showing the adjustment';
+    default:
+      return `the executive's name and a pickup time${on}`;
+  }
+}
+
 export type LineDone = {
   brandId: string;
   courier: { code: string; name: string };
@@ -165,7 +194,7 @@ export class RoomService {
     if (!flag || d.party === 'OURS') {
       if (flag && d.party === 'OURS' && d.reading.kind === 'ASK') {
         const who = flag.courierContact?.name ?? d.courier.name;
-        await this.post(d.brandId, d.courier.code, 'CHASER', `On it: waiting on ${who} for a name and a time. I remind every 2 hours and tell their manager if ignored.`, { flagIds: [flag.id], at: new Date(at.getTime() + 1) });
+        await this.post(d.brandId, d.courier.code, 'CHASER', `On it: waiting on ${who} for ${needFor(flag.type, awbs)}. I remind every 2 hours and tell their manager if ignored.`, { flagIds: [flag.id], at: new Date(at.getTime() + 1) });
       }
       return;
     }
@@ -214,12 +243,41 @@ export class RoomService {
       return;
     }
 
+    // An AWB we do not have: say so at once (a typo, or a parcel booked on the old platform).
+    if (d.refs.length && !flag.shipmentId) {
+      const known = await this.prisma.shipment.count({ where: { brandId: d.brandId, awb: { in: d.refs } } });
+      if (!known) {
+        const old = await this.prisma.bookedElsewhere.findFirst({ where: { brandId: d.brandId, awb: { in: d.refs } } });
+        const say = old
+          ? `@${name}, AWB ${old.awb} was booked on ${old.platform.charAt(0) + old.platform.slice(1).toLowerCase()} (order ${old.orderNumber}), not here. Please follow it up there.`
+          : `@${name}, AWB ${awbs} is not one of our parcels with ${d.courier.name}. Please check the number.`;
+        await this.post(d.brandId, d.courier.code, 'TRIAGE', say, { toGroup: true, reason: old ? 'Booked on the old platform during the switch-over.' : 'No parcel with this AWB in our records.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
+    }
+
+    // Proof: "delivered" is checked against the courier's own tracking before a case closes.
+    if (d.refs.length && /\bdeliver(ed|y done)\b/i.test(d.body) && !/\bnot deliver/i.test(d.body) && !/\?/.test(d.body)) {
+      const s = await this.prisma.shipment.findFirst({ where: { brandId: d.brandId, awb: { in: d.refs } }, include: { events: { orderBy: { occurredAt: 'desc' }, take: 1 } } });
+      if (s && s.status !== 'DELIVERED') {
+        const last = s.events[0];
+        const why = `Your own tracking shows AWB ${s.awb} ${s.status.replace(/_/g, ' ').toLowerCase()}${last ? ` (last scan${last.location ? ` ${last.location}` : ''}, ${clock(last.occurredAt)})` : ''}, not delivered.`;
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `"Delivered" not accepted (confidence high): ${why}`, createdAt: d.now } });
+        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+        await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not closed. ${why} It closes when the delivery scan shows; please send the POD or the real status.`, d.body), { toGroup: true, reason: `A case closes on the courier's scan, not on a chat message. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
+    }
+
     // Chaser: what the courier's answer means for the clock.
     let say: string | null = null;
     let reason = '';
     if (flag.promiseText?.startsWith('Says done') && flag.promiseAt) {
       say = `Thanks @${name}. It closes when the pickup scan shows, due by ${clock(flag.promiseAt)}.`;
       reason = '"Done" without a scan does not close a case; the scan must show within 2 hours.';
+    } else if (d.reading.kind === 'MONEY' && d.reading.promiseAt && flag.promiseAt && flag.promiseAt > d.now) {
+      say = `Noted @${name}: by ${timeLabel(flag.promiseAt, d.now)}. Please share ${needFor(flag.type, '')} once it is done; I will check at that time.`;
+      reason = 'A date was given for the money, so reminders pause until then; the case closes only on the bank reference.';
     } else if (d.reading.kind === 'PROMISE' && flag.promiseAt && flag.promiseAt > d.now) {
       say = `Noted @${name}: by ${timeLabel(flag.promiseAt, d.now)}. I will check at that time.`;
       reason = 'A time was given, so reminders pause until then; a missed time counts as a broken promise.';
@@ -227,13 +285,13 @@ export class RoomService {
       say = `@${name}, ${flag.promisesBroken} promised times have already passed on this pickup. Your manager has been told and reminders continue until the scan shows.`;
       reason = `${flag.promisesBroken} promises already broken: a new time no longer pauses the chase.`;
     } else if (d.reading.kind === 'PROMISE') {
-      say = `@${name}, please give a time and the executive's name.`;
+      say = !flag.type || flag.type.startsWith('PICKUP') ? `@${name}, please give a time and the executive's name.` : `@${name}, please give a date and time, and ${needFor(flag.type, awbs)}.`;
       reason = 'A promise without a time cannot be held to.';
     } else if (flag.waitingOn === 'OURS' && /\?/.test(d.body)) {
       await this.post(d.brandId, d.courier.code, 'CHASER', `${d.sender} asked us something. Our team answers here; I keep the clock on it.`, { flagIds: [flag.id], at: next });
       return;
     } else {
-      say = `@${name}, please share the executive's name and a pickup time${awbs ? ` for AWB ${awbs}` : ''} today.`;
+      say = `@${name}, please share ${needFor(flag.type, awbs)} today.`;
       reason = 'A reply with no time and no result does not stop the reminders.';
     }
     await this.post(d.brandId, d.courier.code, 'CHASER', await this.voice(say, d.body), { toGroup: true, reason, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
