@@ -1,5 +1,5 @@
 import { hoursLabel, SLOT_HOURS, SLOT_STARTS, type WorkingHours } from '../common/ist.js';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { hashPassword } from '../auth/passwords.js';
 import { BrandService } from '../common/brand.service.js';
@@ -36,6 +36,14 @@ export const WarehouseSchema = z.object({
   closesAt: z.number().int().min(8).max(23).optional(),
   saturdayClosesAt: z.number().int().min(8).max(23).nullable().optional(),
 });
+export const NewBrandSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  slug: z.string().trim().toLowerCase().regex(/^[a-z0-9-]{2,40}$/, 'Short name: 2–40 small letters, digits or dashes'),
+  adminName: z.string().trim().min(2).max(80),
+  adminEmail: z.string().trim().toLowerCase().email('Enter a valid email'),
+  adminPhone: phone,
+  adminPassword: z.string().min(8, 'Use at least 8 characters').regex(/[A-Za-z]/, 'Use a letter').regex(/\d/, 'Use a number'),
+});
 export const WarehousePatchSchema = WarehouseSchema.omit({ code: true }).partial();
 
 /** Hours must hold at least one 2-hour pickup slot (10, 12, 2 or 4 o'clock), on weekdays and on an open Saturday. */
@@ -59,6 +67,42 @@ export class SettingsService {
 
   private audit(brandId: string, actorId: string, action: string, entityType: string, entityId: string, after: object) {
     return this.prisma.auditLog.create({ data: { brandId, actorId, action, entityType, entityId, after } });
+  }
+
+  /** Only admins of our own (home) brand run the platform: add brands and see every brand's volume. */
+  async platformAdmin(actor: { brandId: string; role: string }) {
+    if (actor.role !== 'ADMIN' || actor.brandId !== (await this.brands.homeBrandId())) throw new ForbiddenException('Only the platform team can add brands');
+  }
+
+  /** A new brand on the platform, with its first admin. They add their warehouses and team in Settings. */
+  async addBrand(actor: { id: string; brandId: string; role: string }, input: z.infer<typeof NewBrandSchema>) {
+    await this.platformAdmin(actor);
+    if (await this.prisma.brand.findUnique({ where: { slug: input.slug } })) throw new ConflictException('That short name is already used');
+    if (await this.prisma.user.findUnique({ where: { email: input.adminEmail } })) throw new ConflictException('That email is already used');
+    const brand = await this.prisma.brand.create({ data: { name: input.name, slug: input.slug } });
+    const admin = await this.prisma.user.create({
+      data: { brandId: brand.id, name: input.adminName, email: input.adminEmail, phone: input.adminPhone, role: 'ADMIN', passwordHash: await hashPassword(input.adminPassword) },
+    });
+    await this.audit(actor.brandId, actor.id, 'BRAND_ADDED', 'Brand', brand.id, { name: brand.name, slug: brand.slug, admin: admin.email });
+    return { id: brand.id, name: brand.name, slug: brand.slug, admin: { id: admin.id, email: admin.email }, orderHook: { header: `X-Brand: ${brand.slug}`, tokenSetting: `ORDER_WEBHOOK_TOKEN_${brand.slug.toUpperCase().replace(/-/g, '_')}` } };
+  }
+
+  /** Every brand on the platform with its volume this month. */
+  async brandList(actor: { brandId: string; role: string }) {
+    await this.platformAdmin(actor);
+    const since = new Date(Date.now() - 30 * 24 * 3600_000);
+    const brands = await this.prisma.brand.findMany({ orderBy: { createdAt: 'asc' }, include: { _count: { select: { users: true, warehouses: true } } } });
+    return Promise.all(
+      brands.map(async (b) => ({
+        id: b.id,
+        name: b.name,
+        slug: b.slug,
+        team: b._count.users,
+        warehouses: b._count.warehouses,
+        shipments30d: await this.prisma.shipment.count({ where: { brandId: b.id, createdAt: { gte: since } } }),
+        openIssues: await this.prisma.redFlag.count({ where: { brandId: b.id, resolvedAt: null } }),
+      })),
+    );
   }
 
   async addMember(actorId: string, input: z.infer<typeof NewMemberSchema>) {

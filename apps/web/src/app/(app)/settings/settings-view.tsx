@@ -7,9 +7,6 @@ import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import {
   getGoLive,
-  getBookedElsewhere,
-  importBookedElsewhere,
-  type SwitchOver,
   type GoLive,
   type CourierContactRow,
   getCourierContacts,
@@ -30,6 +27,9 @@ import {
   updateTeamMember,
   updateWarehouse,
   type WarehouseFull,
+  addBrand,
+  getBrands,
+  type PlatformBrand,
 } from "@/lib/api";
 
 const ROLE: Record<string, string> = { ADMIN: "Admin", OPS: "Operations", SUPPORT: "Support", FINANCE: "Finance", WAREHOUSE: "Warehouse", VENDOR: "Vendor", COURIER: "Courier" };
@@ -71,7 +71,7 @@ export function SettingsView() {
       ) : null}
 
       {isAdmin ? <GoLiveCard /> : null}
-      {canManage ? <SwitchOverCard /> : null}
+      {isAdmin ? <BrandsCard /> : null}
 
       <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">
         <TeamCard team={team} isAdmin={isAdmin} meId={me?.id} onChanged={load} />
@@ -123,65 +123,6 @@ function GoLiveCard() {
 
 // ---------- Switch-over ----------
 
-/** While Velocity/Shiprocket still runs: their booked orders are never booked again here. */
-function SwitchOverCard() {
-  const [csv, setCsv] = useState("");
-  const [platform, setPlatform] = useState("Velocity");
-  const [counts, setCounts] = useState<{ platform: string; orders: number }[]>([]);
-  const [result, setResult] = useState<SwitchOver | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    getBookedElsewhere().then(setCounts, () => {});
-  }, [result]);
-  async function save() {
-    setBusy(true);
-    setError(null);
-    try {
-      setResult(await importBookedElsewhere(csv, platform));
-      setCsv("");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Card>
-      <CardTop title="Switch-over from the old platform" />
-      <div className="space-y-3 px-5 py-4 text-[13px]">
-        <p className="text-muted">
-          Paste the orders already booked on Velocity or Shiprocket (order number, AWB: one per line, straight from their export). They are never booked again
-          here, even if the store sends them again.
-          {counts.length ? ` Imported so far: ${counts.map((c) => `${c.orders} on ${c.platform}`).join(", ")}.` : ""}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {["Velocity", "Shiprocket"].map((p) => (
-            <button key={p} onClick={() => setPlatform(p)} className={clsx("rounded-full border px-3 py-1 text-xs font-medium", platform === p ? "border-brand-blue bg-brand-blue text-white" : "border-line text-ink")}>
-              {p}
-            </button>
-          ))}
-        </div>
-        <textarea value={csv} onChange={(e) => setCsv(e.target.value)} rows={4} placeholder={"Order ID,AWB\n1042,VEL1234567\n1043,VEL1234568"} className="w-full rounded-lg border border-line px-3 py-2 font-mono text-xs" />
-        <Button size="sm" disabled={busy || !csv.trim()} onClick={save}>
-          {busy ? "Saving…" : `Mark as booked on ${platform}`}
-        </Button>
-        {error ? <p className="rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
-        {result ? (
-          <div className="rounded-lg bg-page px-3 py-2">
-            <p className="font-medium text-ink">{result.added} new order{result.added === 1 ? "" : "s"} marked as booked on {result.platform}.</p>
-            {result.doubleBooked.length ? (
-              <p className="mt-1 text-flag-red">Booked on both, cancel one side: {result.doubleBooked.join("; ")}</p>
-            ) : (
-              <p className="mt-1 text-muted">No order is booked on both.</p>
-            )}
-            {result.skipped.length ? <p className="mt-1 text-muted">Skipped (not an order number): {result.skipped.slice(0, 5).join(", ")}</p> : null}
-          </div>
-        ) : null}
-      </div>
-    </Card>
-  );
-}
 
 // ---------- Team ----------
 
@@ -793,6 +734,77 @@ function CourierContactsCard({ couriers, canManage }: { couriers: CourierInfo[];
             </ul>
           </div>
         ))}
+      </div>
+    </Card>
+  );
+}
+
+/** Other brands that ship through our courier contracts. Shown to the platform team only. */
+function BrandsCard() {
+  const [brands, setBrands] = useState<PlatformBrand[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [f, setF] = useState({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const load = useCallback(() => getBrands().then(setBrands, () => setBrands(null)), []);
+  useEffect(() => {
+    const t = setTimeout(load, 0);
+    return () => clearTimeout(t);
+  }, [load]);
+  if (!brands) return null;
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await addBrand(f);
+      setDone(`${r.name} is on the platform. Their store sends orders with header ${r.orderHook.header} and the token saved as ${r.orderHook.tokenSetting} in the server settings. Their admin signs in and adds warehouses and team in Settings.`);
+      setF({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "" });
+      setAdding(false);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const field = (k: keyof typeof f, label: string, type = "text") => (
+    <Field label={label}>
+      <input type={type} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} className={inputClass} />
+    </Field>
+  );
+  return (
+    <Card>
+      <CardTop title={`Brands on the platform · ${brands.length}`} action={<Button size="sm" variant="secondary" onClick={() => setAdding((v) => !v)}><Plus size={14} /> Add brand</Button>} />
+      <div className="space-y-3 px-5 py-4 text-[13px]">
+        <p className="text-muted">Each brand books on our courier contracts and sees only its own orders, parcels, money and issues.</p>
+        {adding ? (
+          <div className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
+            {field("name", "Brand name")}
+            {field("slug", "Short name (e.g. glowbox)")}
+            {field("adminName", "Their admin's name")}
+            {field("adminEmail", "Admin email", "email")}
+            {field("adminPhone", "Admin mobile")}
+            {field("adminPassword", "First password", "password")}
+            <div className="sm:col-span-2">
+              <Button size="sm" disabled={busy || !f.name || !f.slug || !f.adminEmail || !STRONG(f.adminPassword)} onClick={() => void save()}>
+                {busy ? "Adding…" : "Add brand"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {error ? <p className="rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
+        {done ? <p className="rounded-lg bg-page px-3 py-2 text-ink">{done}</p> : null}
+        <ul className="divide-y divide-line">
+          {brands.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="font-medium text-ink">{b.name} <span className="text-muted">({b.slug})</span></span>
+              <span className="text-muted">
+                {b.shipments30d} parcels in 30 days · {b.warehouses} warehouse{b.warehouses === 1 ? "" : "s"} · {b.openIssues} open issue{b.openIssues === 1 ? "" : "s"}
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
     </Card>
   );

@@ -4,6 +4,7 @@ import { BrandService } from '../common/brand.service.js';
 import type { ScanStatus, TrackingScan } from '../couriers/courier.types.js';
 import { sameOrder } from '../common/order-number.js';
 import { checkAddress } from '../common/address-check.js';
+import { brandContext } from '../common/brand-context.js';
 import { AlertsService, fullLink } from '../alerts/alerts.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BookOrderSchema, type BookOrder } from '../shipments/booking.schema.js';
@@ -368,7 +369,7 @@ export class InboundService {
   }
 
   /** Books an order already in the system with its saved details and the recommended courier. */
-  async book(orderId: string, now = new Date()) {
+  async book(orderId: string, now = new Date(), courierCode?: string) {
     const brandId = await this.brands.currentBrandId();
     const o = await this.prisma.order.findFirst({
       where: { id: orderId, brandId },
@@ -397,12 +398,43 @@ export class InboundService {
       breadthCm: o.breadthCm,
       heightCm: o.heightCm,
       idempotencyKey: `order:${o.id}`,
+      courierCode,
     });
     return this.shipments.book(input, now);
   }
 
   /** Scans pushed by a courier. Unknown status words are reported back, never guessed. */
+  /**
+   * A courier pushes scans for every brand's parcels at once: each scan goes to
+   * the brand whose parcel (or return pickup) it is; unknown AWBs are reported
+   * under our own brand.
+   */
   async scans(courierCode: string, body: z.infer<typeof PushScanSchema>, now = new Date()) {
+    if (brandContext.getStore()) return this.scansForBrand(courierCode, body, now);
+    const awbs = [...new Set(body.scans.map((s) => s.awb))];
+    const [parcels, returns] = await Promise.all([
+      this.prisma.shipment.findMany({ where: { courierCode, awb: { in: awbs } }, select: { awb: true, brandId: true } }),
+      this.prisma.returnRequest.findMany({ where: { courierCode, reverseAwb: { in: awbs } }, select: { reverseAwb: true, brandId: true } }),
+    ]);
+    const owner = new Map<string, string>([...parcels.map((p) => [p.awb, p.brandId] as const), ...returns.map((r) => [r.reverseAwb!, r.brandId] as const)]);
+    const home = await this.brands.homeBrandId();
+    const groups = new Map<string, typeof body.scans>();
+    for (const s of body.scans) {
+      const b = owner.get(s.awb) ?? home;
+      groups.set(b, [...(groups.get(b) ?? []), s]);
+    }
+    const total = { received: 0, outcomes: [] as unknown[], returnPickups: 0, unknown: [] as string[] };
+    for (const [brandId, scans] of groups) {
+      const r = await brandContext.run({ brandId }, () => this.scansForBrand(courierCode, { scans }, now));
+      total.received += r.received;
+      total.outcomes.push(...r.outcomes);
+      total.returnPickups += r.returnPickups;
+      total.unknown.push(...r.unknown);
+    }
+    return total;
+  }
+
+  private async scansForBrand(courierCode: string, body: z.infer<typeof PushScanSchema>, now: Date) {
     const ok: Array<TrackingScan & { awb: string }> = [];
     const unknown: string[] = [];
     for (const s of body.scans) {

@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Req } f
 import type { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
-import { MemberPatchSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
+import { MemberPatchSchema, NewBrandSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
 
 type Req = { user?: SessionUser };
 
@@ -15,6 +15,20 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 @Controller('settings')
 export class SettingsController {
   constructor(private readonly settings: SettingsService) {}
+
+  /** The platform: brands that ship with us. */
+  @Roles('ADMIN')
+  @Get('brands')
+  brands(@Req() req: Req) {
+    return this.settings.brandList(req.user!);
+  }
+
+  @Roles('ADMIN')
+  @Post('brands')
+  async addBrand(@Body() body: unknown, @Req() req: Req) {
+    await this.settings.platformAdmin(req.user!);
+    return this.settings.addBrand(req.user!, parse(NewBrandSchema, body));
+  }
 
   @Roles('ADMIN')
   @Post('team')

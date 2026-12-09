@@ -896,3 +896,9 @@ export const returnRefunded = (id: string, reference: string) => request(`/api/r
 export type WeightImport = { rows: number; matched: number; disputes: number; extra: number; errors: string[]; outcomes: { awb: string; result: string }[] };
 export const importWeightFile = (csv: string) => request<WeightImport>("/api/weight/import", { method: "POST", body: JSON.stringify({ csv }) });
 export const getWeightSummary = () => request<{ days: number; overcharged: number; recovered: number; open: number; openAmount: number }>("/api/weight/summary");
+
+/** The platform: brands that ship with us (platform team only). */
+export type PlatformBrand = { id: string; name: string; slug: string; team: number; warehouses: number; shipments30d: number; openIssues: number };
+export const getBrands = () => request<PlatformBrand[]>("/api/settings/brands");
+export const addBrand = (b: { name: string; slug: string; adminName: string; adminEmail: string; adminPhone: string; adminPassword: string }) =>
+  request<{ name: string; slug: string; orderHook: { header: string; tokenSetting: string } }>("/api/settings/brands", { method: "POST", body: JSON.stringify(b) });

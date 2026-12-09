@@ -47,20 +47,18 @@ export class TrackService {
     private readonly returns: ReturnsService,
   ) {}
 
-  private async findOrder(ref: string) {
-    const brandId = await this.brands.currentBrandId();
+  /** The customer's order on any brand of the platform: order number or AWB, and the mobile number must match. */
+  private async findOrder(ref: string, phone: string) {
     const r = ref.trim().replace(/^#/, '');
-    return (
-      (await this.prisma.order.findFirst({ where: { brandId, orderNumber: r }, include: { shipments: true } })) ??
-      (await this.prisma.order.findFirst({ where: { brandId, shipments: { some: { awb: r } } }, include: { shipments: true } }))
-    );
+    const found = await this.prisma.order.findMany({ where: { OR: [{ orderNumber: r }, { shipments: { some: { awb: r } } }] }, include: { shipments: true }, take: 10 });
+    return found.find((o) => last10(o.customerPhone) === last10(phone)) ?? null;
   }
 
   async start(ref: string, phone: string, ip: string, now = new Date()) {
     if (!this.limit.hit(`${ip}:${ref}`, now.getTime())) throw new HttpException('Too many tries. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
-    const order = await this.findOrder(ref);
+    const order = await this.findOrder(ref, phone);
     // One message for both mistakes, so nobody can probe which order numbers exist.
-    if (!order || last10(order.customerPhone) !== last10(phone)) throw new NotFoundException('We could not find an order with that number and mobile number.');
+    if (!order) throw new NotFoundException('We could not find an order with that number and mobile number.');
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const challenge = createToken('track-code', { o: order.id, h: hashCode(order.id, code) }, CODE_MINUTES, now);
     const masked = `+91 ${last10(order.customerPhone).slice(0, 2)}••••••${last10(order.customerPhone).slice(-2)}`;
@@ -169,7 +167,7 @@ export class TrackService {
     }
     if (body.kind === 'CONFIRM_ADDRESS') throw new BadRequestException('Nothing to confirm on this order.');
     const text = [detail, body.text?.trim()].filter(Boolean).join(' ').slice(0, 1000) || r.title;
-    const owner = await this.brands.ownerFor('SUPPORT');
+    const owner = await this.brands.ownerFor('SUPPORT', o.brandId);
     const flag = await this.prisma.redFlag.create({
       data: {
         brandId: o.brandId,
