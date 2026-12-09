@@ -1,14 +1,26 @@
+# Local database:   docker compose up -d postgres
+# Whole app + its own new database:   docker compose up -d --build   -> http://localhost:8080
 services:
   postgres:
     image: postgres:16
     environment:
       POSTGRES_USER: d2c
-      POSTGRES_PASSWORD: d2c
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-d2c}
       POSTGRES_DB: d2c_logistics
     ports: ["5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
-  redis:
-    image: redis:7
-    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U d2c -d d2c_logistics"]
+      interval: 5s
+      retries: 20
+  app:
+    build: .
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["8080:8080"]
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DATABASE_URL: postgresql://d2c:${POSTGRES_PASSWORD:-d2c}@postgres:5432/d2c_logistics
+    restart: unless-stopped
 volumes:
   pgdata:

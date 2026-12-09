@@ -9,7 +9,7 @@ group reach the agents; their replies are posted back in the group.
    cd bridge && npm install
    ```
    ```bash
-   ECOMNEXT_URL=https://your-app.onrender.com AGENT_INBOUND_TOKEN=same-as-the-server npm start
+   ECOMNEXT_URL=https://your-d2c-site.example AGENT_INBOUND_TOKEN=same-as-the-server npm start
    ```
 3. Scan the QR code with the company phone: WhatsApp → Linked devices → Link a device.
 

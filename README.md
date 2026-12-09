@@ -47,6 +47,7 @@ The commit history shows what was built when.
 | 4 Dec | Real time: orders arrive from the store the moment they are placed (Shopify signed webhook, or any store with a token), are never made twice, and open an issue at once if the phone, pin code or address is unusable; couriers push scans to their own webhook and they are applied at once with the same truth check, customer updates and flags as pulled scans; one-click booking of a received order; a go-live checklist in Settings showing what is live and what is still demo |
 | 5 Dec | Real SMS: customer and team messages go out through MSG91 (DLT template), each sent once, retried up to three times, and shown as Sent or Failed with the reason in the message log; sign-in codes go to the phone (`OTP_DELIVERY=sms`) and are never shown on screen; switch-over from Velocity/Shiprocket: paste their booked orders in Settings and those orders are never booked again here, with any order booked on both listed to cancel one side |
 | 6 Dec | Live Delhivery (booking, tracking, cancel, pickup request, return pickup) behind its API token; courier recommended by price plus our own delivery success to that pin-code area; address check before shipping (no house number, too short, pin code from another state): the customer confirms or fixes it by SMS link and it books; weight disputes from the courier's weight file, each written with the box size and packing photo; customer returns: asked on the tracking page, approved by a person, return pickup booked, checked at the warehouse, refunded by finance with a reference; load-tested at 5,000 orders a day (indexes added: Money 11 s to 9 ms) |
+| 9 Dec | Runs on any host: one Docker image (or `pnpm start`) that sets up a brand-new database on first start (tables, base data, team), with `docker-compose.yml` for the app plus its own database; return pickups now update the moment the courier pushes a scan; the demo notices on sign-in and Messages show only when messages are really in demo |
 
 ## What is here
 
@@ -69,7 +70,7 @@ The agents use a free Google Gemini key (`GEMINI_API_KEY`, from aistudio.google.
 
 ```bash
 pnpm install
-pnpm db:up                      # PostgreSQL + Redis in Docker
+pnpm db:up                      # PostgreSQL in Docker
 cd apps/api && pnpm exec prisma migrate dev && pnpm exec prisma db seed
 pnpm start:dev                  # API on http://localhost:4000
 cd ../web && pnpm dev           # Website on http://localhost:3000
@@ -77,16 +78,39 @@ cd ../web && pnpm dev           # Website on http://localhost:3000
 
 Copy `apps/api/.env.example` to `apps/api/.env` first.
 
-## Deploy (Render)
+## Deploy (any host, new database)
 
-One web service runs both the website and the API: the website forwards `/api/*` to the API.
+One container runs both the website and the API: the website forwards `/api/*` to the API.
+It works on any host that runs Docker (a VM, Azure, Railway, Fly.io, DigitalOcean...) or plain Node 22.
 
-- Build command: `pnpm install --frozen-lockfile && pnpm run build`
-- Start command: `pnpm start` (applies database migrations, loads demo data, starts both apps)
-- Environment: `DATABASE_URL` (Render PostgreSQL), `NODE_VERSION=22`, `TZ=Asia/Kolkata`
-- Health check: `/api/health`
+1. **Create a new, empty PostgreSQL database** (Neon, Supabase, Railway, AWS RDS, or the one in
+   `docker-compose.yml`). Copy its connection address; it becomes `DATABASE_URL`. Never reuse an
+   old database address whose password has been shared.
+2. **Set the server settings** in the host's environment settings (never in the repository):
 
-`render.yaml` sets all of this up in one step (Render → New → Blueprint). Every push to `main` redeploys automatically.
+   | Setting | Value |
+   |---|---|
+   | `DATABASE_URL` | the new database address (`?sslmode=require` for hosted databases) |
+   | `SESSION_SECRET` | any long random text |
+   | `REQUIRE_SESSION_SECRET` / `COOKIE_SECURE` | `true` |
+   | `PUBLIC_URL` | the site address, e.g. `https://ship.yourcompany.in` (used in SMS links) |
+   | `TZ` | `Asia/Kolkata` |
+   | `DEMO_PASSWORD` | a private value (demo team sign-ins) |
+   | `SEED_DEMO_HISTORY` | `false` for real use (no sample orders); leave unset for a demo |
+   | `AGENT_INBOUND_TOKEN`, `PAYMENT_WEBHOOK_TOKEN`, `ORDER_WEBHOOK_TOKEN` | long random text each |
+   | optional | `ANTHROPIC_API_KEY` + `AGENT_MODEL`, `MSG91_*`, `DELHIVERY_API_TOKEN` |
+
+3. **Start it.** On the first start the app creates every table in the new database, adds the base
+   data (team, couriers, warehouses), then serves the site on `PORT` (default 8080).
+
+```bash
+docker build -t d2c-logistics .
+docker run -p 8080:8080 --env-file .env d2c-logistics
+```
+
+Or the whole thing with its own new database on one machine: `docker compose up -d --build`
+(site on http://localhost:8080). Without Docker: `pnpm install --frozen-lockfile && pnpm run build`,
+then `pnpm start`. Health check: `/api/health`. Settings → Go-live checklist shows what is still missing.
 
 ### Sign-in
 
@@ -94,7 +118,7 @@ Team members sign in with work email + password, then a 6-digit code. Until emai
 delivery is connected (`OTP_DELIVERY=demo`, the default) the code is shown on screen.
 Demo logins: `founder@d2c.demo`, `ops.manager@d2c.demo`, `ops@d2c.demo`,
 `support@d2c.demo`, `finance@d2c.demo`, password `D2C@demo2026` (or `DEMO_PASSWORD`).
-On Render set `SESSION_SECRET` (any long random text), `REQUIRE_SESSION_SECRET=true`
+On the server set `SESSION_SECRET` (any long random text), `REQUIRE_SESSION_SECRET=true`
 and `COOKIE_SECURE=true`, and set `DEMO_PASSWORD` to a private value before the first deploy.
 Everyone can change their password in Settings; an admin can reset a forgotten one.
 
@@ -107,8 +131,7 @@ Everyone can change their password in Settings; an admin can reset a forgotten o
   see only their own warehouse (demo vendors: `9800000010`–`9800000014`).
 - Until WhatsApp (Meta), SMS (DLT) and email accounts are approved
   (`MESSAGING_MODE=DEMO`, the default), messages are kept in **Messages**
-  marked Demo instead of being sent. Links in messages use `PUBLIC_URL`
-  (Render's own address is used if it is not set).
+  marked Demo instead of being sent. Links in messages use `PUBLIC_URL`.
 
 ### Payment check (no order ships on a "payment done")
 

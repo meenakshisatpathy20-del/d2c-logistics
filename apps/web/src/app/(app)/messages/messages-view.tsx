@@ -27,10 +27,12 @@ export function MessagesView() {
   const { data } = useLive(load, 30_000);
   return (
     <>
-      <div className="mb-4 rounded-xl border border-dashed border-brand-amber bg-brand-amber-soft px-4 py-3 text-[13px] text-[#b54708]">
-        <span className="font-semibold">Demo mode:</span> SMS (DLT registration) and email are not connected yet, so messages are
-        kept here exactly as they would be sent. Once the accounts are approved they go out for real, with no other change.
-      </div>
+      {data?.rows.some((m) => m.status === "DEMO") ? (
+        <div className="mb-4 rounded-xl border border-dashed border-brand-amber bg-brand-amber-soft px-4 py-3 text-[13px] text-[#b54708]">
+          <span className="font-semibold">Demo:</span> messages marked Demo were kept here, not sent, because SMS (MSG91 with a
+          DLT-approved template) was not set up when they were made. Once it is, new messages go out for real with no other change.
+        </div>
+      ) : null}
       <Card className="overflow-hidden">
         {!data ? (
           <div className="h-48 animate-pulse" />

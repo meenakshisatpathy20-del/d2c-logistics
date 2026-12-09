@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { BookOrderSchema, type BookOrder } from '../shipments/booking.schema.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
 import { TrackingService } from '../tracking/tracking.service.js';
+import { ReturnsService } from '../returns/returns.service.js';
 
 /** An order as the store sends it. Loose on purpose: what is missing is flagged, never dropped. */
 export const InboundOrderSchema = z.object({
@@ -97,6 +98,7 @@ export class InboundService {
     private readonly shipments: ShipmentsService,
     private readonly tracking: TrackingService,
     private readonly alerts: AlertsService,
+    private readonly returns: ReturnsService,
   ) {}
 
   /** Shopify's orders/create payload, mapped to our order. */
@@ -416,7 +418,9 @@ export class InboundService {
         });
     }
     if (unknown.length) this.log.warn({ courierCode, unknown });
-    const r = ok.length ? await this.tracking.push(courierCode, ok, now) : { received: 0, outcomes: [] };
-    return { ...r, unknown };
+    const reverse = await this.returns.pushed(courierCode, ok, now);
+    const forward = ok.filter((s) => !reverse.has(s.awb));
+    const r = forward.length ? await this.tracking.push(courierCode, forward, now) : { received: 0, outcomes: [] };
+    return { ...r, returnPickups: ok.length - forward.length, unknown };
   }
 }

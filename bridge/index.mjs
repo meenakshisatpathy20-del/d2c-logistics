@@ -9,7 +9,7 @@
  * e.g. "D2C × Xpressbees". Messages this number sends itself are the
  * agents' and are not sent back.
  *
- *   ECOMNEXT_URL=https://your-app.onrender.com AGENT_INBOUND_TOKEN=... npm start
+ *   ECOMNEXT_URL=https://your-d2c-site.example AGENT_INBOUND_TOKEN=... npm start
  *
  * Scan the QR code with the company phone: WhatsApp → Linked devices → Link a device.
  * The login is kept in ./auth (never commit it). Use a spare number only:

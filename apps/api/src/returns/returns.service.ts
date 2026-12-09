@@ -227,6 +227,13 @@ export class ReturnsService {
     return updated;
   }
 
+  private static readonly MOVED = ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+
+  private async pickedUp(r: { id: string; shipmentId: string }, at: Date, now: Date) {
+    await this.prisma.returnRequest.update({ where: { id: r.id }, data: { status: 'PICKED_UP', pickedUpAt: at } });
+    await this.prisma.redFlag.updateMany({ where: { shipmentId: r.shipmentId, type: 'RETURN_REQUESTED', resolvedAt: null }, data: { waitingOn: 'OURS', waitingSince: now, action: 'Check the item when it arrives', note: 'Picked up from the customer' } });
+  }
+
   /** Job loop: the return pickup's scans, from the courier. */
   async track(now = new Date()) {
     const brandId = await this.brands.currentBrandId();
@@ -237,13 +244,27 @@ export class ReturnsService {
         .get(r.courierCode!)
         .track(r.reverseAwb!, r.decidedAt ?? r.createdAt, 3, now)
         .catch(() => []);
-      const picked = scans.find((s) => ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(s.status));
+      const picked = scans.find((s) => ReturnsService.MOVED.includes(s.status));
       if (picked && r.status === 'PICKUP_BOOKED') {
-        await this.prisma.returnRequest.update({ where: { id: r.id }, data: { status: 'PICKED_UP', pickedUpAt: picked.occurredAt } });
-        await this.prisma.redFlag.updateMany({ where: { shipmentId: r.shipmentId, type: 'RETURN_REQUESTED', resolvedAt: null }, data: { waitingOn: 'OURS', waitingSince: now, action: 'Check the item when it arrives', note: 'Picked up from the customer' } });
+        await this.pickedUp(r, picked.occurredAt, now);
         moved++;
       }
     }
     return moved;
+  }
+
+  /**
+   * Courier webhook: scans for return pickups (reverse AWBs) move the return
+   * at once. Returns the AWBs that were return pickups, so they are not read
+   * as forward parcels.
+   */
+  async pushed(courierCode: string, scans: Array<{ awb: string; status: string; occurredAt: Date }>, now = new Date()) {
+    if (!scans.length) return new Set<string>();
+    const returns = await this.prisma.returnRequest.findMany({ where: { courierCode, reverseAwb: { in: [...new Set(scans.map((s) => s.awb))] } } });
+    for (const r of returns) {
+      const picked = scans.find((s) => s.awb === r.reverseAwb && ReturnsService.MOVED.includes(s.status));
+      if (picked && r.status === 'PICKUP_BOOKED') await this.pickedUp(r, picked.occurredAt, now);
+    }
+    return new Set(returns.map((r) => r.reverseAwb!));
   }
 }

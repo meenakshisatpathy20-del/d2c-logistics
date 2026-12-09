@@ -5,8 +5,8 @@ echo  D2C Logistics WhatsApp bridge
 echo  ---------------------------
 echo  Needs Node.js 20 or newer (https://nodejs.org).
 echo.
-if "%ECOMNEXT_URL%"=="" set /p ECOMNEXT_URL= Your D2C Logistics link (e.g. https://ecomnext-ai.onrender.com): 
-if "%AGENT_INBOUND_TOKEN%"=="" set /p AGENT_INBOUND_TOKEN= Bridge token (Render, Environment, AGENT_INBOUND_TOKEN): 
+if "%ECOMNEXT_URL%"=="" set /p ECOMNEXT_URL= Your D2C Logistics link (e.g. https://your-d2c-site.example): 
+if "%AGENT_INBOUND_TOKEN%"=="" set /p AGENT_INBOUND_TOKEN= Bridge token (server setting AGENT_INBOUND_TOKEN): 
 cd /d "%~dp0"
 if not exist node_modules (
   echo  Installing, one time only...
