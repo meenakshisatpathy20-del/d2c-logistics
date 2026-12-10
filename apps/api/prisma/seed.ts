@@ -17,6 +17,7 @@ import { PaymentLedgerService } from '../src/payments/payment-ledger.service.js'
 import { PickupsService } from '../src/pickups/pickups.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ShipmentsService } from '../src/shipments/shipments.service.js';
+import { BillingService } from '../src/billing/billing.service.js';
 import { TrackingService } from '../src/tracking/tracking.service.js';
 
 const prisma = new PrismaService();
@@ -188,7 +189,7 @@ async function demoHistory(brandId: string) {
   const couriers = new CouriersService();
   const alerts = new AlertsService(prisma, brands);
   const ledger = new PaymentLedgerService(prisma, brands, alerts);
-  const shipments = new ShipmentsService(prisma, couriers, brands, ledger, alerts);
+  const shipments = new ShipmentsService(prisma, couriers, brands, ledger, alerts, new BillingService(prisma, brands));
   const pickups = new PickupsService(prisma, couriers, brands);
   const tracking = new TrackingService(prisma, couriers, brands, alerts);
 
@@ -299,6 +300,16 @@ async function demoHistory(brandId: string) {
   }
   await pickups.run(now);
   await tracking.sync(now);
+
+  // Two undelivered parcels coming back (RTO), so the warehouse check-in has something to show.
+  const back = await prisma.shipment.findMany({ where: { brandId, status: 'IN_TRANSIT' }, orderBy: { createdAt: 'asc' }, take: 2 });
+  for (const [k, s] of back.entries()) {
+    const status = k === 0 ? 'RTO_DELIVERED' : 'RTO_INITIATED';
+    const at = new Date(now.getTime() - (k === 0 ? 20 : 6) * HOUR);
+    const remark = k === 0 ? 'Returned to origin warehouse' : 'Customer refused delivery; returning to origin';
+    await prisma.trackingEvent.create({ data: { shipmentId: s.id, status, location: 'Origin hub', remark, occurredAt: at } });
+    await prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt: at } });
+  }
   console.log(`Demo history: ${bookings.length} orders booked over the last 6 days (brand ${brandId})`);
 }
 

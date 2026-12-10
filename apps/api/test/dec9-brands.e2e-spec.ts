@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { createHmac } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
@@ -14,6 +15,8 @@ const slug = `glow-${run}`;
 const brandToken = 'glow-order-token-1234567';
 process.env[`ORDER_WEBHOOK_TOKEN_${slug.toUpperCase().replace(/-/g, '_')}`] = brandToken;
 process.env.COURIER_WEBHOOK_TOKEN_XPRESSBEES = 'xb-token-brands-1234';
+process.env.AGENT_INBOUND_TOKEN = 'bridge-token-brands-1234';
+process.env[`SHOPIFY_WEBHOOK_SECRET_${slug.toUpperCase().replace(/-/g, '_')}`] = 'glow-shopify-secret';
 
 describe('A platform for other brands: each brand ships with our couriers and sees only its own data (e2e)', () => {
   let app: INestApplication<App>;
@@ -83,6 +86,8 @@ describe('A platform for other brands: each brand ships with our couriers and se
 
   it('they book on our couriers, the courier scans reach their parcel, and their customer tracks it', async () => {
     const o = await prisma.order.findFirstOrThrow({ where: { orderNumber: `GB-${run}` } });
+    // They ship from a prepaid wallet: our team adds their transfer first.
+    await founder.post(`/api/billing/brands/${o.brandId}/recharge`).send({ amount: 1000, reference: `UTR-GLOW-${run}` }).expect(200);
     const b = await glow.post(`/api/orders/${o.id}/book`).send({ courierCode: 'XPRESSBEES' }).expect(201);
     expect(b.body.courierCode).toBe('XPRESSBEES');
     // The courier pushes scans for all brands at once, with no brand named.
@@ -98,5 +103,36 @@ describe('A platform for other brands: each brand ships with our couriers and se
     const v = await c.post('/api/track/verify').send({ challenge: s.body.challenge, code: s.body.demoCode }).expect(200);
     const view = await c.get('/api/track/order').set('x-track-token', v.body.token).expect(200);
     expect(view.body.orderNumber).toBe(`GB-${run}`);
+  });
+
+  it('in the shared courier WhatsApp group, a message about their parcel is filed with their brand and answered', async () => {
+    const s = await prisma.shipment.findFirstOrThrow({ where: { order: { orderNumber: `GB-${run}` } } });
+    const say = (sender: string, text: string) =>
+      request(app.getHttpServer()).post('/api/agent/group-message').set('x-agent-token', 'bridge-token-brands-1234').send({ courierCode: 'XPRESSBEES', sender, text }).expect(200);
+    await say('Ravi N. (Xpressbees)', `AWB ${s.awb} delivered, please close`);
+    const flag = await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id }, orderBy: { createdAt: 'desc' } });
+    expect(flag.brandId).toBe(s.brandId);
+    const out = await request(app.getHttpServer()).get('/api/room/bridge/outbox').set('x-agent-token', 'bridge-token-brands-1234').expect(200);
+    expect(out.body.some((m: { text: string }) => m.text.includes(s.awb) && m.text.includes('not closed'))).toBe(true);
+    // Our own team does not see their case; they do.
+    expect(await prisma.redFlag.count({ where: { id: flag.id, brandId: (await prisma.brand.findUniqueOrThrow({ where: { slug: 'd2c' } })).id } })).toBe(0);
+  });
+
+  it('their Shopify store sends orders signed with their own secret', async () => {
+    const body = JSON.stringify({
+      name: `#GBS-${run}`,
+      total_price: '799.00',
+      financial_status: 'pending',
+      payment_gateway_names: ['Cash on Delivery (COD)'],
+      total_weight: 300,
+      shipping_address: { name: 'Shop Tester', phone: '9812366002', address1: 'Flat 4, Palm Grove', address2: 'Baner', city: 'Pune', province: 'Maharashtra', zip: '411045' },
+      line_items: [{ title: 'Serum', sku: 'S1', quantity: 1, price: '799.00' }],
+    });
+    const sign = (secret: string) => createHmac('sha256', secret).update(body).digest('base64');
+    const post = (sig: string) => request(app.getHttpServer()).post(`/api/orders/shopify?brand=${slug}`).set('content-type', 'application/json').set('x-shopify-hmac-sha256', sig).send(body);
+    await post(sign('some-other-secret')).expect(401);
+    await post(sign('glow-shopify-secret')).expect(200);
+    const o = await prisma.order.findFirstOrThrow({ where: { orderNumber: `GBS-${run}` } });
+    expect(o.brandId).toBe((await prisma.brand.findUniqueOrThrow({ where: { slug } })).id);
   });
 });

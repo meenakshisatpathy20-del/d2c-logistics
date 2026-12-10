@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { Public } from '../auth/public.decorator.js';
@@ -44,11 +44,17 @@ export class InboundController {
   @Public()
   @Post('orders/shopify')
   @HttpCode(200)
-  shopify(@Body() body: unknown, @Req() req: { rawBody?: Buffer }, @Headers('x-shopify-hmac-sha256') sig?: string) {
-    const secret = process.env.SHOPIFY_WEBHOOK_SECRET;
+  async shopify(@Body() body: unknown, @Req() req: { rawBody?: Buffer }, @Headers('x-shopify-hmac-sha256') sig?: string, @Query('brand') brand?: string) {
+    // Another brand's store: /api/orders/shopify?brand=<short name>, signed with its own SHOPIFY_WEBHOOK_SECRET_<SHORTNAME>.
+    const slug = brand?.trim().toLowerCase();
+    if (slug && !/^[a-z0-9-]{2,40}$/.test(slug)) throw new UnauthorizedException();
+    const secret = slug ? process.env[`SHOPIFY_WEBHOOK_SECRET_${slug.toUpperCase().replace(/-/g, '_')}`] : process.env.SHOPIFY_WEBHOOK_SECRET;
     if (!secret || !req.rawBody) throw new UnauthorizedException();
     if (!same(sig, createHmac('sha256', secret).update(req.rawBody).digest('base64'))) throw new UnauthorizedException();
-    return this.inbound.receive(this.inbound.fromShopify(body));
+    if (!slug) return this.inbound.receive(this.inbound.fromShopify(body));
+    const brandId = await this.brands.bySlug(slug);
+    if (!brandId) throw new UnauthorizedException();
+    return brandContext.run({ brandId }, () => this.inbound.receive(this.inbound.fromShopify(body)));
   }
 
   /** Switch-over: orders already booked on Velocity/Shiprocket, never to be booked again here. */

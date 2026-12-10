@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { CouriersService } from '../couriers/couriers.service.js';
+import { BillingService } from '../billing/billing.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** Days a courier accepts a weight dispute after it bills (most: 7). */
@@ -50,6 +51,7 @@ export class WeightService {
     private readonly prisma: PrismaService,
     private readonly brands: BrandService,
     private readonly couriers: CouriersService,
+    private readonly billing: BillingService,
   ) {}
 
   async importFile(csv: string, now = new Date()) {
@@ -89,6 +91,8 @@ export class WeightService {
         outcomes.push({ awb: r.awb, result: 'Billed as declared' });
         continue;
       }
+      // A brand on our courier contract pays the courier's weight charge; the dispute below can win it back.
+      await this.billing.chargeWeight(brandId, s, extra, now);
       const open = await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'WEIGHT_DISPUTE', resolvedAt: null } });
       if (open) {
         outcomes.push({ awb: r.awb, result: 'Already disputed' });

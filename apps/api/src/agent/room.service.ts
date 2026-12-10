@@ -251,6 +251,8 @@ export class RoomService {
         const say = old
           ? `@${name}, AWB ${old.awb} was booked on ${old.platform.charAt(0) + old.platform.slice(1).toLowerCase()} (order ${old.orderNumber}), not here. Please follow it up there.`
           : `@${name}, AWB ${awbs} is not one of our parcels with ${d.courier.name}. Please check the number.`;
+        // Nothing of ours to chase: close the case at once so it does not sit in Issues.
+        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome: old ? 'Booked on the old platform' : 'Not our parcel', faultParty: 'NONE', waitingOn: null, waitingSince: null, promiseAt: null } });
         await this.post(d.brandId, d.courier.code, 'TRIAGE', say, { toGroup: true, reason: old ? 'Booked on the old platform during the switch-over.' : 'No parcel with this AWB in our records.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
@@ -410,8 +412,8 @@ export class RoomService {
   /** The bridge asks what to say in the groups; each message is handed out once. */
   async outbox() {
     this.bridgeSeenAt = Date.now();
-    const brandId = await this.brands.currentBrandId();
-    const pending = await this.prisma.chatMessage.findMany({ where: { brandId, outbox: { in: ['PENDING', 'PANEL'] }, toGroup: true, sentAt: { gte: new Date(Date.now() - 2 * HOUR) } }, orderBy: { sentAt: 'asc' }, take: 20 });
+    // The bridge serves every brand's courier groups: what the agents say for any brand goes out.
+    const pending = await this.prisma.chatMessage.findMany({ where: { outbox: { in: ['PENDING', 'PANEL'] }, toGroup: true, sentAt: { gte: new Date(Date.now() - 2 * HOUR) } }, orderBy: { sentAt: 'asc' }, take: 20 });
     if (pending.length) await this.prisma.chatMessage.updateMany({ where: { id: { in: pending.map((p) => p.id) } }, data: { outbox: 'SENT' } });
     return pending.map((p) => ({ id: p.id, courierCode: p.courierCode, text: `${AGENT_LABEL[(p.agent ?? 'CHASER') as AgentName]} (D2C Logistics): ${p.body}` }));
   }

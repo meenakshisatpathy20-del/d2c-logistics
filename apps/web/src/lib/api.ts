@@ -900,5 +900,30 @@ export const getWeightSummary = () => request<{ days: number; overcharged: numbe
 /** The platform: brands that ship with us (platform team only). */
 export type PlatformBrand = { id: string; name: string; slug: string; team: number; warehouses: number; shipments30d: number; openIssues: number };
 export const getBrands = () => request<PlatformBrand[]>("/api/settings/brands");
-export const addBrand = (b: { name: string; slug: string; adminName: string; adminEmail: string; adminPhone: string; adminPassword: string }) =>
+export const addBrand = (b: { name: string; slug: string; adminName: string; adminEmail: string; adminPhone: string; adminPassword: string; platformFee?: number }) =>
   request<{ name: string; slug: string; orderHook: { header: string; tokenSetting: string } }>("/api/settings/brands", { method: "POST", body: JSON.stringify(b) });
+
+/** A brand's prepaid wallet and the COD we owe it. */
+export type CodBalance = { collected: number; withCourier: number; received: number; paidOut: number; payable: number };
+export type Wallet = {
+  brand: string;
+  billing: boolean;
+  balance: number;
+  platformFee: number;
+  entries: { id: string; kind: string; amount: number; balanceAfter: number; note: string | null; reference: string | null; at: string }[];
+  cod: CodBalance;
+};
+export const getWallet = () => request<Wallet>("/api/billing/wallet");
+export type BilledBrand = { id: string; name: string; slug: string; balance: number; platformFee: number; parcels30d: number; billed30d: number; fees30d: number; cod: CodBalance };
+export const getBilledBrands = () => request<BilledBrand[]>("/api/billing/brands");
+export const rechargeBrand = (id: string, amount: number, reference: string) =>
+  request<Wallet>(`/api/billing/brands/${id}/recharge`, { method: "POST", body: JSON.stringify({ amount, reference }) });
+export const payBrandCod = (id: string, amount: number, method: "BANK" | "WALLET", reference?: string) =>
+  request<CodBalance>(`/api/billing/brands/${id}/cod-payout`, { method: "POST", body: JSON.stringify({ amount, method, reference: reference || undefined }) });
+
+/** Parcels returned to us (RTO), checked in by a person. */
+export type RtoRow = { id: string; awb: string; courier: string; orderNumber: string; value: number; product: string | null; status: "BACK" | "ON_THE_WAY"; since: string | null };
+export type RtoChecked = { id: string; awb: string; courier: string; orderNumber: string; value: number; condition: string; note: string | null; at: string };
+export const getRto = () => request<{ rows: RtoRow[]; checked: RtoChecked[] }>("/api/rto");
+export const checkInRto = (id: string, condition: "OK" | "DAMAGED" | "WRONG_ITEM" | "MISSING", note?: string) =>
+  request<{ ok: boolean; claim: boolean }>(`/api/rto/${id}/check-in`, { method: "POST", body: JSON.stringify({ condition, note: note || undefined }) });

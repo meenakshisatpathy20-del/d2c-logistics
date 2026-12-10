@@ -49,6 +49,7 @@ The commit history shows what was built when.
 | 6 Dec | Live Delhivery (booking, tracking, cancel, pickup request, return pickup) behind its API token; courier recommended by price plus our own delivery success to that pin-code area; address check before shipping (no house number, too short, pin code from another state): the customer confirms or fixes it by SMS link and it books; weight disputes from the courier's weight file, each written with the box size and packing photo; customer returns: asked on the tracking page, approved by a person, return pickup booked, checked at the warehouse, refunded by finance with a reference; load-tested at 5,000 orders a day (indexes added: Money 11 s to 9 ms) |
 | 9 Dec | WhatsApp agents checked against a real courier chat: "delivered" is checked against the courier's own scans, damage asks for photos, "not received" asks for the POD, "adjusted" asks for the credit note, COD dates are held and the UTR asked, "kal 11 baje" is 11 am, an unknown or Velocity AWB is called out at once. Runs on any host: one Docker image (or `pnpm start`) that sets up a brand-new database on first start (tables, base data, team), with `docker-compose.yml` for the app plus its own database; return pickups now update the moment the courier pushes a scan; the demo notices on sign-in and Messages show only when messages are really in demo |
 | 9 Dec (platform) | A shipping platform for other brands, not only ours: the platform team adds a brand in Settings; each brand books on our courier contracts, its store sends orders with its own token (`X-Brand` + `ORDER_WEBHOOK_TOKEN_<SHORTNAME>`), courier scans reach whichever brand owns the parcel, its customers track on the same page, the job loop runs for every brand, and each brand sees only its own orders, parcels, money and issues; one-click booking takes the courier you choose; the old-platform import is gone (we book straight with couriers) |
+| 10 Dec | Billing for other brands: each brand prepays a wallet; every parcel takes courier freight plus our per-parcel fee, a cancelled booking refunds it, weight charges and won disputes adjust it, and booking stops when the balance runs out. COD the couriers pay us is owed to the brand and paid out by a person with a UTR (or added to the wallet). Returned (RTO) parcels are checked in at the warehouse; damaged, wrong or missing ones become a claim on the courier, and one not checked in 2 days becomes an urgent issue. Courier WhatsApp groups and Shopify orders (`?brand=` + `SHOPIFY_WEBHOOK_SECRET_<SHORTNAME>`) work per brand; an AWB that is not ours gets a reply and no open case. Azure deploy steps |
 
 ## What is here
 
@@ -112,6 +113,40 @@ docker run -p 8080:8080 --env-file .env d2c-logistics
 Or the whole thing with its own new database on one machine: `docker compose up -d --build`
 (site on http://localhost:8080). Without Docker: `pnpm install --frozen-lockfile && pnpm run build`,
 then `pnpm start`. Health check: `/api/health`. Settings → Go-live checklist shows what is still missing.
+
+### Azure (new database), step by step
+
+Run these in Azure Cloud Shell (portal.azure.com → the `>_` icon), which already has `az` and is signed in.
+Pick your own names; `d2clogistics` must be unique across Azure. Keep the database password private.
+
+```bash
+RG=d2c-logistics; LOC=centralindia; APP=d2clogistics; PG=d2clogistics-db
+az group create -n $RG -l $LOC
+# 1. A new PostgreSQL database (Flexible Server, smallest size)
+az postgres flexible-server create -g $RG -n $PG -l $LOC --tier Burstable --sku-name Standard_B1ms \
+  --storage-size 32 --version 16 --admin-user d2cadmin --admin-password '<a new strong password>' \
+  --public-access 0.0.0.0 --database-name d2c_logistics
+# 2. Build the app image in Azure from the GitHub repository (no Docker needed on your laptop)
+az acr create -g $RG -n ${APP}acr --sku Basic --admin-enabled true
+az acr build -r ${APP}acr -t d2c-logistics:latest https://github.com/meenakshisatpathy20-del/d2c-logistics.git#claude/upbeat-hawking-thomei
+# (private repository: put a GitHub access token in the address, https://<token>@github.com/...)
+# 3. A web app that runs the image
+az appservice plan create -g $RG -n ${APP}-plan --is-linux --sku B1
+az webapp create -g $RG -p ${APP}-plan -n $APP -i ${APP}acr.azurecr.io/d2c-logistics:latest
+az webapp config container set -g $RG -n $APP --container-image-name ${APP}acr.azurecr.io/d2c-logistics:latest \
+  --container-registry-url https://${APP}acr.azurecr.io --container-registry-user ${APP}acr \
+  --container-registry-password "$(az acr credential show -n ${APP}acr --query 'passwords[0].value' -o tsv)"
+```
+
+4. In the portal: **App Service → d2clogistics → Settings → Environment variables**, add the table above, with
+   `DATABASE_URL = postgresql://d2cadmin:<password>@d2clogistics-db.postgres.database.azure.com:5432/d2c_logistics?sslmode=require`,
+   `PORT = 8080`, `WEBSITES_PORT = 8080`, `PUBLIC_URL = https://d2clogistics.azurewebsites.net`. Save (the app restarts).
+5. **Configuration → General settings → Always on: On** (the background jobs must keep running).
+6. Open `https://d2clogistics.azurewebsites.net/api/health`: `"database":"up"` means it works. The first start
+   creates the tables and base data; it can take 2 to 3 minutes.
+7. For the WhatsApp bridge, set its server address to the same site address and its token to `AGENT_INBOUND_TOKEN`.
+
+To update after new code: run step 2 again, then `az webapp restart -g $RG -n $APP`.
 
 ### Sign-in
 

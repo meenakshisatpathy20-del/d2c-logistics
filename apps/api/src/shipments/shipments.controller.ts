@@ -8,6 +8,7 @@ import { FlagActionSchema, FlagsService } from './flags.service.js';
 import { CancelSchema, EditOrderSchema, OrdersQuerySchema, OrdersService } from './orders.service.js';
 import { ShipmentsService } from './shipments.service.js';
 import { WeightService } from './weight.service.js';
+import { RtoCheckSchema, RtoService } from './rto.service.js';
 
 function parse<T>(schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: { issues: { message: string; path: PropertyKey[] }[] } } }, body: unknown): T {
   const r = schema.safeParse(body);
@@ -23,7 +24,24 @@ export class ShipmentsController {
     private readonly orders: OrdersService,
     private readonly flags: FlagsService,
     private readonly weight: WeightService,
+    private readonly rto: RtoService,
   ) {}
+
+  // ---------- Returned parcels (RTO) ----------
+
+  /** Parcels coming back to us, and back but not yet checked in. */
+  @Roles(...SHIPPERS)
+  @Get('rto')
+  rtoPending() {
+    return this.rto.pending();
+  }
+
+  /** A person checks a returned parcel in: fine, damaged, wrong item or missing (the last three become a courier claim). */
+  @Roles(...SHIPPERS)
+  @Post('rto/:id/check-in')
+  rtoCheckIn(@Param('id') id: string, @Body() body: unknown, @Req() req: { user?: SessionUser }) {
+    return this.rto.checkIn(id, parse(RtoCheckSchema, body), { id: req.user!.id, name: req.user!.name });
+  }
 
   // ---------- Weight disputes ----------
 

@@ -36,8 +36,10 @@ export class BrandService {
   /** The person who owns a kind of problem, by role. */
   async ownerFor(role: 'OPS' | 'SUPPORT' | 'FINANCE', forBrand?: string): Promise<{ id: string; name: string } | null> {
     const brandId = forBrand ?? (await this.currentBrandId());
+    // A small brand may have only its admin: then the admin owns everything.
+    const has = await this.prisma.user.count({ where: { brandId, role, active: true } });
     const users = await this.prisma.user.findMany({
-      where: { brandId, role, active: true },
+      where: { brandId, role: has ? role : 'ADMIN', active: true },
       include: { _count: { select: { reports: true } } },
       orderBy: { createdAt: 'asc' },
     });

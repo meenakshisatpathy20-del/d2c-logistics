@@ -18,6 +18,10 @@ model Brand {
   name      String
   slug      String   @unique
   createdAt DateTime @default(now())
+  /// Brands that ship on our courier contracts pay from a prepaid wallet; our own brand pays couriers directly.
+  billing       Boolean @default(false)
+  walletBalance Decimal @default(0) @db.Decimal(12, 2)
+  platformFee   Decimal @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
 
   users      User[]
   warehouses Warehouse[]
@@ -254,6 +258,10 @@ model Shipment {
   pickupId         String?
   pickup           Pickup?        @relation(fields: [pickupId], references: [id])
   lastScanAt       DateTime?
+  // A returned parcel (RTO) is checked at our warehouse, not only scanned by the courier.
+  rtoReceivedAt    DateTime?
+  rtoCondition     String? // OK, DAMAGED, WRONG_ITEM, MISSING
+  rtoNote          String?
   idempotencyKey   String         @unique // a retried booking never creates a second shipment
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -751,4 +759,34 @@ model CodRemittance {
 
   @@unique([courierCode, awb, reference])
   @@index([brandId, shipmentId])
+}
+
+/// Every rupee in or out of a brand's wallet, with the balance after it.
+model WalletEntry {
+  id           String   @id @default(cuid())
+  brandId      String
+  kind         String // RECHARGE, SHIPMENT, CANCEL_REFUND, WEIGHT_EXTRA, WEIGHT_CREDIT, COD_TO_WALLET
+  amount       Decimal  @db.Decimal(12, 2) // + into the wallet, - out of it
+  balanceAfter Decimal  @db.Decimal(12, 2)
+  shipmentId   String?
+  reference    String?
+  note         String?
+  createdBy    String?
+  createdAt    DateTime @default(now())
+
+  @@index([brandId, createdAt])
+  @@index([shipmentId])
+}
+
+/// COD collected for a brand, paid out to it (bank transfer or into its wallet).
+model CodPayout {
+  id        String   @id @default(cuid())
+  brandId   String
+  amount    Decimal  @db.Decimal(12, 2)
+  method    String // BANK, WALLET
+  reference String
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([brandId, createdAt])
 }

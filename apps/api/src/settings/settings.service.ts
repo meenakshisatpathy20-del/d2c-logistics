@@ -43,6 +43,8 @@ export const NewBrandSchema = z.object({
   adminEmail: z.string().trim().toLowerCase().email('Enter a valid email'),
   adminPhone: phone,
   adminPassword: z.string().min(8, 'Use at least 8 characters').regex(/[A-Za-z]/, 'Use a letter').regex(/\d/, 'Use a number'),
+  // Our fee per parcel, on top of courier freight; the brand ships from a prepaid wallet.
+  platformFee: z.number().min(0).max(1000).default(10),
 });
 export const WarehousePatchSchema = WarehouseSchema.omit({ code: true }).partial();
 
@@ -79,7 +81,7 @@ export class SettingsService {
     await this.platformAdmin(actor);
     if (await this.prisma.brand.findUnique({ where: { slug: input.slug } })) throw new ConflictException('That short name is already used');
     if (await this.prisma.user.findUnique({ where: { email: input.adminEmail } })) throw new ConflictException('That email is already used');
-    const brand = await this.prisma.brand.create({ data: { name: input.name, slug: input.slug } });
+    const brand = await this.prisma.brand.create({ data: { name: input.name, slug: input.slug, billing: true, platformFee: input.platformFee } });
     const admin = await this.prisma.user.create({
       data: { brandId: brand.id, name: input.adminName, email: input.adminEmail, phone: input.adminPhone, role: 'ADMIN', passwordHash: await hashPassword(input.adminPassword) },
     });

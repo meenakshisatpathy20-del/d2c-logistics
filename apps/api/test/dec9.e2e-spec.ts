@@ -87,6 +87,8 @@ describe('WhatsApp courier group: the agents answer each real pain point correct
 
   it('an AWB we do not have is called out; a Velocity AWB from the switch-over is sent back to Velocity', async () => {
     expect(await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'AWB 99887766554433 status please')).toContain('is not one of our parcels');
+    // No case is left open in Issues for a parcel that is not ours.
+    expect(await prisma.redFlag.count({ where: { title: { contains: '99887766554433' }, resolvedAt: null } })).toBe(0);
     await founder.post('/api/switch-over/booked-elsewhere').send({ csv: `Order ID,AWB\n${run}-VEL,376023685631\n`, platform: 'Velocity' }).expect(201);
     expect(await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'AWB 376023685631 pickup pending?')).toContain('booked on Velocity');
   });

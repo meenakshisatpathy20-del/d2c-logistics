@@ -6,6 +6,10 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import {
+  type BilledBrand,
+  getBilledBrands,
+  payBrandCod,
+  rechargeBrand,
   getGoLive,
   type GoLive,
   type CourierContactRow,
@@ -740,14 +744,80 @@ function CourierContactsCard({ couriers, canManage }: { couriers: CourierInfo[];
 }
 
 /** Other brands that ship through our courier contracts. Shown to the platform team only. */
+const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+
+/** A billed brand's wallet and COD owed, with top-up and COD payout. A person records both; nothing moves money by itself. */
+function BrandMoney({ b, onDone }: { b: BilledBrand; onDone: () => void }) {
+  const [open, setOpen] = useState<"recharge" | "cod" | null>(null);
+  const [amount, setAmount] = useState("");
+  const [ref, setRef] = useState("");
+  const [method, setMethod] = useState<"BANK" | "WALLET">("BANK");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (open === "recharge") await rechargeBrand(b.id, Number(amount), ref);
+      else await payBrandCod(b.id, Number(amount), method, ref);
+      setOpen(null);
+      setAmount("");
+      setRef("");
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const needsRef = open === "recharge" || method === "BANK";
+  return (
+    <div className="mt-2 rounded-lg bg-page px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+        <span>
+          Wallet <span className={clsx("font-semibold", b.balance < 500 ? "text-flag-red" : "text-ink")}>{inr(b.balance)}</span>
+        </span>
+        <span className="text-muted">Fee {inr(b.platformFee)}/parcel · billed {inr(b.billed30d)} in 30 days (our fees {inr(b.fees30d)})</span>
+        <span>
+          COD owed <span className="font-semibold text-ink">{inr(b.cod.payable)}</span> <span className="text-muted">· still with couriers {inr(b.cod.withCourier)} · paid {inr(b.cod.paidOut)}</span>
+        </span>
+        <span className="ml-auto flex gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setOpen(open === "recharge" ? null : "recharge")}>Top up wallet</Button>
+          <Button size="sm" variant="secondary" disabled={b.cod.payable <= 0} onClick={() => setOpen(open === "cod" ? null : "cod")}>Pay COD</Button>
+        </span>
+      </div>
+      {open ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={open === "cod" ? `Up to ${inr(b.cod.payable)}` : "Amount received"} className={`${inputClass} w-40`} />
+          {open === "cod" ? (
+            <select value={method} onChange={(e) => setMethod(e.target.value as "BANK" | "WALLET")} className={`${inputClass} w-44`}>
+              <option value="BANK">Bank transfer</option>
+              <option value="WALLET">Add to their wallet</option>
+            </select>
+          ) : null}
+          {needsRef ? <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="UTR / bank reference" className={`${inputClass} w-48`} /> : null}
+          <Button size="sm" disabled={busy || !(Number(amount) > 0) || (needsRef && ref.trim().length < 4)} onClick={() => void save()}>
+            {busy ? "Saving…" : open === "recharge" ? "Record top-up" : "Record payout"}
+          </Button>
+        </div>
+      ) : null}
+      {error ? <p className="mt-2 rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
+    </div>
+  );
+}
+
 function BrandsCard() {
   const [brands, setBrands] = useState<PlatformBrand[] | null>(null);
   const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "" });
+  const [billed, setBilled] = useState<Record<string, BilledBrand>>({});
+  const [f, setF] = useState({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "", platformFee: "10" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const load = useCallback(() => getBrands().then(setBrands, () => setBrands(null)), []);
+  const load = useCallback(() => {
+    getBrands().then(setBrands, () => setBrands(null));
+    getBilledBrands().then((l) => setBilled(Object.fromEntries(l.map((b) => [b.id, b]))), () => setBilled({}));
+  }, []);
   useEffect(() => {
     const t = setTimeout(load, 0);
     return () => clearTimeout(t);
@@ -757,9 +827,9 @@ function BrandsCard() {
     setBusy(true);
     setError(null);
     try {
-      const r = await addBrand(f);
+      const r = await addBrand({ ...f, platformFee: Number(f.platformFee) || 0 });
       setDone(`${r.name} is on the platform. Their store sends orders with header ${r.orderHook.header} and the token saved as ${r.orderHook.tokenSetting} in the server settings. Their admin signs in and adds warehouses and team in Settings.`);
-      setF({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "" });
+      setF({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "", platformFee: "10" });
       setAdding(false);
       load();
     } catch (e) {
@@ -777,7 +847,10 @@ function BrandsCard() {
     <Card>
       <CardTop title={`Brands on the platform · ${brands.length}`} action={<Button size="sm" variant="secondary" onClick={() => setAdding((v) => !v)}><Plus size={14} /> Add brand</Button>} />
       <div className="space-y-3 px-5 py-4 text-[13px]">
-        <p className="text-muted">Each brand books on our courier contracts and sees only its own orders, parcels, money and issues.</p>
+        <p className="text-muted">
+          Each brand books on our courier contracts and sees only its own orders, parcels, money and issues. A brand prepays a wallet; every parcel takes courier freight plus our fee
+          from it, a cancelled booking puts it back, and booking stops when the balance runs out. COD the couriers pay us is owed to the brand until we pay it out.
+        </p>
         {adding ? (
           <div className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
             {field("name", "Brand name")}
@@ -786,6 +859,7 @@ function BrandsCard() {
             {field("adminEmail", "Admin email", "email")}
             {field("adminPhone", "Admin mobile")}
             {field("adminPassword", "First password", "password")}
+            {field("platformFee", "Our fee per parcel (₹, on top of courier freight)", "number")}
             <div className="sm:col-span-2">
               <Button size="sm" disabled={busy || !f.name || !f.slug || !f.adminEmail || !STRONG(f.adminPassword)} onClick={() => void save()}>
                 {busy ? "Adding…" : "Add brand"}
@@ -797,11 +871,14 @@ function BrandsCard() {
         {done ? <p className="rounded-lg bg-page px-3 py-2 text-ink">{done}</p> : null}
         <ul className="divide-y divide-line">
           {brands.map((b) => (
-            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span className="font-medium text-ink">{b.name} <span className="text-muted">({b.slug})</span></span>
-              <span className="text-muted">
-                {b.shipments30d} parcels in 30 days · {b.warehouses} warehouse{b.warehouses === 1 ? "" : "s"} · {b.openIssues} open issue{b.openIssues === 1 ? "" : "s"}
-              </span>
+            <li key={b.id} className="py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-ink">{b.name} <span className="text-muted">({b.slug})</span></span>
+                <span className="text-muted">
+                  {b.shipments30d} parcels in 30 days · {b.warehouses} warehouse{b.warehouses === 1 ? "" : "s"} · {b.openIssues} open issue{b.openIssues === 1 ? "" : "s"}
+                </span>
+              </div>
+              {billed[b.id] ? <BrandMoney b={billed[b.id]} onDone={load} /> : null}
             </li>
           ))}
         </ul>

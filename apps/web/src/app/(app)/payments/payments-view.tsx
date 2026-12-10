@@ -7,6 +7,7 @@ import { useLive } from "@/lib/use-live";
 import { CodPayouts } from "./cod-payouts";
 import { PaymentGuardPanel } from "./payment-guard";
 import { WeightDisputes } from "./weight-disputes";
+import { WalletCard } from "./wallet-card";
 import { useShell } from "@/components/shell/app-shell";
 
 export function PaymentsView() {
@@ -21,6 +22,7 @@ export function PaymentsView() {
   ];
   return (
     <>
+      <WalletCard />
       <PaymentGuardPanel />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {tiles.map((t) => (
