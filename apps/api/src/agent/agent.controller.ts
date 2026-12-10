@@ -5,6 +5,7 @@ import type { SessionUser } from '../auth/auth.guard.js';
 import { Public } from '../auth/public.decorator.js';
 import { Roles } from '../auth/roles.decorator.js';
 import { AgentService, AskSchema, InboundSchema } from './agent.service.js';
+import { brandContext } from '../common/brand-context.js';
 import { GroupMessageSchema, TriageSchema, TriageService } from './triage.service.js';
 
 type Req = { user?: SessionUser };
@@ -97,9 +98,11 @@ export class AgentController {
   @Public()
   @Post('group-message')
   @HttpCode(200)
-  groupMessage(@Body() body: unknown, @Headers('x-agent-token') token?: string) {
+  async groupMessage(@Body() body: unknown, @Headers('x-agent-token') token?: string) {
     const want = process.env.AGENT_INBOUND_TOKEN;
     if (!want || !token || token.length !== want.length || !timingSafeEqual(Buffer.from(token), Buffer.from(want))) throw new UnauthorizedException();
-    return this.triageAgent.groupMessage(parse(GroupMessageSchema, body));
+    const m = parse(GroupMessageSchema, body);
+    const brandId = await this.triageAgent.brandOf(m);
+    return brandId ? brandContext.run({ brandId }, () => this.triageAgent.groupMessage(m)) : this.triageAgent.groupMessage(m);
   }
 }

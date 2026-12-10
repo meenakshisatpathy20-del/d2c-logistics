@@ -14,6 +14,8 @@ import { ScorecardsService } from '../couriers/scorecards.service.js';
 import { WatchdogService } from './watchdog.service.js';
 import { InboundService } from '../inbound/inbound.service.js';
 import { ReturnsService } from '../returns/returns.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { brandContext } from '../common/brand-context.js';
 
 /**
  * Heartbeat of the job loop, read by /api/health. If the loop stops (crash,
@@ -51,9 +53,11 @@ export class JobsService implements OnApplicationBootstrap {
     private readonly payments: PaymentsService,
     private readonly inbound: InboundService,
     private readonly returns: ReturnsService,
+    private readonly prisma: PrismaService,
   ) {}
 
-  private scoredAt = 0;
+  /** Last scorecard refresh, per brand. */
+  private readonly scored = new Map<string, number>();
 
   /**
    * On a free host the server sleeps when idle. Running once at start-up catches
@@ -70,7 +74,11 @@ export class JobsService implements OnApplicationBootstrap {
     const started = Date.now();
     heartbeat.lastRunAt = new Date(started);
     try {
-      await this.runOnce(new Date());
+      // Every brand on the platform gets the same rules, each on its own data.
+      const now = new Date();
+      for (const b of await this.prisma.brand.findMany({ select: { id: true }, orderBy: { createdAt: 'asc' } })) {
+        await brandContext.run({ brandId: b.id }, () => this.runOnce(now));
+      }
       heartbeat.lastOkAt = new Date();
       heartbeat.lastError = null;
     } catch (e) {
@@ -90,9 +98,11 @@ export class JobsService implements OnApplicationBootstrap {
     // After the rules: alert owners of new problems, escalate overdue ones, daily messages.
     // New red flags become issue rooms first, so their owners are alerted with the room's link.
     // Scorecards every 10 minutes: the earned pickup figures feed "Recommended" at booking.
-    if (now.getTime() - this.scoredAt >= 10 * 60_000 || now.getTime() < this.scoredAt) {
+    const key = brandContext.getStore()?.brandId ?? 'home';
+    const scoredAt = this.scored.get(key) ?? 0;
+    if (now.getTime() - scoredAt >= 10 * 60_000 || now.getTime() < scoredAt) {
       await this.scorecards.refresh(now);
-      this.scoredAt = now.getTime();
+      this.scored.set(key, now.getTime());
     }
     const issues = await this.issues.run(now);
     // Many stuck parcels become one incident; approved fixes are checked against the scans.

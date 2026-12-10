@@ -47,6 +47,7 @@ export class WatchdogService {
       outForDelivery: await this.outForDelivery(brandId, now),
       delayed: await this.delayed(brandId, now),
       returns: await this.returnStuck(brandId, now),
+      rtoUnchecked: await this.rtoUnchecked(brandId, now),
       attempts: await this.attempts(brandId, now),
     };
     if (Object.values(counts).some(Boolean)) this.log.log(counts);
@@ -234,6 +235,30 @@ export class WatchdogService {
       });
     }
     await this.settle(brandId, 'RETURN_STUCK', list.map((s) => s.id), now, async () => 'Return received at warehouse');
+    return list.length;
+  }
+
+  /**
+   * The courier says a return reached us, but nobody at the warehouse has
+   * checked it in after 2 days: find it, or claim it from the courier as lost.
+   */
+  private async rtoUnchecked(brandId: string, now: Date) {
+    const list = await this.prisma.shipment.findMany({
+      where: { brandId, status: 'RTO_DELIVERED', rtoReceivedAt: null, events: { some: { status: 'RTO_DELIVERED', occurredAt: { lt: new Date(now.getTime() - 2 * DAY) } } } },
+      include: { order: true, courier: true },
+    });
+    for (const s of list) {
+      await this.raise(brandId, now, {
+        shipmentId: s.id,
+        type: 'RTO_NOT_RECEIVED',
+        severity: 'CRITICAL',
+        title: 'Courier says returned, not checked in at our warehouse',
+        message: `${s.courier.name} · ${s.awb} · ${fmtInr(Number(s.order.orderValue))} of stock. Check it in (Returns → Returned parcels), or claim it from the courier as lost.`,
+        action: 'Check it in at the warehouse, or claim it from the courier',
+        dueAt: new Date(now.getTime() + 24 * HOUR),
+      });
+    }
+    await this.settle(brandId, 'RTO_NOT_RECEIVED', list.map((s) => s.id), now, async () => 'Checked in at the warehouse');
     return list.length;
   }
 

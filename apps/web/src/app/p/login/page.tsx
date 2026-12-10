@@ -59,7 +59,7 @@ export default function PartnerLoginPage() {
 
       {step?.demoCode ? (
         <div className="mt-6 rounded-xl border border-dashed border-brand-amber bg-brand-amber-soft px-4 py-3 text-[14px] text-[#b54708]">
-          <span className="font-semibold">Demo mode:</span> SMS is not connected yet, so your code is{" "}
+          <span className="font-semibold">Demo mode:</span> SMS codes are not switched on yet, so your code is{" "}
           <span className="font-mono text-[16px] font-bold tracking-widest">{step.demoCode}</span>
         </div>
       ) : null}

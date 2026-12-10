@@ -25,8 +25,8 @@ type Send = {
   now: Date;
 };
 
-/** Links in SMS and email must be full addresses; Render sets RENDER_EXTERNAL_URL itself. */
-export const fullLink = (path: string) => `${(process.env.PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL ?? '').replace(/\/$/, '')}${path}`;
+/** Links in SMS and email must be full addresses: set PUBLIC_URL to the site address. */
+export const fullLink = (path: string) => `${(process.env.PUBLIC_URL ?? '').replace(/\/$/, '')}${path}`;
 
 /** SMS stays plain text: no emoji (they double the SMS cost and read as spam). */
 const plain = (t: string) => t.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, '').trim();

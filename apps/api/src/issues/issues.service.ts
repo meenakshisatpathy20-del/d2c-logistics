@@ -6,6 +6,7 @@ import { closedReason, hoursLabel, istHour, slotFits, slotLabel } from '../commo
 import { DEMO_COURIERS } from '../couriers/demo/profiles.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PickupsService } from '../pickups/pickups.service.js';
+import { BillingService } from '../billing/billing.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   contactRoleFor,
@@ -126,6 +127,7 @@ export class IssuesService {
     private readonly brands: BrandService,
     private readonly alerts: AlertsService,
     private readonly pickups: PickupsService,
+    private readonly billing: BillingService,
   ) {}
 
   // ---------- People on each side ----------
@@ -691,6 +693,7 @@ export class IssuesService {
           // actedAt = resolvedAt marks a hand-closed issue, so the rules do not reopen it for the same status.
           data: { resolvedAt: now, actedAt: now, outcome: a.outcome, faultParty: a.faultParty, note: `${a.outcome}${a.note ? `: ${a.note}` : ''} · ${actor.name}` },
         });
+        if (f.type === 'WEIGHT_DISPUTE' && f.shipmentId && ['Dispute won', 'Charge reversed'].includes(a.outcome)) await this.billing.creditWeight(f.shipmentId, now);
         await this.event(id, { ...me, kind: 'RESOLVED', body: `Solved: ${a.outcome}. At fault: ${a.faultParty === 'NONE' ? 'nobody' : PARTY_LABEL[a.faultParty].toLowerCase()}.${a.note ? ` ${a.note}` : ''}` });
         break;
       }

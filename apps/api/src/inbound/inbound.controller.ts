@@ -1,9 +1,11 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { Public } from '../auth/public.decorator.js';
 import { Roles, SHIPPERS } from '../auth/roles.decorator.js';
 import { InboundOrderSchema, InboundService, PushScanSchema } from './inbound.service.js';
+import { BrandService } from '../common/brand.service.js';
+import { brandContext } from '../common/brand-context.js';
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body);
@@ -16,13 +18,24 @@ const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.l
 /** Orders from the store and scans from couriers, as they happen. Every hook is off until its secret is set. */
 @Controller()
 export class InboundController {
-  constructor(private readonly inbound: InboundService) {}
+  constructor(
+    private readonly inbound: InboundService,
+    private readonly brands: BrandService,
+  ) {}
 
   /** Any store or OMS: our order shape, with the X-Order-Token header (ORDER_WEBHOOK_TOKEN). */
   @Public()
   @Post('orders/inbound')
   @HttpCode(200)
-  order(@Body() body: unknown, @Headers('x-order-token') token?: string) {
+  async order(@Body() body: unknown, @Headers('x-order-token') token?: string, @Headers('x-brand') brand?: string) {
+    // Another brand on the platform names itself (X-Brand: its short name) and signs with its own token.
+    if (brand) {
+      const slug = brand.trim().toLowerCase();
+      if (!/^[a-z0-9-]{2,40}$/.test(slug) || !same(token, process.env[`ORDER_WEBHOOK_TOKEN_${slug.toUpperCase().replace(/-/g, '_')}`])) throw new UnauthorizedException();
+      const brandId = await this.brands.bySlug(slug);
+      if (!brandId) throw new UnauthorizedException();
+      return brandContext.run({ brandId }, () => this.inbound.receive(parse(InboundOrderSchema, body)));
+    }
     if (!same(token, process.env.ORDER_WEBHOOK_TOKEN)) throw new UnauthorizedException();
     return this.inbound.receive(parse(InboundOrderSchema, body));
   }
@@ -31,11 +44,17 @@ export class InboundController {
   @Public()
   @Post('orders/shopify')
   @HttpCode(200)
-  shopify(@Body() body: unknown, @Req() req: { rawBody?: Buffer }, @Headers('x-shopify-hmac-sha256') sig?: string) {
-    const secret = process.env.SHOPIFY_WEBHOOK_SECRET;
+  async shopify(@Body() body: unknown, @Req() req: { rawBody?: Buffer }, @Headers('x-shopify-hmac-sha256') sig?: string, @Query('brand') brand?: string) {
+    // Another brand's store: /api/orders/shopify?brand=<short name>, signed with its own SHOPIFY_WEBHOOK_SECRET_<SHORTNAME>.
+    const slug = brand?.trim().toLowerCase();
+    if (slug && !/^[a-z0-9-]{2,40}$/.test(slug)) throw new UnauthorizedException();
+    const secret = slug ? process.env[`SHOPIFY_WEBHOOK_SECRET_${slug.toUpperCase().replace(/-/g, '_')}`] : process.env.SHOPIFY_WEBHOOK_SECRET;
     if (!secret || !req.rawBody) throw new UnauthorizedException();
     if (!same(sig, createHmac('sha256', secret).update(req.rawBody).digest('base64'))) throw new UnauthorizedException();
-    return this.inbound.receive(this.inbound.fromShopify(body));
+    if (!slug) return this.inbound.receive(this.inbound.fromShopify(body));
+    const brandId = await this.brands.bySlug(slug);
+    if (!brandId) throw new UnauthorizedException();
+    return brandContext.run({ brandId }, () => this.inbound.receive(this.inbound.fromShopify(body)));
   }
 
   /** Switch-over: orders already booked on Velocity/Shiprocket, never to be booked again here. */
@@ -52,11 +71,12 @@ export class InboundController {
     return this.inbound.bookedElsewhere();
   }
 
-  /** One click: book a received order with its saved details and the recommended courier. */
+  /** One click: book a received order with its saved details, on the recommended courier or the one chosen. */
   @Roles(...SHIPPERS)
   @Post('orders/:id/book')
-  book(@Param('id') id: string) {
-    return this.inbound.book(id);
+  book(@Param('id') id: string, @Body() body?: { courierCode?: unknown }) {
+    const courierCode = typeof body?.courierCode === 'string' && /^[A-Za-z0-9_]{2,30}$/.test(body.courierCode) ? body.courierCode.toUpperCase() : undefined;
+    return this.inbound.book(id, new Date(), courierCode);
   }
 
   /**

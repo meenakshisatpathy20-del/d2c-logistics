@@ -127,7 +127,7 @@ function SignIn() {
 
       {step?.demoCode ? (
         <div className="mt-5 rounded-xl border border-dashed border-brand-amber bg-brand-amber-soft px-4 py-3 text-[13px] text-[#b54708]">
-          <span className="font-semibold">Demo mode:</span> email delivery is not connected yet, so your code is{" "}
+          <span className="font-semibold">Demo mode:</span> sign-in codes are not sent by SMS yet, so your code is{" "}
           <span className="font-mono text-[15px] font-bold tracking-widest">{step.demoCode}</span>
         </div>
       ) : null}

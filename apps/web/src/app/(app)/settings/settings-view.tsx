@@ -6,10 +6,11 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import {
+  type BilledBrand,
+  getBilledBrands,
+  payBrandCod,
+  rechargeBrand,
   getGoLive,
-  getBookedElsewhere,
-  importBookedElsewhere,
-  type SwitchOver,
   type GoLive,
   type CourierContactRow,
   getCourierContacts,
@@ -30,6 +31,9 @@ import {
   updateTeamMember,
   updateWarehouse,
   type WarehouseFull,
+  addBrand,
+  getBrands,
+  type PlatformBrand,
 } from "@/lib/api";
 
 const ROLE: Record<string, string> = { ADMIN: "Admin", OPS: "Operations", SUPPORT: "Support", FINANCE: "Finance", WAREHOUSE: "Warehouse", VENDOR: "Vendor", COURIER: "Courier" };
@@ -71,7 +75,7 @@ export function SettingsView() {
       ) : null}
 
       {isAdmin ? <GoLiveCard /> : null}
-      {canManage ? <SwitchOverCard /> : null}
+      {isAdmin ? <BrandsCard /> : null}
 
       <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">
         <TeamCard team={team} isAdmin={isAdmin} meId={me?.id} onChanged={load} />
@@ -123,65 +127,6 @@ function GoLiveCard() {
 
 // ---------- Switch-over ----------
 
-/** While Velocity/Shiprocket still runs: their booked orders are never booked again here. */
-function SwitchOverCard() {
-  const [csv, setCsv] = useState("");
-  const [platform, setPlatform] = useState("Velocity");
-  const [counts, setCounts] = useState<{ platform: string; orders: number }[]>([]);
-  const [result, setResult] = useState<SwitchOver | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    getBookedElsewhere().then(setCounts, () => {});
-  }, [result]);
-  async function save() {
-    setBusy(true);
-    setError(null);
-    try {
-      setResult(await importBookedElsewhere(csv, platform));
-      setCsv("");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Card>
-      <CardTop title="Switch-over from the old platform" />
-      <div className="space-y-3 px-5 py-4 text-[13px]">
-        <p className="text-muted">
-          Paste the orders already booked on Velocity or Shiprocket (order number, AWB: one per line, straight from their export). They are never booked again
-          here, even if the store sends them again.
-          {counts.length ? ` Imported so far: ${counts.map((c) => `${c.orders} on ${c.platform}`).join(", ")}.` : ""}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {["Velocity", "Shiprocket"].map((p) => (
-            <button key={p} onClick={() => setPlatform(p)} className={clsx("rounded-full border px-3 py-1 text-xs font-medium", platform === p ? "border-brand-blue bg-brand-blue text-white" : "border-line text-ink")}>
-              {p}
-            </button>
-          ))}
-        </div>
-        <textarea value={csv} onChange={(e) => setCsv(e.target.value)} rows={4} placeholder={"Order ID,AWB\n1042,VEL1234567\n1043,VEL1234568"} className="w-full rounded-lg border border-line px-3 py-2 font-mono text-xs" />
-        <Button size="sm" disabled={busy || !csv.trim()} onClick={save}>
-          {busy ? "Saving…" : `Mark as booked on ${platform}`}
-        </Button>
-        {error ? <p className="rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
-        {result ? (
-          <div className="rounded-lg bg-page px-3 py-2">
-            <p className="font-medium text-ink">{result.added} new order{result.added === 1 ? "" : "s"} marked as booked on {result.platform}.</p>
-            {result.doubleBooked.length ? (
-              <p className="mt-1 text-flag-red">Booked on both, cancel one side: {result.doubleBooked.join("; ")}</p>
-            ) : (
-              <p className="mt-1 text-muted">No order is booked on both.</p>
-            )}
-            {result.skipped.length ? <p className="mt-1 text-muted">Skipped (not an order number): {result.skipped.slice(0, 5).join(", ")}</p> : null}
-          </div>
-        ) : null}
-      </div>
-    </Card>
-  );
-}
 
 // ---------- Team ----------
 
@@ -793,6 +738,150 @@ function CourierContactsCard({ couriers, canManage }: { couriers: CourierInfo[];
             </ul>
           </div>
         ))}
+      </div>
+    </Card>
+  );
+}
+
+/** Other brands that ship through our courier contracts. Shown to the platform team only. */
+const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+
+/** A billed brand's wallet and COD owed, with top-up and COD payout. A person records both; nothing moves money by itself. */
+function BrandMoney({ b, onDone }: { b: BilledBrand; onDone: () => void }) {
+  const [open, setOpen] = useState<"recharge" | "cod" | null>(null);
+  const [amount, setAmount] = useState("");
+  const [ref, setRef] = useState("");
+  const [method, setMethod] = useState<"BANK" | "WALLET">("BANK");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (open === "recharge") await rechargeBrand(b.id, Number(amount), ref);
+      else await payBrandCod(b.id, Number(amount), method, ref);
+      setOpen(null);
+      setAmount("");
+      setRef("");
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const needsRef = open === "recharge" || method === "BANK";
+  return (
+    <div className="mt-2 rounded-lg bg-page px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+        <span>
+          Wallet <span className={clsx("font-semibold", b.balance < 500 ? "text-flag-red" : "text-ink")}>{inr(b.balance)}</span>
+        </span>
+        <span className="text-muted">Fee {inr(b.platformFee)}/parcel · billed {inr(b.billed30d)} in 30 days (our fees {inr(b.fees30d)})</span>
+        <span>
+          COD owed <span className="font-semibold text-ink">{inr(b.cod.payable)}</span> <span className="text-muted">· still with couriers {inr(b.cod.withCourier)} · paid {inr(b.cod.paidOut)}</span>
+        </span>
+        <span className="ml-auto flex gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setOpen(open === "recharge" ? null : "recharge")}>Top up wallet</Button>
+          <Button size="sm" variant="secondary" disabled={b.cod.payable <= 0} onClick={() => setOpen(open === "cod" ? null : "cod")}>Pay COD</Button>
+        </span>
+      </div>
+      {open ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={open === "cod" ? `Up to ${inr(b.cod.payable)}` : "Amount received"} className={`${inputClass} w-40`} />
+          {open === "cod" ? (
+            <select value={method} onChange={(e) => setMethod(e.target.value as "BANK" | "WALLET")} className={`${inputClass} w-44`}>
+              <option value="BANK">Bank transfer</option>
+              <option value="WALLET">Add to their wallet</option>
+            </select>
+          ) : null}
+          {needsRef ? <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="UTR / bank reference" className={`${inputClass} w-48`} /> : null}
+          <Button size="sm" disabled={busy || !(Number(amount) > 0) || (needsRef && ref.trim().length < 4)} onClick={() => void save()}>
+            {busy ? "Saving…" : open === "recharge" ? "Record top-up" : "Record payout"}
+          </Button>
+        </div>
+      ) : null}
+      {error ? <p className="mt-2 rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
+    </div>
+  );
+}
+
+function BrandsCard() {
+  const [brands, setBrands] = useState<PlatformBrand[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [billed, setBilled] = useState<Record<string, BilledBrand>>({});
+  const [f, setF] = useState({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "", platformFee: "10" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const load = useCallback(() => {
+    getBrands().then(setBrands, () => setBrands(null));
+    getBilledBrands().then((l) => setBilled(Object.fromEntries(l.map((b) => [b.id, b]))), () => setBilled({}));
+  }, []);
+  useEffect(() => {
+    const t = setTimeout(load, 0);
+    return () => clearTimeout(t);
+  }, [load]);
+  if (!brands) return null;
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await addBrand({ ...f, platformFee: Number(f.platformFee) || 0 });
+      setDone(`${r.name} is on the platform. Their store sends orders with header ${r.orderHook.header} and the token saved as ${r.orderHook.tokenSetting} in the server settings. Their admin signs in and adds warehouses and team in Settings.`);
+      setF({ name: "", slug: "", adminName: "", adminEmail: "", adminPhone: "", adminPassword: "", platformFee: "10" });
+      setAdding(false);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const field = (k: keyof typeof f, label: string, type = "text") => (
+    <Field label={label}>
+      <input type={type} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} className={inputClass} />
+    </Field>
+  );
+  return (
+    <Card>
+      <CardTop title={`Brands on the platform · ${brands.length}`} action={<Button size="sm" variant="secondary" onClick={() => setAdding((v) => !v)}><Plus size={14} /> Add brand</Button>} />
+      <div className="space-y-3 px-5 py-4 text-[13px]">
+        <p className="text-muted">
+          Each brand books on our courier contracts and sees only its own orders, parcels, money and issues. A brand prepays a wallet; every parcel takes courier freight plus our fee
+          from it, a cancelled booking puts it back, and booking stops when the balance runs out. COD the couriers pay us is owed to the brand until we pay it out.
+        </p>
+        {adding ? (
+          <div className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
+            {field("name", "Brand name")}
+            {field("slug", "Short name (e.g. glowbox)")}
+            {field("adminName", "Their admin's name")}
+            {field("adminEmail", "Admin email", "email")}
+            {field("adminPhone", "Admin mobile")}
+            {field("adminPassword", "First password", "password")}
+            {field("platformFee", "Our fee per parcel (₹, on top of courier freight)", "number")}
+            <div className="sm:col-span-2">
+              <Button size="sm" disabled={busy || !f.name || !f.slug || !f.adminEmail || !STRONG(f.adminPassword)} onClick={() => void save()}>
+                {busy ? "Adding…" : "Add brand"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {error ? <p className="rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
+        {done ? <p className="rounded-lg bg-page px-3 py-2 text-ink">{done}</p> : null}
+        <ul className="divide-y divide-line">
+          {brands.map((b) => (
+            <li key={b.id} className="py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-ink">{b.name} <span className="text-muted">({b.slug})</span></span>
+                <span className="text-muted">
+                  {b.shipments30d} parcels in 30 days · {b.warehouses} warehouse{b.warehouses === 1 ? "" : "s"} · {b.openIssues} open issue{b.openIssues === 1 ? "" : "s"}
+                </span>
+              </div>
+              {billed[b.id] ? <BrandMoney b={billed[b.id]} onDone={load} /> : null}
+            </li>
+          ))}
+        </ul>
       </div>
     </Card>
   );

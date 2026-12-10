@@ -96,7 +96,7 @@ export function read(body: string, now: Date): Reading {
   const amount = amountIn(body);
   const promiseAt = parseWhen(t, now);
 
-  if (amount !== null && /\b(credit|refund|adjust|owe|payment|deduct|invoice|remit|cod amount|settle)/.test(t)) {
+  if ((amount !== null && /\b(credit|refund|adjust|owe|payment|deduct|invoice|remit|cod amount|settle)/.test(t)) || /\b(cod )?remittance\b|\bcod (payment|amount|money)\b|\b(been|is|was|will be) adjusted\b|\bcredit note\b|\b(finance|accounts) team\b/.test(t)) {
     return { kind: 'MONEY', type: /remit|cod/.test(t) ? 'COD_REMITTANCE_LATE' : 'CREDIT_NOTE_PENDING', promiseAt, amount, refs };
   }
   if (/\b(on hold|business .*hold|blocked|not booking|stop(ped)? booking|no new (pickups|bookings))\b/.test(t)) {
@@ -109,7 +109,7 @@ export function read(body: string, now: Date): Reading {
   if (/^(done|ok done)\b|\b(picked up|pickup done|pickup (is )?completed|has been picked|delivered successfully|ho gaya|hogaya|has been delivered|marked rto|rto (is )?initiated)\b/.test(t) && !/\?|\bnot\b|\bnahi\b/.test(t)) {
     return { kind: 'DONE', type, promiseAt: null, amount, refs };
   }
-  if (promiseAt || /\b(aligned|will be (picked|delivered|done|updated|marked)|will (do|update|check|pick)|by eod|getting it (done|update)|update (you )?soon|shall|kar denge|ho jayega)\b/.test(t)) {
+  if (promiseAt || /\b(let me arrange|will arrange|arranging|aligned|will be (picked|delivered|done|updated|marked)|will (do|update|check|pick)|by eod|getting it (done|update)|update (you )?soon|shall|kar denge|ho jayega)\b/.test(t)) {
     return { kind: 'PROMISE', type, promiseAt, amount, refs };
   }
   if (/\?|\b(kindly|please|pls|plz|update|status|what is|when will|why|share|confirm|revert|escalate|reminder|follow ?up|still not|not yet|pending)\b/.test(t)) {

@@ -6,6 +6,7 @@ import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slot
 import { BookingError, CouriersService, RELIABLE_PICKUP_PCT } from '../couriers/couriers.service.js';
 import { sameOrder } from '../common/order-number.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { BillingService } from '../billing/billing.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookOrder, BulkBook } from './booking.schema.js';
 import { initials, laneFor } from './lanes.js';
@@ -23,6 +24,7 @@ export class ShipmentsService {
     private readonly brands: BrandService,
     private readonly ledger: PaymentLedgerService,
     private readonly alerts: AlertsService,
+    private readonly billing: BillingService,
   ) {}
 
   /**
@@ -82,6 +84,8 @@ export class ShipmentsService {
     if (!quote) throw new BadRequestException(`Unknown courier ${input.courierCode}`);
     if (quote.switchedOff) throw new BadRequestException(`${quote.courierName} is switched off by our team right now. Pick another courier.`);
     if (!quote.serviceable) throw new BadRequestException(`${quote.courierName} does not deliver to pin code ${input.pincode}`);
+    // A brand on a prepaid wallet books only with money for the parcel in it.
+    await this.billing.canBook(brandId, quote.total);
 
     const requested = input.slot ? slotWindow(now, input.slot.day, input.slot.startHour) : nextBookableSlot(now);
     if (input.slot) {
@@ -232,6 +236,7 @@ export class ShipmentsService {
           events: { create: { status: 'BOOKED', location: warehouse.city, remark: `Booked with ${picked.courierName}`, occurredAt: now } },
         },
       });
+      await this.billing.chargeShipment(tx, brandId, { id: created.id, awb: booked.awb, chargedAmount: Number(booked.chargedAmount) }, picked.courierName, now);
       await tx.auditLog.create({
         data: {
           brandId,

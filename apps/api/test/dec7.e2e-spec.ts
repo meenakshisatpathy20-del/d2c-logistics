@@ -135,6 +135,18 @@ describe('Gaps closed: address check, weight disputes, customer returns (e2e)', 
     expect(await prisma.notification.count({ where: { kind: 'CUSTOMER_RETURN_APPROVED', to: '+91 9812300004' } })).toBe(1);
     expect((await c.view()).return).toMatchObject({ status: 'PICKUP_BOOKED', reverseAwb: a.body.reverseAwb });
 
+    // The courier pushes the return pickup scan: the return moves at once and the delivered parcel is untouched.
+    const fwd = await prisma.shipment.findFirstOrThrow({ where: { orderId: r.body.orderId } });
+    process.env[`COURIER_WEBHOOK_TOKEN_${a.body.courierCode}`] = 'courier-token-test-1234';
+    const pushed = await request(app.getHttpServer())
+      .post(`/api/couriers/${a.body.courierCode}/webhook`)
+      .set('x-courier-token', 'courier-token-test-1234')
+      .send({ scans: [{ awb: a.body.reverseAwb, status: 'Picked Up', at: new Date().toISOString() }] })
+      .expect(200);
+    expect(pushed.body.returnPickups).toBe(1);
+    expect((await c.view()).return).toMatchObject({ status: 'PICKED_UP' });
+    expect((await prisma.shipment.findUniqueOrThrow({ where: { id: fwd.id } })).status).toBe(fwd.status);
+
     await founder.post(`/api/returns/${row.id}/received`).send({ condition: 'OK' }).expect(200);
     const due = await prisma.redFlag.findFirstOrThrow({ where: { type: 'REFUND_DUE', orderId: r.body.orderId } });
     expect(due.title).toBe(`Refund ₹999 for the return of #${run}-R`);

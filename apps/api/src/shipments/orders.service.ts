@@ -5,6 +5,7 @@ import { BrandService } from '../common/brand.service.js';
 import { riskLevel, rtoRisk } from '../common/rto-risk.js';
 import { slotLabel } from '../common/ist.js';
 import { CouriersService } from '../couriers/couriers.service.js';
+import { BillingService } from '../billing/billing.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { laneFor } from './lanes.js';
 
@@ -84,6 +85,7 @@ export class OrdersService {
     private readonly prisma: PrismaService,
     private readonly brands: BrandService,
     private readonly couriers: CouriersService,
+    private readonly billing: BillingService,
   ) {}
 
   /** The Orders screen: one page of a tab, with search, filters and every tab's count. */
@@ -337,6 +339,7 @@ export class OrdersService {
           },
         });
         if (s.pickupId) await tx.pickup.update({ where: { id: s.pickupId }, data: { parcelCount: { decrement: 1 } } });
+        await this.billing.refundShipment(tx, brandId, s, now);
         await tx.redFlag.updateMany({ where: { shipmentId: s.id, resolvedAt: null }, data: { resolvedAt: now, note: 'Shipment cancelled' } });
       }
       await tx.order.update({

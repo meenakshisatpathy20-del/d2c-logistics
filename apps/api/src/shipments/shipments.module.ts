@@ -9,11 +9,14 @@ import { OrdersService } from './orders.service.js';
 import { ShipmentsController } from './shipments.controller.js';
 import { ShipmentsService } from './shipments.service.js';
 import { WeightService } from './weight.service.js';
+import { BillingController } from '../billing/billing.controller.js';
+import { BillingService } from '../billing/billing.service.js';
+import { RtoService } from './rto.service.js';
 
 @Module({
   imports: [CouriersModule, AlertsModule],
-  controllers: [ShipmentsController],
-  providers: [WeightService, ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
-  exports: [ShipmentsService, BrandService, DocumentsService, OrdersService, PaymentLedgerService],
+  controllers: [ShipmentsController, BillingController],
+  providers: [RtoService, BillingService, WeightService, ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
+  exports: [BillingService, ShipmentsService, BrandService, DocumentsService, OrdersService, PaymentLedgerService],
 })
 export class ShipmentsModule {}

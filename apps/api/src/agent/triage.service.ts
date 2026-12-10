@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AGENT_NAME } from './agent.service.js';
 import { llmTriage } from './llm.js';
 import { RoomService } from './room.service.js';
-import { type ChatLine, cleanName, looksLikeAwb, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
+import { type ChatLine, chatRefs, cleanName, looksLikeAwb, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
 import { timeLabel } from './when.js';
 
 const HOUR = 3600_000;
@@ -71,6 +71,22 @@ export class TriageService {
     return this.process(brandId, lines.map((l) => ({ ...l, party: who(l.sender) })), courier, source, actor, now);
   }
 
+  /**
+   * The courier groups are shared by every brand on the platform: a message
+   * about another brand's parcel is filed with that brand. Null: our own brand.
+   */
+  async brandOf(m: z.infer<typeof GroupMessageSchema>): Promise<string | null> {
+    const refs = chatRefs(m.text ?? '');
+    if (!refs.length) return null;
+    const where = m.courierCode ? { courierCode: m.courierCode } : {};
+    const owners = [
+      ...(await this.prisma.shipment.findMany({ where: { ...where, awb: { in: refs } }, select: { brandId: true } })),
+      ...(await this.prisma.returnRequest.findMany({ where: { ...where, reverseAwb: { in: refs } }, select: { brandId: true } })),
+    ].map((x) => x.brandId);
+    const distinct = [...new Set(owners)];
+    return distinct.length === 1 ? distinct[0] : null;
+  }
+
   /** One live message from the WhatsApp (or Telegram) bridge. */
   async groupMessage(m: z.infer<typeof GroupMessageSchema>, now = new Date(), source: 'WEBHOOK' | 'PANEL' = 'WEBHOOK') {
     const brandId = await this.brands.currentBrandId();
@@ -92,9 +108,11 @@ export class TriageService {
    * courier's group is taken to be the courier's side.
    */
   private async people(brandId: string, courierCode: string | null, ourNames: string[]) {
+    // Our platform team runs the courier groups for every brand: its people and courier contacts count everywhere.
+    const both = [...new Set([brandId, await this.brands.homeBrandId()])];
     const [team, contacts, vendors] = await Promise.all([
-      this.prisma.user.findMany({ where: { brandId, active: true, role: { notIn: ['VENDOR', 'COURIER'] } }, select: { name: true, phone: true } }),
-      this.prisma.courierContact.findMany({ where: { brandId, active: true }, select: { name: true, phone: true } }),
+      this.prisma.user.findMany({ where: { brandId: { in: both }, active: true, role: { notIn: ['VENDOR', 'COURIER'] } }, select: { name: true, phone: true } }),
+      this.prisma.courierContact.findMany({ where: { brandId: { in: both }, active: true }, select: { name: true, phone: true } }),
       this.prisma.warehouse.findMany({ where: { brandId }, select: { contactName: true, contactPhone: true, name: true } }),
     ]);
     const first = (s: string) => cleanName(s).replace(/\(.*?\)/g, '').trim().split(' ')[0]?.toLowerCase() ?? '';
@@ -264,11 +282,17 @@ export class TriageService {
 
   /** The AWBs last talked about in this courier's chat, so a later "done" or "tomorrow" knows what it is about. */
   private async lastContext(brandId: string, courierCode: string | null, before: Date) {
-    const m = await this.prisma.chatMessage.findFirst({
+    const recent = await this.prisma.chatMessage.findMany({
       where: { brandId, courierCode, sentAt: { lte: before, gte: new Date(before.getTime() - 24 * HOUR) }, NOT: { refs: { isEmpty: true } } },
       orderBy: { sentAt: 'desc' },
+      take: 20,
     });
-    return m ? { refs: m.refs, at: m.sentAt } : null;
+    // The last message about one of our parcels: a mistyped or unknown AWB is not what a later "warehouse band tha" is about.
+    const ours = new Set(
+      (await this.prisma.shipment.findMany({ where: { brandId, awb: { in: [...new Set(recent.flatMap((m) => m.refs))] } }, select: { awb: true } })).map((x) => x.awb),
+    );
+    const m = recent.find((x) => x.refs.some((r) => ours.has(r)));
+    return m ? { refs: m.refs.filter((r) => ours.has(r)), at: m.sentAt } : null;
   }
 
   /** Files a message on the parcel's case: the open one if there is one, else a new one. */
