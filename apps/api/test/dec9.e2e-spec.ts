@@ -89,7 +89,28 @@ describe('WhatsApp courier group: the agents answer each real pain point correct
     expect(await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'AWB 99887766554433 status please')).toContain('is not one of our parcels');
     // No case is left open in Issues for a parcel that is not ours.
     expect(await prisma.redFlag.count({ where: { title: { contains: '99887766554433' }, resolvedAt: null } })).toBe(0);
+    // A later excuse with no AWB is not filed on that unknown number.
+    await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'pickup attempted, warehouse band tha');
+    expect(await prisma.redFlag.count({ where: { title: { contains: '99887766554433' }, resolvedAt: null } })).toBe(0);
     await founder.post('/api/switch-over/booked-elsewhere').send({ csv: `Order ID,AWB\n${run}-VEL,376023685631\n`, platform: 'Velocity' }).expect(201);
     expect(await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'AWB 376023685631 pickup pending?')).toContain('booked on Velocity');
+  });
+
+  it('a paid order still waiting for the customer to confirm the address is not booked by the payment alone', async () => {
+    const n = `${run}-ADR`;
+    const guard = process.env.PAYMENT_GUARD;
+    process.env.PAYMENT_GUARD = 'enforce';
+    const r = await request(app.getHttpServer())
+      .post('/api/orders/inbound')
+      .set('x-order-token', 'order-token-test-1234')
+      .send({ orderNumber: n, customerName: 'Rahul', customerPhone: '9812355002', addressLine: 'near temple', city: 'Pune', state: 'Maharashtra', pincode: '411001', paymentMode: 'PREPAID', orderValue: 1299, warehouseCode: 'WHFQFV', items: [{ name: 'Kurti', qty: 1, price: 1299 }] })
+      .expect(200);
+    expect(r.body.result).toContain('confirm the address');
+    // Someone tries to ship it before the money is in: refused, held for payment.
+    await founder.post(`/api/orders/${r.body.orderId}/book`).send({}).expect(400);
+    const imp = await founder.post('/api/payments/import').send({ csv: `Order ID,UTR,Amount,Status,Paid To,Refunded\n${n},pay_${run}ADR,1299,captured,,0` }).expect(200);
+    expect(imp.body.outcomes[0].did).toContain('once the customer confirms the address');
+    expect(await prisma.shipment.count({ where: { order: { orderNumber: n } } })).toBe(0);
+    process.env.PAYMENT_GUARD = guard;
   });
 });

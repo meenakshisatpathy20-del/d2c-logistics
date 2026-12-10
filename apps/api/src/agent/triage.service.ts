@@ -282,11 +282,17 @@ export class TriageService {
 
   /** The AWBs last talked about in this courier's chat, so a later "done" or "tomorrow" knows what it is about. */
   private async lastContext(brandId: string, courierCode: string | null, before: Date) {
-    const m = await this.prisma.chatMessage.findFirst({
+    const recent = await this.prisma.chatMessage.findMany({
       where: { brandId, courierCode, sentAt: { lte: before, gte: new Date(before.getTime() - 24 * HOUR) }, NOT: { refs: { isEmpty: true } } },
       orderBy: { sentAt: 'desc' },
+      take: 20,
     });
-    return m ? { refs: m.refs, at: m.sentAt } : null;
+    // The last message about one of our parcels: a mistyped or unknown AWB is not what a later "warehouse band tha" is about.
+    const ours = new Set(
+      (await this.prisma.shipment.findMany({ where: { brandId, awb: { in: [...new Set(recent.flatMap((m) => m.refs))] } }, select: { awb: true } })).map((x) => x.awb),
+    );
+    const m = recent.find((x) => x.refs.some((r) => ours.has(r)));
+    return m ? { refs: m.refs.filter((r) => ours.has(r)), at: m.sentAt } : null;
   }
 
   /** Files a message on the parcel's case: the open one if there is one, else a new one. */

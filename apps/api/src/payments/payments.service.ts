@@ -228,6 +228,9 @@ export class PaymentsService {
     if (r.status === 'VERIFIED' || r.status === 'NOT_NEEDED') {
       const closed = await this.ledger.settle(brandId, o.id, r, now);
       if (!s && o.status === 'NEW' && guardOn() && (was === 'PENDING' || was === 'MISMATCH' || was === 'REFUNDED')) {
+        // Still waiting for the customer to confirm the address: the money alone does not ship it.
+        const waiting = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE'] }, resolvedAt: null } });
+        if (waiting) return { orderNumber, status: r.status, did: 'Paid; books once the customer confirms the address', reason: r.reason };
         // It was held only for the money: book it now, nobody has to remember.
         try {
           const b = await this.shipments.book(this.bookingFor(o), now);
