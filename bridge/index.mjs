@@ -39,7 +39,13 @@ const log = pino({ level: 'warn' });
 const groups = new Map(); // courierCode -> group jid
 const names = new Map(); // group jid -> courierCode
 
-const courierOf = (subject) => COURIERS.find(([, re]) => re.test(subject ?? ''))?.[0] ?? null;
+// ONLY_GROUPS_WITH=DEMO: only groups whose name also has this word are used (e.g. "DEMO D2C × Xpressbees"),
+// so a personal number's real courier groups are never read or written to.
+const ONLY = (process.env.ONLY_GROUPS_WITH ?? '').trim().toLowerCase();
+const courierOf = (subject) => {
+  if (ONLY && !(subject ?? '').toLowerCase().includes(ONLY)) return null;
+  return COURIERS.find(([, re]) => re.test(subject ?? ''))?.[0] ?? null;
+};
 
 async function api(path, init = {}) {
   const res = await fetch(`${URL_BASE}${path}`, { ...init, headers: { 'content-type': 'application/json', 'x-agent-token': TOKEN, ...(init.headers ?? {}) } });
@@ -72,7 +78,7 @@ async function start() {
           names.set(g.id, code);
         }
       }
-      console.log(`Linked. Courier groups: ${[...groups.keys()].join(', ') || 'none (name a group after its courier, e.g. "D2C × Xpressbees")'}`);
+      console.log(`Linked. Courier groups: ${[...groups.keys()].join(', ') || 'none (name a group after its courier, e.g. "D2C × Xpressbees")'}${ONLY ? ` (only groups with "${ONLY}" in the name)` : ''}`);
     }
     if (connection === 'close') {
       const loggedOut = lastDisconnect?.error?.output?.statusCode === DisconnectReason.loggedOut;
