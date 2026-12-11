@@ -105,6 +105,33 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     expect(inc.status).toBe('ESCALATED');
     expect(inc.result).toMatch(/still not scanned/);
   });
+  it('a problem the platform finds itself is chased in the courier group with nobody typing', async () => {
+    const s = await booked('AUTO');
+    // A weekday at 11 am IST, inside the hours couriers are chased.
+    const at = new Date();
+    at.setUTCHours(5, 30, 0, 0);
+    while ([0].includes(new Date(at.getTime() + 5.5 * HOUR).getUTCDay())) at.setTime(at.getTime() + 24 * HOUR);
+    const flag = await prisma.redFlag.create({ data: { brandId: s.brandId, shipmentId: s.id, type: 'NO_SCAN_48H', severity: 'CRITICAL', title: `No scan for 2 days on ${s.awb}`, message: 'Last scan at the hub 48 h ago.', createdAt: at } });
+    const { IssuesService } = await import('./../src/issues/issues.service.js');
+    const { RoomService } = await import('./../src/agent/room.service.js');
+    await app.get(IssuesService).run(at);
+    await prisma.issueEvent.updateMany({ where: { flagId: flag.id }, data: { createdAt: new Date() } });
+    expect(await app.get(RoomService).clockTick(new Date())).toBeGreaterThan(0);
+    const feed = (await founder.get('/api/room/XPRESSBEES').expect(200)).body;
+    const ask = feed.messages.find((m: { flagId: string | null; agent: string }) => m.flagId === flag.id && m.agent === 'CHASER');
+    expect(ask.toGroup).toBe(true);
+    expect(ask.body).toMatch(/executive's name and a time/);
+    expect(ask.refs).toContain(s.awb);
+    // Said once, not again on the next tick.
+    await app.get(RoomService).clockTick(new Date());
+    const again = (await founder.get('/api/room/XPRESSBEES').expect(200)).body.messages.filter((m: { flagId: string | null; agent: string }) => m.flagId === flag.id && m.agent === 'CHASER');
+    expect(again).toHaveLength(1);
+    // The courier answers in the group and it lands on the same case.
+    await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Ravi N.', text: `${s.awb} kal 11 baje tak deliver ho jayega` }).expect(200);
+    const after = await prisma.redFlag.findUniqueOrThrow({ where: { id: flag.id } });
+    expect(after.promiseAt).toBeTruthy();
+  });
+
   it('one click plays a demo chat through the real agents', async () => {
     const r = await founder.post('/api/room/demo-chat').expect(200);
     expect(r.body.awb).toBeTruthy();
