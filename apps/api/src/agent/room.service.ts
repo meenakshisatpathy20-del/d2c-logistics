@@ -336,7 +336,7 @@ export class RoomService {
       const awb = f.shipment?.awb;
       const text =
         e.kind === 'ASK'
-          ? `${who}, ${f.title}${awb && !f.title.includes(awb) ? ` (AWB ${awb})` : ''}. ${f.message} Please reply here with the executive's name and a time.`
+          ? `${who}, ${f.title}${awb && !f.title.includes(awb) ? ` (AWB ${awb})` : ''}. ${f.message.trim()}${/[.!?]$/.test(f.message.trim()) ? '' : '.'} Please reply here with the executive's name and a time.`
           : e.kind === 'REMINDER'
             ? `${who}, reminder: “${f.title}”. Please reply with the executive's name and a time.`
             : e.kind === 'PROMISE_BROKEN'
