@@ -306,27 +306,48 @@ export class RoomService {
 
   // ---------- The Watch clock speaks in the room ----------
 
-  /** Reminders, missed promises and escalations on cases that came from a courier group are said in that group too. */
+  /**
+   * The courier groups run themselves: when the platform finds a problem waiting on a
+   * courier (a stuck parcel, a missed pickup), Chaser asks in that courier's group at once,
+   * and the watch clock's reminders, missed promises and escalations follow in the same
+   * group. Nobody on our team has to type the chasing by hand.
+   */
   async clockTick(now = new Date()) {
     const brandId = await this.brands.currentBrandId();
     const events = await this.prisma.issueEvent.findMany({
-      where: { flag: { brandId, resolvedAt: null }, kind: { in: ['REMINDER', 'PROMISE_BROKEN', 'ESCALATED'] }, createdAt: { gte: new Date(now.getTime() - 6 * HOUR) } },
-      include: { flag: { include: { courierContact: true } } },
+      where: {
+        flag: { brandId, resolvedAt: null },
+        createdAt: { gte: new Date(now.getTime() - 6 * HOUR) },
+        OR: [{ kind: { in: ['REMINDER', 'PROMISE_BROKEN', 'ESCALATED'] } }, { kind: 'ASK', actorParty: 'SYSTEM' }],
+      },
+      include: { flag: { include: { courierContact: true, shipment: { select: { awb: true, courierCode: true } }, pickup: { select: { courierCode: true } } } } },
       orderBy: { createdAt: 'asc' },
       take: 200,
     });
     let n = 0;
     for (const e of events) {
+      const f = e.flag;
       const room = await this.prisma.chatMessage.findFirst({ where: { brandId, flagIds: { has: e.flagId }, courierCode: { not: null } }, orderBy: { sentAt: 'desc' } });
-      if (!room?.courierCode) continue;
-      const who = e.flag.courierContact ? `@${first(e.flag.courierContact.name)}` : 'Team';
+      // A case the platform raised itself has no chat yet: it goes to its courier's group, if it is the courier's turn.
+      const code = room?.courierCode ?? (f.waitingOn === 'COURIER' ? (f.courierCode ?? f.shipment?.courierCode ?? f.pickup?.courierCode ?? f.courierContact?.courierCode) : null);
+      if (!code) continue;
+      if (e.kind === 'ASK' && room) continue;
+      const who = f.courierContact ? `@${first(f.courierContact.name)}` : 'Team';
+      const awb = f.shipment?.awb;
       const text =
-        e.kind === 'REMINDER'
-          ? `${who}, reminder: “${e.flag.title}”. Please reply with the executive's name and a time.`
-          : e.kind === 'PROMISE_BROKEN'
-            ? `${who}, the promised time has passed on “${e.flag.title}”. Reminders start again now.`
-            : `${e.body}`;
-      const posted = await this.post(brandId, room.courierCode, 'CLOCK', text, { toGroup: true, reason: `${e.kind === 'ESCALATED' ? 'Escalation' : e.kind === 'REMINDER' ? 'Reminder' : 'Broken promise'} from the watch clock, which checks every open case each minute.`, flagIds: [e.flagId], at: e.createdAt, key: `evt:${e.id}` });
+        e.kind === 'ASK'
+          ? `${who}, ${f.title}${awb && !f.title.includes(awb) ? ` (AWB ${awb})` : ''}. ${f.message} Please reply here with the executive's name and a time.`
+          : e.kind === 'REMINDER'
+            ? `${who}, reminder: “${f.title}”. Please reply with the executive's name and a time.`
+            : e.kind === 'PROMISE_BROKEN'
+              ? `${who}, the promised time has passed on “${f.title}”. Reminders start again now.`
+              : `${e.body}`;
+      const agent: AgentName = e.kind === 'ASK' ? 'CHASER' : 'CLOCK';
+      const reason =
+        e.kind === 'ASK'
+          ? 'The platform found this problem itself and it is the courier\'s turn, so Chaser asked in their group without waiting for anyone on our team.'
+          : `${e.kind === 'ESCALATED' ? 'Escalation' : e.kind === 'REMINDER' ? 'Reminder' : 'Broken promise'} from the watch clock, which checks every open case each minute.`;
+      const posted = await this.post(brandId, code, agent, text.replace(/\s+/g, ' ').trim(), { toGroup: true, reason, confidence: 'HIGH', flagIds: [e.flagId], refs: awb ? [awb] : [], at: e.createdAt, key: `evt:${e.id}` });
       if (posted) n++;
     }
     return n;

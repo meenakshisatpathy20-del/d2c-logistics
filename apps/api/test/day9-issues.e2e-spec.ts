@@ -175,8 +175,14 @@ describe('Day 9: issue rooms (e2e)', () => {
     expect(done.body.open).toBe(false);
     expect(done.body.faultParty).toBe('COURIER');
     await founder.post(`/api/issues/${issue.id}/act`).send({ kind: 'message', body: 'late note' }).expect(400);
-    const closed = await founder.get('/api/issues?status=closed').expect(200);
-    expect(closed.body.rows.map((r: { id: string }) => r.id)).toContain(issue.id);
+    // Other tests close issues at simulated future times, so look through every page of Closed.
+    const ids: string[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const rows = (await founder.get(`/api/issues?status=closed&page=${page}`).expect(200)).body.rows as { id: string }[];
+      ids.push(...rows.map((r) => r.id));
+      if (!rows.length || ids.includes(issue.id)) break;
+    }
+    expect(ids).toContain(issue.id);
   });
 
   it('a money issue can be raised on a courier without an order', async () => {
