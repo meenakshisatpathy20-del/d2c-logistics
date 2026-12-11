@@ -120,25 +120,22 @@ Run these in Azure Cloud Shell (portal.azure.com → the `>_` icon), which alrea
 Pick your own names; `d2clogistics` must be unique across Azure. Keep the database password private.
 
 ```bash
-RG=d2c-logistics; LOC=centralindia;  # Azure for Students allows only some regions (eastasia works); APP=d2clogistics; PG=d2clogistics-db
+# Azure for Students allows only some regions: see them with
+# az policy assignment list --query "[].parameters.listOfAllowedLocations.value" -o tsv   (eastasia works)
+RG=d2c-logistics; LOC=eastasia; APP=d2clogistics; PG=d2clogistics-db
 az group create -n $RG -l $LOC
 # A new subscription must switch on each service once (takes a few minutes):
-for ns in Microsoft.DBforPostgreSQL Microsoft.ContainerRegistry Microsoft.Web; do az provider register --namespace $ns; done
+for ns in Microsoft.DBforPostgreSQL Microsoft.Web; do az provider register --namespace $ns; done
 # 1. A new PostgreSQL database (Flexible Server, smallest size)
 az postgres flexible-server create -g $RG -n $PG -l $LOC --tier Burstable --sku-name Standard_B1ms \
   --storage-size 32 --version 16 --admin-user d2cadmin --admin-password '<a new strong password>' \
   --public-access 0.0.0.0 --yes
 az postgres flexible-server db create -g $RG -s $PG -n d2c_logistics
-# 2. Build the app image in Azure from the GitHub repository (no Docker needed on your laptop)
-az acr create -g $RG -n ${APP}acr --sku Basic --admin-enabled true
-az acr build -r ${APP}acr -t d2c-logistics:latest https://github.com/meenakshisatpathy20-del/d2c-logistics.git#claude/upbeat-hawking-thomei
-# (private repository: put a GitHub access token in the address, https://<token>@github.com/...)
+# 2. The app image is built by GitHub on every push (.github/workflows/image.yml) and published at
+#    ghcr.io/meenakshisatpathy20-del/d2c-logistics:latest (public), so Azure needs no registry of its own.
 # 3. A web app that runs the image
-az appservice plan create -g $RG -n ${APP}-plan --is-linux --sku B1
-az webapp create -g $RG -p ${APP}-plan -n $APP -i ${APP}acr.azurecr.io/d2c-logistics:latest
-az webapp config container set -g $RG -n $APP --container-image-name ${APP}acr.azurecr.io/d2c-logistics:latest \
-  --container-registry-url https://${APP}acr.azurecr.io --container-registry-user ${APP}acr \
-  --container-registry-password "$(az acr credential show -n ${APP}acr --query 'passwords[0].value' -o tsv)"
+az appservice plan create -g $RG -n ${APP}-plan -l $LOC --is-linux --sku B1
+az webapp create -g $RG -p ${APP}-plan -n $APP --container-image-name ghcr.io/meenakshisatpathy20-del/d2c-logistics:latest
 ```
 
 4. In the portal: **App Service → d2clogistics → Settings → Environment variables**, add the table above, with
@@ -146,10 +143,10 @@ az webapp config container set -g $RG -n $APP --container-image-name ${APP}acr.a
    `PORT = 8080`, `WEBSITES_PORT = 8080`, `PUBLIC_URL = https://d2clogistics.azurewebsites.net`. Save (the app restarts).
 5. **Configuration → General settings → Always on: On** (the background jobs must keep running).
 6. Open `https://d2clogistics.azurewebsites.net/api/health`: `"database":"up"` means it works. The first start
-   creates the tables and base data; it can take 2 to 3 minutes.
+   creates the tables and base data; it can take 3 to 5 minutes (set `WEBSITES_CONTAINER_START_TIME_LIMIT = 600`).
 7. For the WhatsApp bridge, set its server address to the same site address and its token to `AGENT_INBOUND_TOKEN`.
 
-To update after new code: run step 2 again, then `az webapp restart -g $RG -n $APP`.
+To update after new code: push to GitHub, wait for the `image` workflow to finish, then `az webapp restart -g $RG -n $APP`.
 
 ### Sign-in
 
