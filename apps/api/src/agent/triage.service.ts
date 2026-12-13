@@ -298,10 +298,10 @@ export class TriageService {
   /** Files a message on the parcel's case: the open one if there is one, else a new one. */
   private async fileOnShipment(brandId: string, s: Ship, type: string, l: Line, r: Reading, party: Exclude<Party, 'UNKNOWN'>, me: Actor, now: Date) {
     const pickupCase = groupOf(type) === 'PICKUPS' && s.pickupId;
-    const open = await this.prisma.redFlag.findFirst({
-      where: { brandId, resolvedAt: null, OR: [{ shipmentId: s.id }, ...(pickupCase ? [{ pickupId: s.pickupId }] : [])] },
-      orderBy: { createdAt: 'asc' },
-    });
+    // The parcel's own case first: a reply naming this AWB is about it, not another parcel on the same pickup.
+    const open =
+      (await this.prisma.redFlag.findFirst({ where: { brandId, resolvedAt: null, shipmentId: s.id }, orderBy: { createdAt: 'asc' } })) ??
+      (pickupCase ? await this.prisma.redFlag.findFirst({ where: { brandId, resolvedAt: null, pickupId: s.pickupId }, orderBy: { createdAt: 'asc' } }) : null);
     if (open) {
       await this.issues.logChat(open.id, { party, who: l.sender, body: l.body, kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
       if (r.kind === 'CLAIM' && open.pickupId) await this.issues.hoursCheck(open.id, open.pickupId, l.sentAt);

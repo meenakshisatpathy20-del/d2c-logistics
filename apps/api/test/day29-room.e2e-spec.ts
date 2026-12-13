@@ -118,18 +118,40 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     await prisma.issueEvent.updateMany({ where: { flagId: flag.id }, data: { createdAt: new Date() } });
     expect(await app.get(RoomService).clockTick(new Date())).toBeGreaterThan(0);
     const feed = (await founder.get('/api/room/XPRESSBEES').expect(200)).body;
-    const ask = feed.messages.find((m: { flagId: string | null; agent: string }) => m.flagId === flag.id && m.agent === 'CHASER');
+    type M = { flagIds: string[]; agent: string; toGroup: boolean; body: string; refs: string[] };
+    const ask = feed.messages.find((m: M) => m.flagIds.includes(flag.id) && m.agent === 'CHASER');
     expect(ask.toGroup).toBe(true);
     expect(ask.body).toMatch(/executive's name and a time/);
     expect(ask.refs).toContain(s.awb);
     // Said once, not again on the next tick.
     await app.get(RoomService).clockTick(new Date());
-    const again = (await founder.get('/api/room/XPRESSBEES').expect(200)).body.messages.filter((m: { flagId: string | null; agent: string }) => m.flagId === flag.id && m.agent === 'CHASER');
+    const again = (await founder.get('/api/room/XPRESSBEES').expect(200)).body.messages.filter((m: M) => m.flagIds.includes(flag.id) && m.agent === 'CHASER');
     expect(again).toHaveLength(1);
     // The courier answers in the group and it lands on the same case.
     await founder.post('/api/room/XPRESSBEES/message').send({ sender: 'Ravi N.', text: `${s.awb} kal 11 baje tak deliver ho jayega` }).expect(200);
     const after = await prisma.redFlag.findUniqueOrThrow({ where: { id: flag.id } });
     expect(after.promiseAt).toBeTruthy();
+  });
+
+  it('several problems for one courier go out as one numbered message, not a flood', async () => {
+    const a = await booked('BATCH1', 'SHADOWFAX');
+    const b = await booked('BATCH2', 'SHADOWFAX');
+    const at = new Date();
+    at.setUTCHours(5, 30, 0, 0);
+    while (new Date(at.getTime() + 5.5 * HOUR).getUTCDay() === 0) at.setTime(at.getTime() + 24 * HOUR);
+    const mk = (s: typeof a) => prisma.redFlag.create({ data: { brandId: s.brandId, shipmentId: s.id, type: 'NO_SCAN_48H', severity: 'CRITICAL', title: `No scan for 2 days on ${s.awb}`, message: 'Last scan at the hub 48 h ago.', createdAt: at } });
+    const [f1, f2] = [await mk(a), await mk(b)];
+    const { IssuesService } = await import('./../src/issues/issues.service.js');
+    const { RoomService } = await import('./../src/agent/room.service.js');
+    await app.get(IssuesService).run(at);
+    await prisma.issueEvent.updateMany({ where: { flagId: { in: [f1.id, f2.id] } }, data: { createdAt: new Date() } });
+    await app.get(RoomService).clockTick(new Date());
+    const msgs = (await founder.get('/api/room/SHADOWFAX').expect(200)).body.messages.filter((m: { flagIds: string[]; agent: string }) => m.agent === 'CHASER' && (m.flagIds.includes(f1.id) || m.flagIds.includes(f2.id)));
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].flagIds).toEqual(expect.arrayContaining([f1.id, f2.id]));
+    expect(msgs[0].body).toMatch(/problems need you: 1\. .* 2\. /);
+    expect(msgs[0].refs).toEqual(expect.arrayContaining([a.awb, b.awb]));
+    expect(msgs[0].toGroup).toBe(true);
   });
 
   it('one click plays a demo chat through the real agents', async () => {

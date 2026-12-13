@@ -324,7 +324,9 @@ export class RoomService {
       orderBy: { createdAt: 'asc' },
       take: 200,
     });
-    let n = 0;
+    // Work out, per event, which courier group it belongs to; skip what the group has already been told.
+    type Ev = (typeof events)[number];
+    const due: { e: Ev; code: string }[] = [];
     for (const e of events) {
       const f = e.flag;
       const room = await this.prisma.chatMessage.findFirst({ where: { brandId, flagIds: { has: e.flagId }, courierCode: { not: null } }, orderBy: { sentAt: 'desc' } });
@@ -332,22 +334,53 @@ export class RoomService {
       const code = room?.courierCode ?? (f.waitingOn === 'COURIER' ? (f.courierCode ?? f.shipment?.courierCode ?? f.pickup?.courierCode ?? f.courierContact?.courierCode) : null);
       if (!code) continue;
       if (e.kind === 'ASK' && room) continue;
-      const who = f.courierContact ? `@${first(f.courierContact.name)}` : 'Team';
-      const awb = f.shipment?.awb;
+      const said = await this.prisma.chatMessage.findFirst({ where: { brandId, flagIds: { has: e.flagId }, party: 'AGENT', toGroup: true, agent: { in: ['CHASER', 'CLOCK'] }, sentAt: { gte: e.createdAt } }, select: { id: true } });
+      if (said) continue;
+      due.push({ e, code });
+    }
+    // Several new problems or reminders for one courier in the same minute go out as one numbered message, not a flood.
+    const batches = new Map<string, { e: Ev; code: string }[]>();
+    for (const d of due) {
+      const k = d.e.kind === 'ASK' || d.e.kind === 'REMINDER' ? `${d.code}|${d.e.kind}` : `${d.code}|${d.e.id}`;
+      batches.set(k, [...(batches.get(k) ?? []), d]);
+    }
+    const about = (f: Ev['flag']) => `${f.title}${f.shipment?.awb && !f.title.includes(f.shipment.awb) ? ` (AWB ${f.shipment.awb})` : ''}`;
+    const sentence = (t: string) => `${t.trim()}${/[.!?]$/.test(t.trim()) ? '' : '.'}`;
+    let n = 0;
+    for (const list of batches.values()) {
+      const { e, code } = list[list.length - 1];
+      const flags = list.map((x) => x.e.flag);
+      const names = [...new Set(flags.map((f) => (f.courierContact ? `@${first(f.courierContact.name)}` : null)).filter(Boolean))];
+      const who = names.length ? names.join(' / ') : 'Team';
+      const awbs = [...new Set(flags.map((f) => f.shipment?.awb).filter((a): a is string => !!a))];
+      const items = (xs: typeof flags) => xs.slice(0, 10).map((f, i) => `${i + 1}. ${about(f)}`).join(' ') + (xs.length > 10 ? ` …and ${xs.length - 10} more.` : '');
+      const f = e.flag;
       const text =
         e.kind === 'ASK'
-          ? `${who}, ${f.title}${awb && !f.title.includes(awb) ? ` (AWB ${awb})` : ''}. ${f.message.trim()}${/[.!?]$/.test(f.message.trim()) ? '' : '.'} Please reply here with the executive's name and a time.`
+          ? list.length > 1
+            ? `${who}, ${list.length} problems need you: ${items(flags)} Please reply here with the executive's name and a time for each AWB.`
+            : `${who}, ${about(f)}. ${sentence(f.message)} Please reply here with the executive's name and a time.`
           : e.kind === 'REMINDER'
-            ? `${who}, reminder: “${f.title}”. Please reply with the executive's name and a time.`
+            ? list.length > 1
+              ? `${who}, reminder: ${list.length} cases are still waiting on you: ${items(flags)} Please reply with the executive's name and a time.`
+              : `${who}, reminder: “${f.title}”. Please reply with the executive's name and a time.`
             : e.kind === 'PROMISE_BROKEN'
               ? `${who}, the promised time has passed on “${f.title}”. Reminders start again now.`
               : `${e.body}`;
       const agent: AgentName = e.kind === 'ASK' ? 'CHASER' : 'CLOCK';
       const reason =
         e.kind === 'ASK'
-          ? 'The platform found this problem itself and it is the courier\'s turn, so Chaser asked in their group without waiting for anyone on our team.'
+          ? `The platform found ${list.length > 1 ? 'these problems' : 'this problem'} itself and it is the courier's turn, so Chaser asked in their group without waiting for anyone on our team${list.length > 1 ? ', in one message so the group is not flooded' : ''}.`
           : `${e.kind === 'ESCALATED' ? 'Escalation' : e.kind === 'REMINDER' ? 'Reminder' : 'Broken promise'} from the watch clock, which checks every open case each minute.`;
-      const posted = await this.post(brandId, code, agent, text.replace(/\s+/g, ' ').trim(), { toGroup: true, reason, confidence: 'HIGH', flagIds: [e.flagId], refs: awb ? [awb] : [], at: e.createdAt, key: `evt:${e.id}` });
+      const posted = await this.post(brandId, code, agent, text.replace(/\s+/g, ' ').trim(), {
+        toGroup: true,
+        reason,
+        confidence: 'HIGH',
+        flagIds: list.map((x) => x.e.flagId),
+        refs: awbs,
+        at: e.createdAt,
+        key: `evt:${list.map((x) => x.e.id).join(',')}`,
+      });
       if (posted) n++;
     }
     return n;
@@ -403,6 +436,7 @@ export class RoomService {
         kind: m.kind,
         refs: m.refs,
         flagId: m.flagIds[0] ?? null,
+        flagIds: m.flagIds,
         toGroup: m.toGroup,
         outbox: m.outbox,
         reason: m.reason,
