@@ -106,7 +106,8 @@ describe('Day 9: issue rooms (e2e)', () => {
     const before = await prisma.shipment.findFirstOrThrow({ where: { pickupId: f.pickupId! } });
     await issues.run(new Date(t0.getTime() + 6 * HOUR + 180_000));
     const h = await prisma.redFlag.findUniqueOrThrow({ where: { id: issue.id }, include: { events: true } });
-    expect(h.waitingOn).toBe('OURS');
+    // On failure, say why the parcels did not move.
+    expect(h.waitingOn, h.events.map((e) => e.body).slice(-2).join(' | ')).toBe('OURS');
     expect(h.events.some((e) => /stopped waiting/.test(e.body))).toBe(true);
     const after = await prisma.shipment.findUniqueOrThrow({ where: { id: before.id } });
     expect(after.courierCode).not.toBe(before.courierCode);

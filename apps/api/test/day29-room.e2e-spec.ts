@@ -168,7 +168,7 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     await prisma.issueEvent.updateMany({ where: { flagId: { in: ids } }, data: { createdAt: new Date() } });
     await app.get(RoomService).clockTick(new Date());
     type M = { flagIds: string[]; agent: string; body: string; sender: string };
-    const list = (await founder.get('/api/room/BLITZ').expect(200)).body.messages.find((m: M) => m.agent === 'CHASER' && m.flagIds.length === 3);
+    const list = (await founder.get('/api/room/BLITZ').expect(200)).body.messages.find((m: M) => m.agent === 'CHASER' && ids.every((id) => m.flagIds.includes(id)));
     expect(list.body).toMatch(/3 problems need you: 1\. /);
     // The item numbers follow the list's own order.
     const n = (id: string) => list.flagIds.indexOf(id) + 1;
@@ -180,11 +180,11 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     expect((await get(second)).promiseAt).toBeNull();
     expect((await get(third)).promiseAt).toBeNull();
     const feed = (await founder.get('/api/room/BLITZ').expect(200)).body.messages as M[];
-    const noted = feed.find((m) => m.agent === 'CHASER' && m.body.startsWith('Noted @Ravi'));
+    const noted = feed.find((m) => m.agent === 'CHASER' && m.body.startsWith('Noted @Ravi') && m.flagIds.includes(first));
     expect(noted!.body).toMatch(/1\. AWB \S+: by /);
     expect(noted!.body).toMatch(/2\. AWB \S+: still needs a time/);
     expect(noted!.body).toMatch(/Still waiting on 3/);
-    const reply = feed.find((m) => m.sender === 'Ravi N.' && m.body.startsWith('1 - Ramesh'));
+    const reply = feed.find((m) => m.sender === 'Ravi N.' && m.body.startsWith('1 - Ramesh') && m.flagIds.includes(first));
     expect(reply!.flagIds).toEqual([first, second]);
   });
 
