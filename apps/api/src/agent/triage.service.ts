@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AGENT_NAME } from './agent.service.js';
 import { llmTriage } from './llm.js';
 import { RoomService } from './room.service.js';
-import { type ChatLine, chatRefs, cleanName, looksLikeAwb, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
+import { type ChatLine, chatRefs, cleanName, looksLikeAwb, numberedParts, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
 import { timeLabel } from './when.js';
 
 const HOUR = 3600_000;
@@ -154,6 +154,16 @@ export class TriageService {
         if (r0.refs.length) context = { refs: r0.refs, at: l.sentAt };
         continue;
       }
+      // "1 - Ramesh 4 pm, 2 - done" answers the last numbered list item by item, not every parcel on it at once.
+      if (courier && l.party !== 'OURS' && !chatRefs(l.body).length) {
+        const done = await this.numberedReply(brandId, courier, l, hash, source, now);
+        if (done) {
+          done.flagIds.forEach((id) => updated.add(id));
+          promises += done.promises;
+          items.push(done.item);
+          continue;
+        }
+      }
       let r: Reading = read(l.body, l.sentAt);
       let readBy = 'RULES';
       if (r.kind === 'INFO' && l.body.length >= 12 && aiReads++ < MAX_AI_READS) {
@@ -281,6 +291,68 @@ export class TriageService {
   }
 
   /** The AWBs last talked about in this courier's chat, so a later "done" or "tomorrow" knows what it is about. */
+  /** A reply by item number to the last grouped message in this group: each answer lands on its own case. */
+  private async numberedReply(brandId: string, courier: { code: string; name: string }, l: Line, hash: string, source: string, now: Date) {
+    const list = await this.prisma.chatMessage.findFirst({
+      where: { brandId, courierCode: courier.code, party: 'AGENT', toGroup: true, agent: { in: ['CHASER', 'CLOCK'] }, OR: [{ body: { contains: 'problems need you:' } }, { body: { contains: 'still waiting on you:' } }], sentAt: { lte: l.sentAt, gte: new Date(l.sentAt.getTime() - 24 * HOUR) } },
+      orderBy: { sentAt: 'desc' },
+      select: { flagIds: true },
+    });
+    if (!list || list.flagIds.length < 2) return null;
+    const parts = numberedParts(l.body, Math.min(list.flagIds.length, 10));
+    if (!parts.length) return null;
+    const flags = await this.prisma.redFlag.findMany({ where: { id: { in: list.flagIds } }, select: { id: true, title: true, resolvedAt: true, shipment: { select: { awb: true } } } });
+    const byId = new Map(flags.map((f) => [f.id, f]));
+    const party = l.party === 'UNKNOWN' ? 'COURIER' : l.party;
+    const name = cleanName(l.sender).split(' ')[0] || l.sender;
+    const flagIds: string[] = [];
+    const refs: string[] = [];
+    const said: string[] = [];
+    let promises = 0;
+    let first: Date | null = null;
+    for (const p of parts) {
+      const f = byId.get(list.flagIds[p.n - 1]);
+      if (!f) continue;
+      const awb = f.shipment?.awb ?? null;
+      let r = read(p.text, l.sentAt);
+      if (r.kind === 'INFO') r = { ...r, kind: 'REPLY' };
+      const promiseAt = r.promiseAt && r.promiseAt > now ? r.promiseAt : null;
+      const label = awb ? `AWB ${awb}` : f.title;
+      if (f.resolvedAt || !(await this.issues.logChat(f.id, { party, who: l.sender, body: `${p.n}. ${p.text}`, kind: r.kind, promiseAt, at: l.sentAt }, now))) {
+        said.push(`${p.n}. ${label}: already closed.`);
+        continue;
+      }
+      flagIds.push(f.id);
+      if (awb) refs.push(awb);
+      if (promiseAt) {
+        promises++;
+        if (!first || promiseAt < first) first = promiseAt;
+        said.push(`${p.n}. ${label}: by ${timeLabel(promiseAt, now)}.`);
+      } else if (r.kind === 'DONE') said.push(`${p.n}. ${label}: closes when the scan shows it.`);
+      else said.push(`${p.n}. ${label}: still needs a time.`);
+    }
+    const open = list.flagIds.slice(0, 10).map((id, i) => ({ n: i + 1, f: byId.get(id) })).filter((x) => x.f && !x.f.resolvedAt && !parts.some((p) => p.n === x.n));
+    const kind = promises ? 'PROMISE' : 'REPLY';
+    await this.prisma.chatMessage.create({
+      data: { brandId, source, courierCode: courier.code, sender: l.sender, party: l.party, sentAt: l.sentAt, body: l.body.slice(0, 4000), refs, kind, issueType: null, promiseAt: first, flagIds, unmatched: [], readBy: 'RULES', hash, photoId: l.photoId ?? null, createdAt: now },
+    });
+    if ((source === 'WEBHOOK' || source === 'PANEL') && flagIds.length) {
+      const rest = open.length ? ` Still waiting on ${open.map((x) => x.n).join(', ')}: please reply with a name and a time.` : '';
+      await this.room
+        .post(brandId, courier.code, 'CHASER', `Noted @${name}: ${said.join(' ')}${rest}`, {
+          toGroup: true,
+          reason: `Read by rules: a numbered answer to the last list, item by item. Each time is held on its own parcel; items with no answer keep their reminders.`,
+          confidence: 'HIGH',
+          flagIds,
+          refs,
+          at: new Date(l.sentAt.getTime() + 1),
+        })
+        .catch((e) => this.log.warn(`Room: ${(e as Error).message}`));
+    }
+    const item: TriageItem = { at: l.sentAt, sender: l.sender, party: l.party, text: l.body.slice(0, 280), kind, did: [`Answered ${plural(flagIds.length, 'item')} on the list by number${promises ? `, ${plural(promises, 'promise')} logged` : ''}`], tone: flagIds.length ? 'green' : 'grey', href: flagIds[0] ? `/issues/${flagIds[0]}` : undefined };
+    return { flagIds, promises, item };
+  }
+
   private async lastContext(brandId: string, courierCode: string | null, before: Date) {
     const recent = await this.prisma.chatMessage.findMany({
       where: { brandId, courierCode, sentAt: { lte: before, gte: new Date(before.getTime() - 24 * HOUR) }, NOT: { refs: { isEmpty: true } } },

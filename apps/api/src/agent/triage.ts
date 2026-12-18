@@ -142,3 +142,22 @@ export function typeForStatus(status: string): string {
   if (status === 'DELIVERED') return 'NOT_RECEIVED';
   return 'DELAYED';
 }
+
+/**
+ * A reply to a numbered list, by item number: "1 - Ramesh 4 pm, 2 - delivered" or
+ * "1) kal tak\n2) done". Times like "4.30" are not item numbers. Empty when the message is not numbered.
+ */
+export function numberedParts(body: string, max: number): { n: number; text: string }[] {
+  const marks = [...body.matchAll(/(?:^|[\s,;])(?:#|no\.?\s*)?(\d{1,2})\s*[.)\-–:]\s*(?=[^\d\s.)\-–:])/gi)];
+  const parts: { n: number; text: string }[] = [];
+  for (let i = 0; i < marks.length; i++) {
+    const n = Number(marks[i][1]);
+    const start = marks[i].index! + marks[i][0].length;
+    const end = i + 1 < marks.length ? marks[i + 1].index! : body.length;
+    const text = body.slice(start, end).replace(/^[\s,;]+|[\s,;]+$/g, '');
+    if (n < 1 || n > max || !text || parts.some((p) => p.n === n)) return [];
+    parts.push({ n, text });
+  }
+  // "1" alone could be anything; a numbered answer starts at the start of the message.
+  return parts.length && /^\s*(?:#|no\.?\s*)?\d{1,2}\s*[.)\-–:]/i.test(body) ? parts : [];
+}

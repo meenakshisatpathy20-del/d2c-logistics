@@ -154,6 +154,40 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     expect(msgs[0].toGroup).toBe(true);
   });
 
+  it('a courier answers the numbered message by item number and each answer lands on its own parcel', async () => {
+    const ships = [await booked('NUM1', 'BLITZ'), await booked('NUM2', 'BLITZ'), await booked('NUM3', 'BLITZ')];
+    const at = new Date();
+    at.setUTCHours(5, 30, 0, 0);
+    while (new Date(at.getTime() + 5.5 * HOUR).getUTCDay() === 0) at.setTime(at.getTime() + 24 * HOUR);
+    const flags = [];
+    for (const s of ships) flags.push(await prisma.redFlag.create({ data: { brandId: s.brandId, shipmentId: s.id, type: 'NO_SCAN_48H', severity: 'CRITICAL', title: `No scan for 2 days on ${s.awb}`, message: 'Last scan at the hub 48 h ago.', createdAt: at } }));
+    const ids = flags.map((f) => f.id);
+    const { IssuesService } = await import('./../src/issues/issues.service.js');
+    const { RoomService } = await import('./../src/agent/room.service.js');
+    await app.get(IssuesService).run(at);
+    await prisma.issueEvent.updateMany({ where: { flagId: { in: ids } }, data: { createdAt: new Date() } });
+    await app.get(RoomService).clockTick(new Date());
+    type M = { flagIds: string[]; agent: string; body: string; sender: string };
+    const list = (await founder.get('/api/room/BLITZ').expect(200)).body.messages.find((m: M) => m.agent === 'CHASER' && m.flagIds.length === 3);
+    expect(list.body).toMatch(/3 problems need you: 1\. /);
+    // The item numbers follow the list's own order.
+    const n = (id: string) => list.flagIds.indexOf(id) + 1;
+    const [first, second, third] = [...ids].sort((a, b) => n(a) - n(b));
+    await founder.post('/api/room/BLITZ/message').send({ sender: 'Ravi N.', text: '1 - Ramesh kal 11 baje tak, 2 - checking' }).expect(200);
+    const get = (id: string) => prisma.redFlag.findUniqueOrThrow({ where: { id } });
+    expect((await get(first)).promiseAt).toBeTruthy();
+    // Only item 1 got a time: the others are not marked as promised.
+    expect((await get(second)).promiseAt).toBeNull();
+    expect((await get(third)).promiseAt).toBeNull();
+    const feed = (await founder.get('/api/room/BLITZ').expect(200)).body.messages as M[];
+    const noted = feed.find((m) => m.agent === 'CHASER' && m.body.startsWith('Noted @Ravi'));
+    expect(noted!.body).toMatch(/1\. AWB \S+: by /);
+    expect(noted!.body).toMatch(/2\. AWB \S+: still needs a time/);
+    expect(noted!.body).toMatch(/Still waiting on 3/);
+    const reply = feed.find((m) => m.sender === 'Ravi N.' && m.body.startsWith('1 - Ramesh'));
+    expect(reply!.flagIds).toEqual([first, second]);
+  });
+
   it('one click plays a demo chat through the real agents', async () => {
     const r = await founder.post('/api/room/demo-chat').expect(200);
     expect(r.body.awb).toBeTruthy();
