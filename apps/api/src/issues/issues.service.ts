@@ -324,6 +324,8 @@ export class IssuesService {
    */
   private async stopWaiting(f: Flag, ignored: number, now: Date) {
     if (!f.pickupId || groupOf(f.type) !== 'PICKUPS') return;
+    // Already moved for another issue on this pickup: stop chasing a courier who no longer has the parcels.
+    if (f.pickup?.status === 'REASSIGNED') return this.alreadyMoved(f, ignored, now);
     if (!['SCHEDULED', 'CONFIRMED', 'MISSED'].includes(f.pickup?.status ?? '')) return;
     try {
       const r = await this.pickups.switchCourier(f.pickupId, `${ignored} reminders ignored`, { id: '', name: 'D2C Logistics' }, now);
@@ -348,14 +350,16 @@ export class IssuesService {
     } catch (e) {
       // Another issue on the same pickup may have just moved these parcels: then this one is no longer the courier's turn.
       const p = await this.prisma.pickup.findUnique({ where: { id: f.pickupId } });
-      const to = p?.movedToId ? await this.prisma.pickup.findUnique({ where: { id: p.movedToId }, include: { courier: true } }) : null;
-      if (p?.status === 'REASSIGNED') {
-        await this.prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'OURS', waitingSince: now, reminderCount: 0, lastReminderAt: null } });
-        await this.event(f.id, { kind: 'ACTION', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `${ignored} reminders ignored, so we stopped waiting: the parcels were already moved${to ? ` to ${to.courier.name}` : ''} for another issue on this pickup. Close this with who was at fault.`, at: now });
-        return;
-      }
+      if (p?.status === 'REASSIGNED') return this.alreadyMoved(f, ignored, now);
       await this.event(f.id, { kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `Could not move the parcels by itself: ${(e as Error).message}. Switch the courier from here.`, at: now });
     }
+  }
+
+  private async alreadyMoved(f: Flag, ignored: number, now: Date) {
+    const p = await this.prisma.pickup.findUnique({ where: { id: f.pickupId! } });
+    const to = p?.movedToId ? await this.prisma.pickup.findUnique({ where: { id: p.movedToId }, include: { courier: true } }) : null;
+    await this.prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'OURS', waitingSince: now, reminderCount: 0, lastReminderAt: null } });
+    await this.event(f.id, { kind: 'ACTION', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `${ignored} reminders ignored, so we stopped waiting: the parcels were already moved${to ? ` to ${to.courier.name}` : ''} for another issue on this pickup. Close this with who was at fault.`, at: now });
   }
 
   /** Ignored twice: the courier's manager hears about it; for a vendor, our owner and their manager do. */

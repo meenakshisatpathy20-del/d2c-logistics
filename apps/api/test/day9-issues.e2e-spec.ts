@@ -86,7 +86,7 @@ describe('Day 9: issue rooms (e2e)', () => {
   });
 
   it('reminders go out by themselves, count as ignored, and reach the manager after two', async () => {
-    const { issue } = await pickupIssue('B');
+    const { issue, shipment } = await pickupIssue('B');
     const issues = app.get(IssuesService);
     const t0 = workingMorning();
     await prisma.redFlag.update({ where: { id: issue.id }, data: { waitingSince: t0 } });
@@ -103,7 +103,8 @@ describe('Day 9: issue rooms (e2e)', () => {
     expect(await prisma.notification.count({ where: { channel: 'SMS', dedupeKey: { startsWith: `remind:${issue.id}:` } } })).toBe(2);
 
     // Still silent after the manager was told: we stop waiting and move the parcels.
-    const before = await prisma.shipment.findFirstOrThrow({ where: { pickupId: f.pickupId! } });
+    // This test's own parcel: others on the shared pickup may already be in transit.
+    const before = shipment;
     await issues.run(new Date(t0.getTime() + 6 * HOUR + 180_000));
     const h = await prisma.redFlag.findUniqueOrThrow({ where: { id: issue.id }, include: { events: true } });
     // On failure, say why the parcels did not move.
