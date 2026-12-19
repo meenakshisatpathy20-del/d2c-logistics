@@ -321,6 +321,11 @@ model Pickup {
   movedToId      String? // set when the parcels moved to another pickup
   postponeReason String?
   missReason     String? // given by courier partner
+  // The vendor's record of handing the parcels to the courier's executive: the proof when the courier does not scan them.
+  handedOverAt   DateTime?
+  handedCount    Int?
+  handedToName   String?
+  handedToPhone  String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 

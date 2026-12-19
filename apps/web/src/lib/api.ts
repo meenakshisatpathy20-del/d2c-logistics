@@ -460,6 +460,10 @@ export type UpcomingPickup = {
   executive: string | null;
   postponeReason: string | null;
   canPostpone: boolean;
+  handedOverAt: string | null;
+  handedCount: number | null;
+  handedTo: string | null;
+  canHandOver: boolean;
   parcelCount: number;
   packed: number;
   manifestUrl: string;
@@ -474,6 +478,7 @@ export type UpcomingPickup = {
     payment: string;
     weightKg: number;
     packed: boolean;
+    scanned: boolean;
     photos: string[];
   }[];
 };
@@ -490,6 +495,10 @@ export const markPacked = (shipmentIds: string[], packed = true) =>
   request<{ ok: boolean }>("/api/vendor/packed", { method: "POST", body: JSON.stringify({ shipmentIds, packed }) });
 export const uploadPackingPhoto = (shipmentId: string, dataUrl: string) =>
   request<{ id: string }>(`/api/vendor/shipments/${shipmentId}/photos`, { method: "POST", body: JSON.stringify({ dataUrl }) });
+export const handOverPickup = (id: string, h: { count: number; name: string; phone?: string }) =>
+  request<{ ok: boolean; waiting: number; handed: number }>(`/api/vendor/pickups/${id}/handover`, { method: "POST", body: JSON.stringify(h) });
+export const reportStillHere = (shipmentId: string) =>
+  request<{ id: string; created: boolean }>(`/api/vendor/shipments/${shipmentId}/still-here`, { method: "POST" });
 export const photoUrl = (id: string) => `${API_URL}/api/photos/${id}`;
 
 // ---------- Weight check ----------

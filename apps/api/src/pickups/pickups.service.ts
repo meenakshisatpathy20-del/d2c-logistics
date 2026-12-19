@@ -223,6 +223,10 @@ export class PickupsService {
         executive: p.executiveName,
         postponeReason: p.postponeReason,
         canPostpone: ['SCHEDULED', 'CONFIRMED'].includes(p.status) && p.slotEnd > now,
+        handedOverAt: p.handedOverAt,
+        handedCount: p.handedCount,
+        handedTo: [p.handedToName, p.handedToPhone].filter(Boolean).join(', ') || null,
+        canHandOver: ['SCHEDULED', 'CONFIRMED', 'MISSED'].includes(p.status) && !p.handedOverAt && p.shipments.some((s) => ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)),
         parcelCount: p.shipments.length,
         packed: p.shipments.filter((s) => s.packedAt).length,
         manifestUrl: `/api/pickups/${p.id}/manifest.pdf`,
@@ -237,6 +241,8 @@ export class PickupsService {
           payment: s.order.paymentMode === 'COD' ? `COD ${Number(s.order.codAmount)}` : 'Prepaid',
           weightKg: s.chargedWeightG / 1000,
           packed: !!s.packedAt,
+          // The courier's own tracking shows it picked up: the vendor can say it is still with them.
+          scanned: !['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status),
           photos: s.photos.map((ph) => ph.id),
         })),
       });

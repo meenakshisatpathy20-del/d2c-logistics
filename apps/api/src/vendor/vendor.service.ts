@@ -81,6 +81,57 @@ export class VendorService {
     return p;
   }
 
+  /**
+   * The vendor hands the parcels to the courier's executive and records it: how many,
+   * and who took them. If the courier then shows no pickup scan, this is the proof.
+   */
+  async handOver(actor: Actor, pickupId: string, h: { count: number; name: string; phone?: string }, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const p = await this.prisma.pickup.findFirst({
+      where: { id: pickupId, brandId, warehouseId: this.warehouseOf(actor) },
+      include: { shipments: { where: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } } } },
+    });
+    if (!p) throw new NotFoundException('Pickup not found');
+    if (!['SCHEDULED', 'CONFIRMED', 'MISSED'].includes(p.status)) throw new BadRequestException('This pickup is already closed');
+    if (!p.shipments.length) throw new BadRequestException('No parcels are waiting in this pickup');
+    if (h.count > p.shipments.length) throw new BadRequestException(`Only ${p.shipments.length} parcels are waiting in this pickup`);
+    await this.prisma.pickup.update({
+      where: { id: p.id },
+      data: { handedOverAt: now, handedCount: h.count, handedToName: h.name, handedToPhone: h.phone ?? null, executiveName: p.executiveName ?? h.name, executivePhone: p.executivePhone ?? h.phone ?? null },
+    });
+    await this.prisma.auditLog.create({
+      data: { brandId, actorId: actor.id, action: 'HANDED_OVER', entityType: 'Pickup', entityId: p.id, after: { count: h.count, to: h.name, phone: h.phone ?? null }, createdAt: now },
+    });
+    return { ok: true, handedOverAt: now, waiting: p.shipments.length, handed: h.count };
+  }
+
+  /**
+   * The courier's tracking says a parcel was picked up, but it is still on the vendor's
+   * shelf (the executive scanned it and left). One case per pickup, with every such AWB.
+   */
+  async stillHere(actor: Actor, shipmentId: string, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const s = await this.ownShipment(actor, shipmentId);
+    if (['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)) throw new BadRequestException('Not scanned as picked up yet: nothing to report');
+    if (['DELIVERED', 'RTO_DELIVERED'].includes(s.status)) throw new BadRequestException('This parcel has already finished its journey');
+    const full = await this.prisma.shipment.findUniqueOrThrow({ where: { id: s.id }, include: { courier: true, order: { include: { pickupWarehouse: true } } } });
+    const open = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'SCANNED_NOT_PICKED', resolvedAt: null, ...(s.pickupId ? { pickupId: s.pickupId } : { shipmentId: s.id }) } });
+    const awbs = [...new Set([...(open ? (/AWBs: ([\w,\s-]+)$/.exec(open.message)?.[1] ?? '').split(/[,\s]+/).filter(Boolean) : []), s.awb])];
+    const title = `${full.order.pickupWarehouse.name}: ${awbs.length} parcel${awbs.length > 1 ? 's' : ''} scanned by ${full.courier.name} but not taken`;
+    const message = `The vendor says these are still with them, though ${full.courier.name} scanned them as picked up. AWBs: ${awbs.join(', ')}`;
+    if (open) {
+      await this.prisma.redFlag.update({ where: { id: open.id }, data: { title, message } });
+      await this.prisma.issueEvent.create({ data: { flagId: open.id, kind: 'PARTNER_REPLY', actorName: `${actor.name} (vendor)`, actorParty: 'VENDOR', body: `AWB ${s.awb} is also still with us.`, createdAt: now } });
+      return { id: open.id, created: false };
+    }
+    const owner = await this.brands.ownerFor('OPS');
+    const f = await this.prisma.redFlag.create({
+      data: { brandId, type: 'SCANNED_NOT_PICKED', severity: 'CRITICAL', title, message, action: 'Ask the courier to collect them today, or fix the false scan', pickupId: s.pickupId, shipmentId: s.pickupId ? null : s.id, courierCode: s.courierCode, ownerId: owner?.id, dueAt: new Date(now.getTime() + 4 * 3600_000), createdAt: now },
+    });
+    await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'PARTNER_REPLY', actorName: `${actor.name} (vendor)`, actorParty: 'VENDOR', body: `AWB ${s.awb} is still with us, though the courier scanned it as picked up.`, createdAt: now } });
+    return { id: f.id, created: true };
+  }
+
   async postpone(actor: Actor, pickupId: string, reason: string, now = new Date()) {
     const res = await this.pickups.postpone(pickupId, reason, { id: actor.id, name: actor.name, warehouseId: actor.role === 'VENDOR' ? this.warehouseOf(actor) : null }, now);
     const brandId = await this.brands.currentBrandId();

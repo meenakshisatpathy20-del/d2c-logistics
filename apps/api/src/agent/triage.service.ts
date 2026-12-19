@@ -294,11 +294,12 @@ export class TriageService {
   /** A reply by item number to the last grouped message in this group: each answer lands on its own case. */
   private async numberedReply(brandId: string, courier: { code: string; name: string }, l: Line, hash: string, source: string, now: Date) {
     const list = await this.prisma.chatMessage.findFirst({
-      where: { brandId, courierCode: courier.code, party: 'AGENT', toGroup: true, agent: { in: ['CHASER', 'CLOCK'] }, OR: [{ body: { contains: 'problems need you:' } }, { body: { contains: 'still waiting on you:' } }], sentAt: { lte: l.sentAt, gte: new Date(l.sentAt.getTime() - 24 * HOUR) } },
+      where: { brandId, courierCode: courier.code, party: 'AGENT', toGroup: true, agent: { in: ['CHASER', 'CLOCK'] }, body: { contains: ' 1. ' }, sentAt: { lte: l.sentAt, gte: new Date(l.sentAt.getTime() - 24 * HOUR) } },
       orderBy: { sentAt: 'desc' },
-      select: { flagIds: true },
+      select: { flagIds: true, body: true },
     });
-    if (!list || list.flagIds.length < 2) return null;
+    // Only the latest numbered message counts: after a pickup list, "1 - ..." is about that list, not an older one.
+    if (!list || list.flagIds.length < 2 || !/problems need you:|still waiting on you:/.test(list.body)) return null;
     const parts = numberedParts(l.body, Math.min(list.flagIds.length, 10));
     if (!parts.length) return null;
     const flags = await this.prisma.redFlag.findMany({ where: { id: { in: list.flagIds } }, select: { id: true, title: true, resolvedAt: true, shipment: { select: { awb: true } } } });

@@ -51,6 +51,8 @@ const GUIDES: Guide[] = [
     steps: [
       "See today's parcels to pack and the pickup time for each courier.",
       "Mark parcels packed, with a photo, so a \"not ready\" excuse can be checked.",
+      "When the executive takes the parcels, tap \"Handed to the pickup executive\" and enter how many and who took them. If no pickup scan follows in 3 hours, we chase the courier with this proof.",
+      "If the courier's tracking says picked up but the parcel is still with you, tap \"Courier scanned it, but it is still with us\" on that parcel.",
       "Answer questions from our team, like whether the shop was open.",
     ],
   },

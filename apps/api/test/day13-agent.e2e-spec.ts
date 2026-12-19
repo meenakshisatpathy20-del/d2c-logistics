@@ -128,7 +128,9 @@ describe('Day 13: the ops agent does the chasing (e2e)', () => {
   });
 
   it('Chase now on an issue messages the partner, and the summary covers the day', async () => {
-    const f = await prisma.redFlag.findFirstOrThrow({ where: { resolvedAt: null, waitingOn: { in: ['COURIER', 'VENDOR'] } } });
+    // Our own brand's case (other tests leave open cases for other brands too).
+    const d2c = await prisma.brand.findUniqueOrThrow({ where: { slug: 'd2c' } });
+    const f = await prisma.redFlag.findFirstOrThrow({ where: { brandId: d2c.id, resolvedAt: null, waitingOn: { in: ['COURIER', 'VENDOR'] } }, orderBy: { createdAt: 'desc' } });
     const r = await founder.post(`/api/agent/issues/${f.id}/chase`).expect(200);
     expect(r.body.body).toContain('chase');
     const s = await ask("Today's summary");

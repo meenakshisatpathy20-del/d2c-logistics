@@ -2,7 +2,7 @@ import { answerLine, courierQuestion } from './answers.js';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { BrandService } from '../common/brand.service.js';
-import { hoursLabel, slotLabel } from '../common/ist.js';
+import { hoursLabel, istAt, slotLabel } from '../common/ist.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { RAISED } from '../issues/issue-rules.js';
 import { PickupsService } from '../pickups/pickups.service.js';
@@ -190,7 +190,7 @@ export class RoomService {
       });
     }
     // A courier asking for a parcel's facts gets them from our data at once.
-    if (d.party !== 'OURS' && (await this.answerCourier(d, new Date(at.getTime() + 1)))) return;
+    if (d.party !== 'OURS' && d.reading.type !== 'PICKUP_FAR_DROP' && (await this.answerCourier(d, new Date(at.getTime() + 1)))) return;
     if (!flag || d.party === 'OURS') {
       if (flag && d.party === 'OURS' && d.reading.kind === 'ASK') {
         const who = flag.courierContact?.name ?? d.courier.name;
@@ -200,6 +200,15 @@ export class RoomService {
     }
     const name = first(d.sender);
     const next = new Date(at.getTime() + 2);
+
+    // Asked to bring the parcels to a hub: the booking is a pickup from our warehouse, so the pickup is still due.
+    if (d.reading.type === 'PICKUP_FAR_DROP') {
+      const wh = flag.pickup?.warehouse ?? flag.shipment?.order.pickupWarehouse;
+      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now, promiseAt: null, promiseText: null } });
+      const say = `@${name}, these parcels are booked for pickup from ${wh ? `${wh.name}, ${wh.city}` : 'our warehouse'}. The executive must collect them there; we do not drop at a hub. Please send the executive's name and a time today.`;
+      await this.post(d.brandId, d.courier.code, 'CHASER', say, { toGroup: true, reason: 'A booked pickup is collected at the pickup address; asking the seller to travel to a hub is not part of the booking.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+      return;
+    }
 
     // Proof: an excuse is checked before anyone answers it.
     if (d.reading.kind === 'CLAIM') {
@@ -384,6 +393,41 @@ export class RoomService {
       if (posted) n++;
     }
     return n;
+  }
+
+  /**
+   * The pending-pickup list in the courier's own WhatsApp group (9 am and 6 pm): every
+   * parcel still waiting at a vendor, by vendor, with the AWBs and how long it has waited.
+   * It replaces the CSV our team used to send by hand every morning.
+   */
+  async pickupList(brandId: string, courierCode: string, label: string, key: string, now = new Date()) {
+    const parcels = await this.prisma.shipment.findMany({
+      where: { brandId, courierCode, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, pickup: { slotStart: { lt: istAt(now, 24) }, status: { in: ['SCHEDULED', 'CONFIRMED', 'MISSED'] } } },
+      include: { order: { include: { pickupWarehouse: true } }, pickup: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!parcels.length) return null;
+    const byVendor = new Map<string, typeof parcels>();
+    for (const s of parcels) byVendor.set(s.order.pickupWarehouseId, [...(byVendor.get(s.order.pickupWarehouseId) ?? []), s]);
+    const days = (d: Date) => Math.floor((now.getTime() - d.getTime()) / (24 * HOUR));
+    const lines = [...byVendor.values()].slice(0, 10).map((list, i) => {
+      const w = list[0].order.pickupWarehouse;
+      const old = days(list[0].createdAt);
+      const awbs = list.slice(0, 15).map((s) => s.awb).join(', ') + (list.length > 15 ? ` and ${list.length - 15} more` : '');
+      return `${i + 1}. ${w.name}, ${w.city}: ${list.length} parcel${list.length > 1 ? 's' : ''}${old >= 1 ? `, waiting ${old} day${old > 1 ? 's' : ''}` : `, pickup ${slotLabel(list[0].pickup!.slotStart)}`}. AWBs: ${awbs}.`;
+    });
+    const contacts = await this.prisma.courierContact.findMany({ where: { brandId, courierCode, active: true, role: { in: ['PICKUP_LEAD', 'ACCOUNT_MANAGER'] } } });
+    const who = [...new Set(contacts.map((c) => `@${first(c.name)}`))].join(' / ') || 'Team';
+    const more = byVendor.size > 10 ? ` …and ${byVendor.size - 10} more vendors.` : '';
+    const text = `${who}, ${label} pending pickups, ${parcels.length} parcel${parcels.length > 1 ? 's' : ''}: ${lines.join(' ')}${more} Please reply with the executive's name and a time for each pickup.`;
+    return this.post(brandId, courierCode, 'CLOCK', text, {
+      toGroup: true,
+      reason: `The ${label} list: every parcel still waiting at a vendor for this courier, from our own bookings, so nobody has to send a sheet by hand.`,
+      confidence: 'HIGH',
+      refs: parcels.slice(0, 50).map((s) => s.awb),
+      at: now,
+      key: `list:${courierCode}:${key}`,
+    });
   }
 
   // ---------- Screens and the bridge ----------

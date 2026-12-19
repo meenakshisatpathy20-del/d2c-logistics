@@ -6,6 +6,7 @@ import { WATCHDOG } from '../issues/issue-rules.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const HOUR = 3600_000;
+const clock = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
 const DAY = 24 * HOUR;
 
 type Target = { shipmentId?: string; pickupId?: string; orderId?: string };
@@ -49,6 +50,7 @@ export class WatchdogService {
       returns: await this.returnStuck(brandId, now),
       rtoUnchecked: await this.rtoUnchecked(brandId, now),
       attempts: await this.attempts(brandId, now),
+      notScanned: await this.handedNotScanned(brandId, now),
     };
     if (Object.values(counts).some(Boolean)) this.log.log(counts);
     return counts;
@@ -339,6 +341,35 @@ export class WatchdogService {
     return { id: f.id, created: true };
   }
 
+  /**
+   * The vendor handed the parcels to the courier's executive, but the courier's own
+   * tracking still shows no pickup 3 hours later: the "picked up but not scanned" case,
+   * raised with the handover as proof so nobody has to argue about who has the parcels.
+   */
+  private async handedNotScanned(brandId: string, now: Date) {
+    const pickups = await this.prisma.pickup.findMany({
+      where: { brandId, handedOverAt: { lte: new Date(now.getTime() - 3 * HOUR) } },
+      include: { warehouse: true, courier: true, shipments: { where: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } } } },
+    });
+    const hit: string[] = [];
+    for (const p of pickups) {
+      if (!p.shipments.length) continue;
+      hit.push(p.id);
+      const who = [p.handedToName, p.handedToPhone].filter(Boolean).join(', ');
+      await this.raise(brandId, now, {
+        pickupId: p.id,
+        type: 'PICKED_NOT_SCANNED',
+        severity: 'CRITICAL',
+        title: `${p.warehouse.name}: ${p.shipments.length} parcels handed to ${p.courier.name}, not scanned`,
+        message: `Handed over at ${clock(p.handedOverAt!)}${who ? ` to ${who}` : ''} (${p.handedCount ?? p.shipments.length} parcels). No pickup scan yet. AWBs: ${p.shipments.map((s) => s.awb).join(', ')}`.slice(0, 2000),
+        action: 'Get the courier to scan them today; the parcels are with their executive',
+        dueAt: new Date(now.getTime() + 2 * HOUR),
+      });
+    }
+    await this.settle(brandId, 'PICKED_NOT_SCANNED', hit, now, async () => 'Picked up');
+    return hit.length;
+  }
+
   /** Closes this rule's issues whose order or parcel has moved on, with what actually happened. */
   private async settle(
     brandId: string,
@@ -347,7 +378,7 @@ export class WatchdogService {
     now: Date,
     outcome: (f: { shipmentId: string | null; pickupId: string | null; orderId: string | null }) => Promise<string>,
   ) {
-    const key = type === 'NOT_BOOKED' ? 'orderId' : ['NOT_PACKED', 'PARCELS_WAITING'].includes(type) ? 'pickupId' : 'shipmentId';
+    const key = type === 'NOT_BOOKED' ? 'orderId' : ['NOT_PACKED', 'PARCELS_WAITING', 'PICKED_NOT_SCANNED'].includes(type) ? 'pickupId' : 'shipmentId';
     const open = await this.prisma.redFlag.findMany({ where: { brandId, type, resolvedAt: null, raisedById: null } });
     for (const f of open) {
       if (f[key] && stillLate.includes(f[key])) continue;

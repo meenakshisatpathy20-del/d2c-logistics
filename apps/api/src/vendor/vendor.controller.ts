@@ -11,6 +11,16 @@ type Req = { user?: SessionUser };
 const PostponeSchema = z.object({ reason: z.string().trim().min(3, 'Give a reason').max(200) });
 const PackedSchema = z.object({ shipmentIds: z.array(z.string().min(5)).min(1).max(200), packed: z.boolean().default(true) });
 const PhotoSchema = z.object({ dataUrl: z.string().max(5_000_000) });
+const HandoverSchema = z.object({
+  count: z.number().int().min(1, 'How many parcels did you hand over?').max(500),
+  name: z.string().trim().min(2, "Write the pickup executive's name").max(80),
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/\D/g, '').slice(-10))
+    .refine((v) => v === '' || /^[6-9]\d{9}$/.test(v), 'Write a 10-digit mobile number')
+    .optional(),
+});
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body);
@@ -46,6 +56,21 @@ export class VendorController {
   packed(@Body() body: unknown, @Req() req: Req) {
     const { shipmentIds, packed } = parse(PackedSchema, body);
     return this.vendor.markPacked(actor(req), shipmentIds, packed);
+  }
+
+  @Roles('VENDOR')
+  @Post('vendor/pickups/:id/handover')
+  @HttpCode(200)
+  handover(@Param('id') id: string, @Body() body: unknown, @Req() req: Req) {
+    const h = parse(HandoverSchema, body);
+    return this.vendor.handOver(actor(req), id, { count: h.count, name: h.name, phone: h.phone || undefined });
+  }
+
+  @Roles('VENDOR')
+  @Post('vendor/shipments/:id/still-here')
+  @HttpCode(200)
+  stillHere(@Param('id') id: string, @Req() req: Req) {
+    return this.vendor.stillHere(actor(req), id);
   }
 
   @Roles('VENDOR')

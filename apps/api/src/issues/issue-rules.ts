@@ -19,6 +19,7 @@ export const RAISED: Record<string, { label: string; group: Group; scope: Scope 
   PICKUP_CLAIM: { label: 'Courier says pickup was attempted (closed, not ready)', group: 'PICKUPS', scope: 'pickup' },
   PICKUP_PENDING: { label: 'Pickup pending', group: 'PICKUPS', scope: 'pickup' },
   MANIFEST_MISMATCH: { label: 'Fewer parcels picked up than on the manifest', group: 'PICKUPS', scope: 'pickup' },
+  PICKUP_FAR_DROP: { label: 'Pickup executive asks the seller to bring parcels to a far-off place', group: 'PICKUPS', scope: 'pickup' },
   DELAYED: { label: 'Delivery date passed', group: 'TRANSIT', scope: 'order' },
   MISROUTED: { label: 'Parcel sent to the wrong city or hub', group: 'TRANSIT', scope: 'order' },
   LOST: { label: 'Parcel lost', group: 'TRANSIT', scope: 'order' },
@@ -68,6 +69,8 @@ export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party
   RETURN_PROBLEM: { label: 'Return came back damaged, wrong or missing', group: 'RETURNS', turn: 'OURS' },
   RTO_NOT_RECEIVED: { label: 'Courier says returned, not checked in at our warehouse in 2 days', group: 'RETURNS', turn: 'OURS' },
   RTO_DAMAGED: { label: 'Returned parcel came back damaged, wrong or empty: claim from the courier', group: 'RETURNS', turn: 'COURIER' },
+  PICKED_NOT_SCANNED: { label: 'Handed to the pickup executive, no pickup scan after 3 hours', group: 'PICKUPS', turn: 'COURIER' },
+  SCANNED_NOT_PICKED: { label: 'Courier scanned it as picked up, but the parcel is still at the vendor', group: 'PICKUPS', turn: 'COURIER' },
 };
 
 /**

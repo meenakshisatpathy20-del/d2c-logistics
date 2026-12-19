@@ -112,7 +112,13 @@ describe('A platform for other brands: each brand ships with our couriers and se
     await say('Ravi N. (Xpressbees)', `AWB ${s.awb} delivered, please close`);
     const flag = await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id }, orderBy: { createdAt: 'desc' } });
     expect(flag.brandId).toBe(s.brandId);
-    const out = await request(app.getHttpServer()).get('/api/room/bridge/outbox').set('x-agent-token', 'bridge-token-brands-1234').expect(200);
+    // The outbox hands out a page at a time and other tests leave messages in it, so read until it is empty.
+    const out = { body: [] as { text: string }[] };
+    for (let i = 0; i < 20; i++) {
+      const page = await request(app.getHttpServer()).get('/api/room/bridge/outbox').set('x-agent-token', 'bridge-token-brands-1234').expect(200);
+      if (!page.body.length) break;
+      out.body.push(...page.body);
+    }
     expect(out.body.some((m: { text: string }) => m.text.includes(s.awb) && m.text.includes('not closed'))).toBe(true);
     // Our own team does not see their case; they do.
     expect(await prisma.redFlag.count({ where: { id: flag.id, brandId: (await prisma.brand.findUniqueOrThrow({ where: { slug: 'd2c' } })).id } })).toBe(0);

@@ -10,6 +10,7 @@ import { IssuesService } from '../issues/issues.service.js';
 import { PickupsService } from '../pickups/pickups.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
+import { RoomService } from './room.service.js';
 import { llmIntent } from './llm.js';
 import { parseWhen, timeLabel } from './when.js';
 
@@ -126,6 +127,7 @@ export class AgentService {
     private readonly shipments: ShipmentsService,
     private readonly alerts: AlertsService,
     private readonly jarvis: JarvisService,
+    private readonly room: RoomService,
   ) {}
 
   // ---------- Team chat ----------
@@ -659,6 +661,8 @@ export class AgentService {
         dedupeKey: `agent-list:${code}:${routine ?? now.getTime()}`,
         now,
       });
+      // The same list in the courier's WhatsApp group, where the whole team sees it.
+      await this.room.pickupList(brandId, code, slot, routine ?? String(now.getTime()), now).catch((e) => this.log.warn(`Group list: ${(e as Error).message}`));
       sent.push({ label: `${c.name} → ${to.name}`, sub: `${plural(c.parcels, 'parcel')} · ${plural(c.lines.length, 'vendor')}`, tone: 'blue' });
     }
     const reply: Reply = sent.length

@@ -102,6 +102,10 @@ export function read(body: string, now: Date): Reading {
   if (/\b(on hold|business .*hold|blocked|not booking|stop(ped)? booking|no new (pickups|bookings))\b/.test(t)) {
     return { kind: 'BLOCKED', type: 'BOOKING_BLOCKED', promiseAt: null, amount, refs };
   }
+  // "DA is asking the seller to come to a far off location": the pickup is at our warehouse, not at their hub.
+  if (/\bfar[- ]?(off|away)\b|\bcome to (the |a |their )?(hub|branch|office|godown)\b|\b(drop|bring) (it|them|the (parcels?|boxes?|shipments?)) (at|to) (the |their |a )?(hub|branch|office|godown)\b|\bself[- ]?drop\b/.test(t)) {
+    return { kind: 'CLAIM', type: 'PICKUP_FAR_DROP', promiseAt: null, amount, refs };
+  }
   if (/\b(warehouse|shop|store|seller|vendor) (was |is )?(closed|shut)|\bclosed\b.*\b(warehouse|shop)|not ready|pickup attempted|attempted pickup|no one (was )?(there|available)|seller not available/.test(t)) {
     return { kind: 'CLAIM', type: 'PICKUP_CLAIM', promiseAt, amount, refs };
   }
