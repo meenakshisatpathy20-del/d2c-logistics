@@ -22,6 +22,7 @@ import {
   Upload,
   Users,
   Zap,
+  CircleHelp,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -54,6 +55,7 @@ const RECORDS = [
   { href: "/triage", label: "Chat import", icon: MessagesSquare },
   { href: "/agent", label: "Ask AI", icon: Sparkles },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/help", label: "How to use", icon: CircleHelp },
 ] as const;
 
 /** The team, each with its own colour everywhere in the product. */

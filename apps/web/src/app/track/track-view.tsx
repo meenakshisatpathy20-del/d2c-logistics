@@ -120,7 +120,7 @@ export function TrackView() {
     <div className="min-h-screen bg-page pb-16">
       <header className="mx-auto flex max-w-xl items-center justify-between px-5 pb-2 pt-6">
         <Logo compact />
-        <span className="text-[12px] font-semibold text-muted">Track your order · ऑर्डर ट्रैक करें</span>
+        <span className="rounded-full bg-brand-orange px-3 py-1 text-[11.5px] font-bold uppercase tracking-[0.12em] text-white">Customer portal</span>
       </header>
       <main className="mx-auto max-w-xl px-5">
         <AnimatePresence mode="wait">
@@ -152,7 +152,13 @@ export function TrackView() {
             </motion.div>
           )}
         </AnimatePresence>
-        <p className="mt-8 text-center text-[12px] text-faint">D2C Ecommerce India · Logistics · Free tracking, no app needed</p>
+        <p className="mt-8 text-center text-[12px] text-faint">Track your order · ऑर्डर ट्रैक करें · Free, no app needed</p>
+        <p className="mt-1 text-center text-[12px] text-faint">
+          Shipping for a business?{" "}
+          <a href="/welcome" className="font-semibold text-muted underline">
+            Business portal
+          </a>
+        </p>
       </main>
     </div>
   );

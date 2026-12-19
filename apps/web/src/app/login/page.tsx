@@ -120,10 +120,18 @@ function SignIn() {
       <div className="mb-10 lg:hidden">
         <Logo />
       </div>
-      <h2 className="font-display text-2xl font-bold text-navy">{step ? "Enter the code" : "Sign in"}</h2>
+      {!step ? (
+        <span className="inline-block rounded-full bg-navy px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Business portal</span>
+      ) : null}
+      <h2 className="mt-2 font-display text-2xl font-bold text-navy">{step ? "Enter the code" : "Business sign in"}</h2>
       <p className="mt-1.5 text-sm text-muted">
-        {step ? `We sent a 6-digit code to ${step.sentTo}. It works for ${step.expiresInMinutes} minutes.` : "Use your work email and password."}
+        {step ? `We sent a 6-digit code to ${step.sentTo}. It works for ${step.expiresInMinutes} minutes.` : "For brands and our team. Use your work email and password."}
       </p>
+      {!step ? (
+        <a href="/track" className="mt-4 block rounded-xl bg-brand-orange-soft px-4 py-3 text-[13px] text-ink hover:underline">
+          <span className="font-semibold">Ordered something?</span> This page is for businesses. Track your order in the customer portal →
+        </a>
+      ) : null}
 
       {step?.demoCode ? (
         <div className="mt-5 rounded-xl border border-dashed border-brand-amber bg-brand-amber-soft px-4 py-3 text-[13px] text-[#b54708]">
@@ -217,9 +225,18 @@ function SignIn() {
       </form>
 
       <p className="mt-10 text-center text-[13px] text-muted">
-        Vendor partner?{" "}
+        Vendor or courier partner? Sign in with your mobile number:{" "}
         <a href="/v/login" className="font-medium text-brand-blue hover:underline">
-          Sign in with your mobile number
+          vendor
+        </a>{" "}
+        ·{" "}
+        <a href="/p/login" className="font-medium text-brand-blue hover:underline">
+          courier
+        </a>
+      </p>
+      <p className="mt-2 text-center text-[13px]">
+        <a href="/help" className="font-medium text-brand-blue hover:underline">
+          How to use D2C Logistics
         </a>
       </p>
       <p className="mt-2 text-center text-xs text-faint">D2C Ecommerce India · Logistics</p>
