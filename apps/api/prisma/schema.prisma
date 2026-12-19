@@ -22,6 +22,7 @@ model Brand {
   billing       Boolean @default(false)
   walletBalance Decimal @default(0) @db.Decimal(12, 2)
   platformFee   Decimal @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
+  aggregatorFee Decimal @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
 
   users      User[]
   warehouses Warehouse[]

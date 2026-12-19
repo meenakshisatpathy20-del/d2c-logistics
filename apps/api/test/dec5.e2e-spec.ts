@@ -53,7 +53,7 @@ describe('5 Dec: real SMS, sign-in code by SMS, no double booking during the swi
   it('SMS waits as Pending, goes out once, and a failing number stops after three tries with the reason', async () => {
     msg91();
     const alerts = app.get(AlertsService);
-    const brand = await prisma.brand.findFirstOrThrow();
+    const brand = await prisma.brand.findUniqueOrThrow({ where: { slug: 'd2c' } });
     const ok = await prisma.notification.create({ data: { brandId: brand.id, channel: 'SMS', to: '+91 98111 22233', title: 'Out for delivery', body: `Your parcel ${run} is out for delivery`, kind: 'GENERAL', status: 'PENDING' } });
     const bad = await prisma.notification.create({ data: { brandId: brand.id, channel: 'SMS', to: '9811122200', title: 'x', body: `Bad ${run}`, kind: 'GENERAL', status: 'PENDING' } });
     await alerts.deliver();

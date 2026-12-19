@@ -1,5 +1,6 @@
 import { JarvisController } from '../jarvis/jarvis.controller.js';
 import { JarvisService } from '../jarvis/jarvis.service.js';
+import { SavingsService } from '../jarvis/savings.service.js';
 import { Module } from '@nestjs/common';
 import { CodModule } from '../cod/cod.module.js';
 import { PaymentsModule } from '../payments/payments.module.js';
@@ -34,7 +35,7 @@ import { WatchdogService } from './watchdog.service.js';
 @Module({
   imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule, ReturnsModule],
   controllers: [InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
-  providers: [InboundService, JarvisService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
+  providers: [InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
   exports: [JobsService],
 })
 export class JobsModule {}

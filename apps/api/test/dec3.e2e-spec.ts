@@ -32,7 +32,7 @@ describe('3 Dec: payment gateway incidents, Razorpay webhook, money with no orde
     await app.init();
     prisma = app.get(PrismaService);
     founder = await signedIn(app.getHttpServer());
-    brandId = (await prisma.brand.findFirstOrThrow()).id;
+    brandId = (await prisma.brand.findUniqueOrThrow({ where: { slug: 'd2c' } })).id;
   });
   afterAll(async () => {
     await app.close();

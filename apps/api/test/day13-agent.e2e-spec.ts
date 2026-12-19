@@ -84,7 +84,7 @@ describe('Day 13: the ops agent does the chasing (e2e)', () => {
   it('a courier reply with a time becomes a promise (WhatsApp webhook seam)', async () => {
     const f = await prisma.redFlag.findFirstOrThrow({ where: { pickupId: shipment.pickupId, resolvedAt: null } });
     // A contact of its own, so cases from other tests cannot take the reply.
-    const brand = await prisma.brand.findFirstOrThrow();
+    const brand = await prisma.brand.findUniqueOrThrow({ where: { slug: 'd2c' } });
     const contact = await prisma.courierContact.create({ data: { brandId: brand.id, courierCode: shipment.courierCode, name: `Pickup Lead ${run}`, phone: `9${String(Date.now()).slice(-9)}`, role: 'PICKUP_LEAD', active: true } });
     await prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'COURIER', courierContactId: contact.id, lastReminderAt: new Date(), promisesBroken: 0 } }); // the case may be shared with other tests; two broken promises would (rightly) block a new one
     await request(app.getHttpServer()).post('/api/agent/inbound').send({ phone: contact.phone, text: 'hi' }).expect(401);

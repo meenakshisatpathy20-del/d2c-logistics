@@ -868,6 +868,17 @@ export type Trust = {
 };
 export const getBriefing = () => request<Briefing>("/api/jarvis/briefing");
 export const getTrust = () => request<Trust>("/api/jarvis/trust");
+export type Savings = {
+  days: number;
+  fee: number;
+  saved: number;
+  protected: number;
+  total: number;
+  lines: { key: string; label: string; amount: number; count: number; how: string; kind: "SAVED" | "PROTECTED" }[];
+};
+export const getSavings = (days = 30) => request<Savings>(`/api/jarvis/savings?days=${days}`);
+export const setAggregatorFee = (fee: number) =>
+  request<{ fee: number }>("/api/jarvis/savings/fee", { method: "PATCH", body: JSON.stringify({ fee }) });
 
 // ---------- Returns ----------
 

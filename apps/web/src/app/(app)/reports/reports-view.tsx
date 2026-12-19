@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Card, DemoBadge } from "@/components/ui/primitives";
-import { getDelayCost, getLatestSummary, getScorecards, getOrders, getToday, sendSummaryNow, type Summary } from "@/lib/api";
+import { getDelayCost, getLatestSummary, getSavings, getScorecards, getOrders, getToday, sendSummaryNow, setAggregatorFee, type Summary } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { useLive } from "@/lib/use-live";
 
@@ -19,6 +19,7 @@ export function ReportsView() {
   const rtoPct = c && finished ? Math.round((c.RTO / finished) * 100) : 0;
   return (
     <div className="grid gap-6 lg:grid-cols-2">
+      <SavingsCard />
       <DailySummaryCard />
       <ScorecardsCard />
       <DelayCostCard />
@@ -61,6 +62,90 @@ export function ReportsView() {
         </table>
       </Card>
     </div>
+  );
+}
+
+/** What the platform saved this period: the aggregator fee not paid, and money the checks held back or chased. */
+function SavingsCard() {
+  const { me } = useShell();
+  const [days, setDays] = useState<7 | 30 | 90>(30);
+  const load = useCallback(() => getSavings(days), [days]);
+  const { data, refresh } = useLive(load, 60_000);
+  const [fee, setFee] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canSetFee = me?.role === "ADMIN" || me?.role === "FINANCE";
+  async function saveFee() {
+    const n = Number(fee);
+    if (!fee.trim() || !Number.isFinite(n) || n < 0) return setError("Enter the fee in rupees, e.g. 35");
+    setBusy(true);
+    setError(null);
+    try {
+      await setAggregatorFee(n);
+      setFee("");
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="p-5 lg:col-span-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[15px] font-semibold text-ink">Money saved</h2>
+          <p className="mt-0.5 text-[13px] text-muted">The aggregator fee we no longer pay, plus money our checks held back or chased. Counted from real orders and cases.</p>
+        </div>
+        <div className="flex rounded-lg border border-line p-0.5 text-[12.5px]">
+          {([7, 30, 90] as const).map((d) => (
+            <button key={d} type="button" onClick={() => setDays(d)} className={`rounded-md px-2.5 py-1 ${days === d ? "bg-navy text-white" : "text-ink-2"}`}>
+              {d} days
+            </button>
+          ))}
+        </div>
+      </div>
+      {data ? (
+        <>
+          <dl className="mt-4 grid grid-cols-3 gap-4 text-center">
+            <Stat label="Fee saved" value={formatINR(data.saved)} />
+            <Stat label="Protected or recovered" value={formatINR(data.protected)} />
+            <Stat label="Total" value={formatINR(data.total)} />
+          </dl>
+          <table className="mt-4 w-full text-[13px]">
+            <tbody>
+              {data.lines.map((l) => (
+                <tr key={l.key} className="border-t border-line">
+                  <td className="py-2 pr-3">
+                    <div className="font-medium text-ink">{l.label}</div>
+                    <div className="text-xs text-muted">{l.how}</div>
+                  </td>
+                  <td className="py-2 text-right tabular-nums text-ink-2">{l.count}</td>
+                  <td className={`py-2 text-right font-semibold tabular-nums ${l.amount > 0 ? "text-brand-green" : "text-muted"}`}>{formatINR(l.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {canSetFee ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
+              <span className="text-ink-2">Aggregator fee per parcel: {data.fee > 0 ? formatINR(data.fee) : "not set"}</span>
+              <input
+                value={fee}
+                onChange={(e) => setFee(e.target.value)}
+                inputMode="decimal"
+                placeholder="e.g. 35"
+                aria-label="Aggregator fee per parcel in rupees"
+                className="w-24 rounded-lg border border-line px-2 py-1"
+              />
+              <button type="button" onClick={saveFee} disabled={busy} className="rounded-lg bg-navy px-3 py-1 text-white disabled:opacity-60">
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save"}
+              </button>
+              {error ? <span className="text-flag-red">{error}</span> : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </Card>
   );
 }
 
