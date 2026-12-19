@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Req } from '@nestjs/common';
 import { z } from 'zod';
 import { RETURN_REASONS, type ReturnReason } from '../returns/returns.service.js';
 import { Public } from '../auth/public.decorator.js';
@@ -10,6 +10,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   return r.data;
 }
 const Start = z.object({ ref: z.string().trim().min(3).max(40), phone: z.string().trim().min(10).max(16) });
+const Phone = z.object({ phone: z.string().trim().min(10).max(16) });
 const Verify = z.object({ challenge: z.string().min(10).max(600), code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') });
 const Request = z.object({
   kind: z.enum(Object.keys(REQUESTS) as [keyof typeof REQUESTS, ...(keyof typeof REQUESTS)[]]),
@@ -40,6 +41,34 @@ export class TrackController {
   verify(@Body() body: unknown, @Req() req: Req) {
     const b = parse(Verify, body);
     return this.track.verify(b.challenge, b.code, req.ip ?? 'unknown');
+  }
+
+  @Public()
+  @Post('phone/start')
+  @HttpCode(200)
+  startPhone(@Body() body: unknown, @Req() req: Req) {
+    return this.track.startPhone(parse(Phone, body).phone, req.ip ?? 'unknown');
+  }
+
+  @Public()
+  @Post('phone/verify')
+  @HttpCode(200)
+  verifyPhone(@Body() body: unknown, @Req() req: Req) {
+    const b = parse(Verify, body);
+    return this.track.verifyPhone(b.challenge, b.code, req.ip ?? 'unknown');
+  }
+
+  @Public()
+  @Get('orders')
+  orders(@Headers('x-track-token') token?: string) {
+    return this.track.myOrders(token);
+  }
+
+  @Public()
+  @Post('orders/:id/open')
+  @HttpCode(200)
+  open(@Param('id') id: string, @Headers('x-track-token') token?: string) {
+    return this.track.openOrder(token, id);
   }
 
   @Public()

@@ -43,6 +43,7 @@ export const RAISED: Record<string, { label: string; group: Group; scope: Scope 
   BOOKING_FAILED: { label: 'Booking or label failing (e.g. authentication failed)', group: 'BOOKING', scope: 'courier' },
   REATTEMPT_REQUESTED: { label: 'Customer still wants it: stop the return and deliver again', group: 'DELIVERY', scope: 'order' },
   CUSTOMER_QUESTION: { label: 'Customer asked a question', group: 'OTHER', scope: 'order' },
+  PAY_ONLINE: { label: 'Customer wants to pay online instead of cash on delivery', group: 'OTHER', scope: 'order' },
   OTHER: { label: 'Other', group: 'OTHER', scope: 'courier' },
 };
 export const RAISED_TYPES = Object.fromEntries(Object.entries(RAISED).map(([k, v]) => [k, v.label])) as Record<string, string>;
@@ -101,7 +102,7 @@ export const GROUP_TYPES = (g: Group) => Object.entries(GROUP).filter(([, v]) =>
 /** Whose turn it is when the issue opens. */
 export function firstTurn(type: string): Party {
   // Our team acts first where we hold the proof or must call the customer.
-  if (['NDR', 'RTO', 'WEIGHT_DISPUTE', 'OTHER', 'CUSTOMER_QUESTION'].includes(type)) return 'OURS';
+  if (['NDR', 'RTO', 'WEIGHT_DISPUTE', 'OTHER', 'CUSTOMER_QUESTION', 'PAY_ONLINE'].includes(type)) return 'OURS';
   return WATCHDOG[type]?.turn ?? PAYMENT[type]?.turn ?? 'COURIER';
 }
 

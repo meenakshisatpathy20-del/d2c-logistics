@@ -92,8 +92,8 @@ describe('18 Dec: pickup handover, false scans, far-off excuses, morning list (e
 
   it('the 9 am routine posts one numbered pending-pickup list per courier in the group', async () => {
     const s = await booked('D', 'BLUEDART');
-    // A working day a few days ahead, at 9:05 am IST, so the routine runs.
-    let at = istAt(new Date(Date.now() + 2 * 24 * HOUR), 9);
+    // A working day well ahead (other tests simulate the next few days' routines), at 9:05 am IST.
+    let at = istAt(new Date(Date.now() + 45 * 24 * HOUR), 9);
     while (closedReason(at)) at = new Date(at.getTime() + 24 * HOUR);
     at = new Date(at.getTime() + 5 * 60_000);
     try {
@@ -106,11 +106,13 @@ describe('18 Dec: pickup handover, false scans, far-off excuses, morning list (e
   });
 
   async function checkList(at: Date, awb: string) {
-    await app.get(AgentService).routines(at);
+    const ran = await app.get(AgentService).routines(at);
     const list = await prisma.chatMessage.findFirst({ where: { courierCode: 'BLUEDART', agent: 'CLOCK', body: { contains: 'pending pickups' }, sentAt: at } });
-    expect(list, 'no morning list was posted').toBeTruthy();
-    expect(list!.body).toMatch(/\d\. Star India, Mumbai/);
-    expect(list!.body).toContain(awb);
+    expect(list, `no morning list was posted: ${JSON.stringify({ ran, at })?.slice(0, 400)}`).toBeTruthy();
+    // Each vendor shows its oldest 15 AWBs and "and N more", so check the count rather than this one AWB.
+    const pending = await prisma.shipment.count({ where: { courierCode: 'BLUEDART', status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, order: { pickupWarehouse: { code: 'WHFQFV' } }, pickup: { slotStart: { lt: istAt(at, 24) }, status: { in: ['SCHEDULED', 'CONFIRMED', 'MISSED'] } } } });
+    expect(list!.body).toMatch(new RegExp(`\\d\\. Star India, Mumbai: ${pending} parcels?`));
+    if (pending <= 15) expect(list!.body).toContain(awb);
     // Running it again in the same hour does not post twice.
     await app.get(AgentService).routines(new Date(at.getTime() + 10 * 60_000));
     expect(await prisma.chatMessage.count({ where: { courierCode: 'BLUEDART', agent: 'CLOCK', body: { contains: 'pending pickups' }, sentAt: { gte: at } } })).toBe(1);

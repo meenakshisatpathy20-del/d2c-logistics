@@ -12,6 +12,7 @@ const CODE_MINUTES = 10;
 const VIEW_MINUTES = 120;
 const HOUR = 3600_000;
 const last10 = (p: string) => p.replace(/\D/g, '').slice(-10);
+const hashPhone = (phone: string, code: string) => createHash('sha256').update(`track-phone:${phone}:${code}`).digest('base64url');
 const hashCode = (orderId: string, code: string) => createHash('sha256').update(`track:${orderId}:${code}`).digest('base64url');
 
 /** Statuses before the parcel leaves for the door: the customer can still change the day or address. */
@@ -26,6 +27,9 @@ export const REQUESTS = {
   QUESTION: { type: 'CUSTOMER_QUESTION', title: 'Customer asked a question', severity: 'WARNING' },
   CONFIRM_ADDRESS: { type: 'ADDRESS_UNCLEAR', title: 'Customer confirmed the address', severity: 'WARNING' },
   RETURN: { type: 'RETURN_REQUESTED', title: 'Return asked', severity: 'WARNING' },
+  LATE: { type: 'DELAYED', title: 'Customer says the order is late', severity: 'WARNING' },
+  DAMAGED: { type: 'DAMAGED', title: 'Customer says it arrived damaged, opened or with items missing', severity: 'CRITICAL' },
+  PAY_ONLINE: { type: 'PAY_ONLINE', title: 'Customer wants to pay online instead of cash', severity: 'WARNING' },
 } as const;
 export type RequestKind = keyof typeof REQUESTS;
 
@@ -82,6 +86,85 @@ export class TrackService {
     const c = readToken('track-code', challenge, now);
     if (!c || c.h !== hashCode(c.o, code.trim())) throw new UnauthorizedException('That code is wrong or has expired.');
     return { token: createToken('track-view', { o: c.o }, VIEW_MINUTES, now) };
+  }
+
+  // ---------- All my orders: the mobile number alone, confirmed with a code ----------
+
+  private async ordersFor(phone: string) {
+    const rows = await this.prisma.order.findMany({
+      where: { customerPhone: { endsWith: phone } },
+      include: { brand: { select: { name: true } }, shipments: { orderBy: { createdAt: 'desc' }, include: { courier: { select: { name: true } }, returnRequest: { select: { status: true } } } } },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    return rows.filter((o) => last10(o.customerPhone) === phone);
+  }
+
+  async startPhone(phone: string, ip: string, now = new Date()) {
+    const p = last10(phone);
+    if (p.length !== 10) throw new BadRequestException('Enter your 10-digit mobile number.');
+    if (!this.limit.hit(`${ip}:phone:${p}`, now.getTime())) throw new HttpException('Too many tries. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
+    const orders = await this.ordersFor(p);
+    if (!orders.length) throw new NotFoundException('We could not find any orders on that mobile number.');
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const challenge = createToken('track-phone-code', { p, h: hashPhone(p, code) }, CODE_MINUTES, now);
+    await this.alerts.send({
+      brandId: orders[0].brandId,
+      channel: 'SMS',
+      to: `+91 ${p}`,
+      kind: 'TRACK_CODE',
+      title: 'Your orders code',
+      body: `${code} is your code to see your orders. It expires in ${CODE_MINUTES} minutes.`,
+      dedupeKey: `track-phone-code:${p}:${now.getTime()}`,
+      now,
+    });
+    const demo = (process.env.OTP_DELIVERY ?? 'demo') === 'demo' && orders.every((o) => o.shipments.every((s) => s.isDemo));
+    return { challenge, sentTo: `+91 ${p.slice(0, 2)}••••••${p.slice(-2)}`, ...(demo ? { demoCode: code } : {}) };
+  }
+
+  verifyPhone(challenge: string, code: string, ip: string, now = new Date()) {
+    if (!this.limit.hit(`${ip}:verify`, now.getTime())) throw new HttpException('Too many tries. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
+    const c = readToken('track-phone-code', challenge, now);
+    if (!c || c.h !== hashPhone(c.p, code.trim())) throw new UnauthorizedException('That code is wrong or has expired.');
+    return { token: createToken('track-phone', { p: c.p }, VIEW_MINUTES, now) };
+  }
+
+  private phoneFrom(token: string | undefined, now: Date): string {
+    const t = readToken('track-phone', token, now);
+    if (!t) throw new UnauthorizedException('Please verify your mobile number again.');
+    return t.p;
+  }
+
+  /** Every order on this number, newest first, in plain words: no courier, case or money details beyond what the customer pays. */
+  async myOrders(token: string | undefined, now = new Date()) {
+    const p = this.phoneFrom(token, now);
+    const orders = await this.ordersFor(p);
+    const open = await this.prisma.redFlag.groupBy({ by: ['orderId'], where: { orderId: { in: orders.map((o) => o.id) }, resolvedAt: null, type: { in: Object.values(REQUESTS).map((r) => r.type) }, raisedById: null }, _count: true });
+    return orders.map((o) => {
+      const s = o.shipments.find((x) => x.status !== 'CANCELLED') ?? o.shipments[0];
+      const items = o.items as { name: string; qty: number }[];
+      return {
+        id: o.id,
+        orderNumber: o.orderNumber,
+        shop: o.brand.name,
+        placedAt: o.createdAt,
+        status: s?.status ?? 'NOT_SHIPPED',
+        expectedDelivery: s?.expectedDelivery ?? null,
+        courier: s?.courier.name ?? null,
+        items: items.map((i) => `${i.name}${i.qty > 1 ? ` × ${i.qty}` : ''}`).join(', '),
+        payOnDelivery: o.paymentMode === 'COD' && s?.status !== 'DELIVERED' ? Number(o.codAmount) : 0,
+        returnStatus: s?.returnRequest?.status ?? null,
+        openRequests: open.find((x) => x.orderId === o.id)?._count ?? 0,
+      };
+    });
+  }
+
+  /** Open one of the customer's orders: the same view as finding it by order number. */
+  async openOrder(token: string | undefined, orderId: string, now = new Date()) {
+    const p = this.phoneFrom(token, now);
+    const o = await this.prisma.order.findUnique({ where: { id: orderId }, select: { id: true, customerPhone: true } });
+    if (!o || last10(o.customerPhone) !== p) throw new NotFoundException('Order not found');
+    return { token: createToken('track-view', { o: o.id }, VIEW_MINUTES, now) };
   }
 
   private orderIdFrom(token: string | undefined, now: Date) {
@@ -143,6 +226,13 @@ export class TrackService {
       throw new BadRequestException('The parcel is already out for delivery or delivered, so the day and address can no longer change.');
     }
     if (body.kind === 'NOT_RECEIVED' && status !== 'DELIVERED') throw new BadRequestException('This order is not marked delivered yet.');
+    if (body.kind === 'DAMAGED' && status !== 'DELIVERED') throw new BadRequestException('You can report this once the order is delivered.');
+    if (body.kind === 'LATE' && ['DELIVERED', 'CANCELLED', 'RTO_DELIVERED'].includes(status)) throw new BadRequestException('This order is no longer on its way.');
+    if (body.kind === 'PAY_ONLINE' && (o.paymentMode !== 'COD' || ['DELIVERED', 'CANCELLED', 'RTO_INITIATED', 'RTO_DELIVERED'].includes(status))) throw new BadRequestException('This order has nothing left to pay on delivery.');
+    if (['LATE', 'PAY_ONLINE'].includes(body.kind)) {
+      const same = await this.prisma.redFlag.findFirst({ where: { orderId: o.id, type: r.type, resolvedAt: null } });
+      if (same) return { ok: true, message: 'We already have this and are on it. You will see the update here.' };
+    }
     if (body.kind === 'REATTEMPT' && !['NDR', 'RTO_INITIATED'].includes(status)) throw new BadRequestException('A new attempt can be asked for only after a failed delivery.');
     const detail =
       body.kind === 'RESCHEDULE'
@@ -180,9 +270,9 @@ export class TrackService {
         message: `Order ${o.orderNumber} · ${text}`,
         ownerId: owner?.id,
         dueAt: new Date(now.getTime() + (r.severity === 'CRITICAL' ? 2 : 4) * HOUR),
-        action: body.kind === 'QUESTION' ? 'Reply to the customer' : body.kind === 'REATTEMPT' ? 'Tell the courier to stop the return' : body.kind === 'NOT_RECEIVED' || body.kind === 'NOBODY_CAME' ? 'Ask the courier for proof' : 'Pass it to the courier',
+        action: body.kind === 'QUESTION' ? 'Reply to the customer' : body.kind === 'PAY_ONLINE' ? 'Send the customer a payment link; once paid, tell the courier not to collect cash' : body.kind === 'DAMAGED' ? 'Ask the customer for photos, then claim from the courier' : body.kind === 'REATTEMPT' ? 'Tell the courier to stop the return' : body.kind === 'NOT_RECEIVED' || body.kind === 'NOBODY_CAME' ? 'Ask the courier for proof' : 'Pass it to the courier',
         // The courier's turn for delivery problems, so the agents chase it in the WhatsApp group.
-        waitingOn: firstTurn(r.type),
+        waitingOn: body.kind === 'DAMAGED' ? 'OURS' : firstTurn(r.type),
         waitingSince: now,
         createdAt: now,
       },
@@ -190,6 +280,11 @@ export class TrackService {
     await this.prisma.issueEvent.create({
       data: { flagId: flag.id, kind: 'MESSAGE', actorName: `${o.customerName} (customer)`, actorParty: 'CUSTOMER', body: text, via: 'TRACKING_PAGE', createdAt: now },
     });
-    return { ok: true, message: 'Thank you. Our team has it and will update you here.' };
+    const said: Partial<Record<RequestKind, string>> = {
+      PAY_ONLINE: 'Thank you. We will send a payment link to your mobile number. Once you pay, the courier will not ask for cash.',
+      LATE: 'Sorry for the wait. We have asked the courier for the reason and a delivery date, and will update you here.',
+      DAMAGED: 'Sorry about this. Our team will contact you for photos and sort out a replacement or refund.',
+    };
+    return { ok: true, message: said[body.kind] ?? 'Thank you. Our team has it and will update you here.' };
   }
 }
