@@ -51,9 +51,10 @@ describe('WhatsApp courier group: the agents answer each real pain point correct
 
   /** A message in the courier's WhatsApp group (through the bridge), and what the agents post back. */
   async function say(courierCode: string, sender: string, text: string) {
-    const since = new Date(Date.now() - 1000);
+    // Only the replies to this message: the previous test's replies are a few milliseconds older.
+    const seen = new Set((await prisma.chatMessage.findMany({ where: { courierCode, toGroup: true, agent: { not: null } }, select: { id: true } })).map((m) => m.id));
     await request(app.getHttpServer()).post('/api/agent/group-message').set('x-agent-token', TOKEN).send({ courierCode, sender, text }).expect(200);
-    const posted = await prisma.chatMessage.findMany({ where: { courierCode, toGroup: true, agent: { not: null }, sentAt: { gte: since } }, orderBy: { sentAt: 'asc' } });
+    const posted = (await prisma.chatMessage.findMany({ where: { courierCode, toGroup: true, agent: { not: null }, sentAt: { gte: new Date(Date.now() - 60_000) } }, orderBy: { sentAt: 'asc' } })).filter((m) => !seen.has(m.id));
     return posted.map((m) => m.body).join(' | ');
   }
 
