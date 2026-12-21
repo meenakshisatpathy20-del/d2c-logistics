@@ -2,6 +2,7 @@ import { ArrowLeft, Check } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Logo } from "@/components/ui/logo";
+import { PortalBar } from "@/components/ui/portal-bar";
 
 export const metadata: Metadata = { title: "How to use" };
 
@@ -71,9 +72,10 @@ const GUIDES: Guide[] = [
     who: "Customer",
     where: "Customer portal → Track my order (no account)",
     steps: [
-      "Enter the order number or AWB and the mobile number, then the code sent by SMS.",
+      "Enter just the mobile number and the code sent by SMS to see every order on it (or one order number and the mobile number).",
       "See where the parcel is, change the address, pick another delivery day, or say nobody came.",
-      "Say a parcel shows delivered but did not arrive, ask for a return, or ask a question. Each request reaches our team as an issue.",
+      "Report a late, missing or damaged parcel, ask to pay online instead of cash, ask for a return, or ask a question. Each request reaches our team as an issue, and the customer sees its status on the order.",
+      "Customers never see our side: no courier chats, cases, agents or courier money. Their own help page is /track/help.",
     ],
   },
 ];
@@ -83,7 +85,7 @@ const VELOCITY: { feature: string; here: string; better: string }[] = [
   { feature: "Compare courier rates and book", here: "Orders → book; Rate calculator", better: "Booked directly with the courier, no aggregator fee. The recommended courier is picked from our own pickup and delivery record." },
   { feature: "Labels and manifest", here: "Orders → label and manifest", better: "Printed straight from the order; packing proof photo kept with it." },
   { feature: "Pickup requests", here: "Pickups; Courier groups", better: "Agents ask in the courier's WhatsApp group, remind every 2 hours, escalate to the manager, and move parcels to another courier when ignored." },
-  { feature: "Tracking page for customers", here: "Customer portal (/track or /t)", better: "Customers also fix the address, pick a day, report a fake attempt or a missing parcel themselves." },
+  { feature: "Tracking page for customers", here: "Customer portal (/track or /t)", better: "Customers see all their orders with one mobile number, fix the address, pick a day, report late, fake attempt, missing or damaged parcels, ask to pay online, and see each answer there." },
   { feature: "NDR handling", here: "Issues → Delivery & NDR; Customer portal", better: "The customer is asked before a parcel goes back (RTO), so fewer returns." },
   { feature: "RTO", here: "Orders → Returning; Returns", better: "Returns checked at the warehouse; damaged, wrong or empty ones become a courier claim." },
   { feature: "COD remittance", here: "Money → COD payouts", better: "Matched parcel by parcel; short and late payments chased automatically." },
@@ -97,10 +99,11 @@ const VELOCITY: { feature: string; here: string; better: string }[] = [
 export default function HelpPage() {
   return (
     <div className="min-h-screen bg-page">
+      <PortalBar side="business" />
       <header className="mx-auto flex max-w-4xl items-center justify-between px-5 pt-6">
         <Logo compact />
-        <Link href="/welcome" className="inline-flex items-center gap-1 text-[13px] font-semibold text-brand-blue hover:underline">
-          <ArrowLeft size={14} /> Front page
+        <Link href="/" className="inline-flex items-center gap-1 text-[13px] font-semibold text-brand-blue hover:underline">
+          <ArrowLeft size={14} /> Back to the app
         </Link>
       </header>
       <main className="mx-auto max-w-4xl px-5 pb-16 pt-8">

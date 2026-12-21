@@ -1,12 +1,13 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, Check, MapPin, MessageCircle, PackageCheck, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, Clock, CreditCard, MapPin, MessageCircle, PackageCheck, PackageX, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useState } from "react";
 import { Logo } from "@/components/ui/logo";
 import { API_URL } from "@/lib/api";
+import { PortalBar } from "@/components/ui/portal-bar";
 
 type View = {
   orderNumber: string;
@@ -32,7 +33,21 @@ type View = {
   returnReasons: Record<string, string>;
   return: { status: string; reverseAwb: string | null; refundAmount: number | null; rejectReason: string | null } | null;
 };
-type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION" | "CONFIRM_ADDRESS" | "RETURN";
+type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION" | "CONFIRM_ADDRESS" | "RETURN" | "LATE" | "DAMAGED" | "PAY_ONLINE";
+type MyOrder = {
+  id: string;
+  orderNumber: string;
+  shop: string;
+  placedAt: string;
+  status: string;
+  expectedDelivery: string | null;
+  courier: string | null;
+  items: string;
+  payOnDelivery: number;
+  returnStatus: string | null;
+  openRequests: number;
+};
+type Challenge = { challenge: string; sentTo: string; demoCode?: string };
 
 const RETURN_STATUS: Record<string, string> = {
   REQUESTED: "Asked: our team is checking it",
@@ -81,10 +96,13 @@ const input = "h-12 w-full rounded-2xl border border-line bg-white px-4 text-[16
 
 export function TrackView() {
   const params = useSearchParams();
+  const [mode, setMode] = useState<"phone" | "order">(params.get("o") ? "order" : "phone");
   const [ref, setRef] = useState(params.get("o") ?? "");
   const [phone, setPhone] = useState("");
-  const [challenge, setChallenge] = useState<{ challenge: string; sentTo: string; demoCode?: string } | null>(null);
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [code, setCode] = useState("");
+  const [phoneToken, setPhoneToken] = useState<string | null>(null);
+  const [orders, setOrders] = useState<MyOrder[] | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,64 +123,151 @@ export function TrackView() {
   };
   const find = (e: FormEvent) => {
     e.preventDefault();
-    run(async () => setChallenge(await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })));
+    run(async () =>
+      setChallenge(mode === "phone" ? await call("phone/start", { method: "POST", body: JSON.stringify({ phone }) }) : await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })),
+    );
   };
   const verify = (e: FormEvent) => {
     e.preventDefault();
     run(async () => {
+      if (mode === "phone") {
+        const r = await call<{ token: string }>("phone/verify", { method: "POST", body: JSON.stringify({ challenge: challenge!.challenge, code }) });
+        setPhoneToken(r.token);
+        setOrders(await call<MyOrder[]>("orders", { token: r.token }));
+        return;
+      }
       const r = await call<{ token: string }>("verify", { method: "POST", body: JSON.stringify({ challenge: challenge!.challenge, code }) });
       setToken(r.token);
       await load(r.token);
     });
   };
+  const openOrder = (id: string) =>
+    run(async () => {
+      const r = await call<{ token: string }>(`orders/${id}/open`, { method: "POST", token: phoneToken! });
+      setToken(r.token);
+      await load(r.token);
+      window.scrollTo({ top: 0 });
+    });
+  const backToOrders = () =>
+    run(async () => {
+      setView(null);
+      setToken(null);
+      setOrders(await call<MyOrder[]>("orders", { token: phoneToken! }));
+    });
+  const switchMode = (m: "phone" | "order") => {
+    setMode(m);
+    setChallenge(null);
+    setCode("");
+    setErr(null);
+  };
 
   return (
     <div className="min-h-screen bg-page pb-16">
-      <header className="mx-auto flex max-w-xl items-center justify-between px-5 pb-2 pt-6">
+      <PortalBar side="customer" />
+      <header className="mx-auto flex max-w-xl items-center justify-between px-5 pb-2 pt-5">
         <Logo compact />
-        <span className="rounded-full bg-brand-orange px-3 py-1 text-[11.5px] font-bold uppercase tracking-[0.12em] text-white">Customer portal</span>
+        <a href="/track/help" className="text-[13px] font-semibold text-brand-orange-dark underline-offset-2 hover:underline">
+          Help
+        </a>
       </header>
       <main className="mx-auto max-w-xl px-5">
         <AnimatePresence mode="wait">
-          {!view ? (
-            <motion.div key="find" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-6 rounded-[28px] bg-brand-orange p-6 text-white shadow-[0_20px_50px_rgba(31,79,209,0.25)]">
+          {view ? (
+            <motion.div key="view" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+              {phoneToken ? (
+                <button onClick={backToOrders} disabled={busy} className="mt-4 flex items-center gap-1.5 text-[14px] font-semibold text-ink-2">
+                  <ArrowLeft size={16} /> All my orders
+                </button>
+              ) : null}
+              <OrderCard v={view} />
+              <Actions v={view} token={token!} onDone={() => load(token!)} />
+            </motion.div>
+          ) : orders ? (
+            <motion.div key="orders" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mt-5">
+              <h1 className="font-display text-[26px] font-bold leading-tight text-navy">Your orders</h1>
+              <p className="mt-1 text-[14px] text-muted">Every order on your mobile number. Tap one to track it or get help.</p>
+              <ul className="mt-4 space-y-2.5">
+                {orders.map((o) => (
+                  <li key={o.id}>
+                    <button onClick={() => openOrder(o.id)} disabled={busy} className="w-full rounded-2xl border border-line bg-white px-4 py-3.5 text-left transition hover:border-brand-orange disabled:opacity-60">
+                      <span className="flex items-start justify-between gap-3">
+                        <span className="min-w-0">
+                          <span className="block text-[15px] font-bold text-ink">Order {o.orderNumber}</span>
+                          <span className="block text-[12.5px] text-muted">
+                            {o.shop} · {day(o.placedAt)}
+                          </span>
+                        </span>
+                        <span className={clsx("shrink-0 rounded-full px-2.5 py-1 text-[12px] font-bold", tone(o.status))}>{SHORT[o.status] ?? o.status.replace(/_/g, " ").toLowerCase()}</span>
+                      </span>
+                      <span className="mt-1.5 block truncate text-[13.5px] text-ink-2">{o.items}</span>
+                      <span className="mt-1 block text-[12.5px] text-muted">
+                        {o.status === "DELIVERED" ? "Delivered" : o.expectedDelivery && !o.status.startsWith("RTO") && o.status !== "CANCELLED" ? `Expected by ${day(o.expectedDelivery)}` : "We will update you soon"}
+                        {o.payOnDelivery > 0 ? ` · Pay ₹${o.payOnDelivery.toLocaleString("en-IN")} on delivery` : ""}
+                        {o.returnStatus ? ` · Return: ${(RETURN_STATUS[o.returnStatus] ?? o.returnStatus).split(":")[0]}` : ""}
+                        {o.openRequests ? ` · ${o.openRequests} request${o.openRequests > 1 ? "s" : ""} with our team` : ""}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {err ? <p className="mt-3 text-[13px] font-semibold text-flag-red">{err}</p> : null}
+            </motion.div>
+          ) : (
+            <motion.div key="find" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-5 rounded-[28px] bg-brand-orange p-6 text-white shadow-[0_20px_50px_rgba(31,79,209,0.25)]">
               <h1 className="font-display text-[28px] font-bold leading-tight">Where is my order?</h1>
               <p className="mt-1 text-[15px] text-white/85">No call needed. Track it, pick a delivery day or tell us if something is wrong.</p>
+              <div role="tablist" className="mt-5 grid grid-cols-2 gap-1 rounded-2xl bg-white/15 p-1 text-[13.5px] font-semibold">
+                {(
+                  [
+                    ["phone", "All my orders"],
+                    ["order", "One order number"],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button key={m} role="tab" aria-selected={mode === m} onClick={() => switchMode(m)} className={clsx("h-10 rounded-xl", mode === m ? "bg-white text-navy" : "text-white/90")}>
+                    {label}
+                  </button>
+                ))}
+              </div>
               {!challenge ? (
-                <form onSubmit={find} className="mt-5 space-y-3">
-                  <input className={input} value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Order number or AWB" aria-label="Order number or AWB" required />
-                  <input className={input} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Mobile number on the order" inputMode="tel" aria-label="Mobile number" required />
-                  <button disabled={busy} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Finding…" : "Find my order"}</button>
+                <form onSubmit={find} className="mt-3 space-y-3">
+                  {mode === "order" ? <input className={input} value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Order number or AWB" aria-label="Order number or AWB" required /> : null}
+                  <input className={input} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your mobile number" inputMode="tel" aria-label="Mobile number" required />
+                  <button disabled={busy} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Finding…" : mode === "phone" ? "Send me a code" : "Find my order"}</button>
                 </form>
               ) : (
-                <form onSubmit={verify} className="mt-5 space-y-3">
+                <form onSubmit={verify} className="mt-3 space-y-3">
                   <p className="text-[14px] text-white/85">We sent a 6-digit code to {challenge.sentTo}.</p>
                   {challenge.demoCode ? <p className="rounded-xl bg-white/15 px-3 py-2 text-[13px]">Demo code: <b>{challenge.demoCode}</b></p> : null}
                   <input className={clsx(input, "tracking-[0.4em]")} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="••••••" inputMode="numeric" aria-label="6-digit code" required />
-                  <button disabled={busy || code.length !== 6} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Checking…" : "Show my order"}</button>
+                  <button disabled={busy || code.length !== 6} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Checking…" : mode === "phone" ? "Show my orders" : "Show my order"}</button>
                   <button type="button" onClick={() => setChallenge(null)} className="w-full text-[13px] font-semibold text-white/80 underline">Use another number</button>
                 </form>
               )}
               {err ? <p className="mt-3 rounded-xl bg-white/15 px-3 py-2 text-[13px] font-semibold">{err}</p> : null}
             </motion.div>
-          ) : (
-            <motion.div key="view" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-              <OrderCard v={view} />
-              <Actions v={view} token={token!} onDone={() => load(token!)} />
-            </motion.div>
           )}
         </AnimatePresence>
         <p className="mt-8 text-center text-[12px] text-faint">Track your order · ऑर्डर ट्रैक करें · Free, no app needed</p>
-        <p className="mt-1 text-center text-[12px] text-faint">
-          Shipping for a business?{" "}
-          <a href="/welcome" className="font-semibold text-muted underline">
-            Business portal
-          </a>
-        </p>
       </main>
     </div>
   );
 }
+
+const SHORT: Record<string, string> = {
+  NOT_SHIPPED: "Preparing",
+  BOOKED: "Packed",
+  PICKUP_SCHEDULED: "Packed",
+  PICKED_UP: "With courier",
+  IN_TRANSIT: "On the way",
+  OUT_FOR_DELIVERY: "Arriving today",
+  NDR: "Delivery missed",
+  DELIVERED: "Delivered",
+  RTO_INITIATED: "Coming back",
+  RTO_DELIVERED: "Returned",
+  CANCELLED: "Cancelled",
+};
+const tone = (status: string) =>
+  status === "DELIVERED" ? "bg-brand-green-soft text-[#0f7a3e]" : status === "NDR" || status.startsWith("RTO") || status === "CANCELLED" ? "bg-brand-pink/15 text-brand-pink" : "bg-brand-orange/10 text-brand-orange-dark";
 
 function OrderCard({ v }: { v: View }) {
   const rank = RANK[v.status] ?? 0;
@@ -240,7 +345,10 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
     { kind: "ADDRESS", label: "Change the delivery address", icon: MapPin, show: v.canChange },
     { kind: "REATTEMPT", label: "I still want it: deliver again", icon: RotateCcw, show: v.status === "NDR" || v.status === "RTO_INITIATED" },
     { kind: "NOBODY_CAME", label: "Nobody came to deliver", icon: UserX, show: v.status === "NDR" || v.status.startsWith("RTO") },
+    { kind: "LATE", label: "My order is late", icon: Clock, show: !v.delivered && !v.status.startsWith("RTO") && v.status !== "CANCELLED" },
+    { kind: "PAY_ONLINE", label: "Pay online instead of cash", icon: CreditCard, show: v.payOnDelivery > 0 && !v.delivered && !v.status.startsWith("RTO") && v.status !== "CANCELLED" },
     { kind: "NOT_RECEIVED", label: "Shows delivered, I did not get it", icon: ShieldAlert, show: v.delivered },
+    { kind: "DAMAGED", label: "Arrived damaged, opened or items missing", icon: PackageX, show: v.delivered },
     { kind: "RETURN", label: `Return this order (within ${v.returnDays} days)`, icon: PackageCheck, show: v.canReturn },
     { kind: "QUESTION", label: "Ask us something", icon: MessageCircle, show: true },
   ];
@@ -310,7 +418,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
                     <input className={input} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Pincode" inputMode="numeric" required aria-label="Pincode" />
                   </>
                 ) : null}
-                <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : o.kind === "CONFIRM_ADDRESS" ? "Landmark, e.g. opposite SBI ATM (optional)" : "Anything we should know (optional)"} required={o.kind === "QUESTION"} aria-label="Message" />
+                <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : o.kind === "DAMAGED" ? "What was wrong? Our team will ask for photos" : o.kind === "CONFIRM_ADDRESS" ? "Landmark, e.g. opposite SBI ATM (optional)" : "Anything we should know (optional)"} required={o.kind === "QUESTION" || o.kind === "DAMAGED"} aria-label="Message" />
                 {err ? <p className="text-[13px] font-semibold text-flag-red">{err}</p> : null}
                 <button disabled={busy} className="h-11 w-full rounded-2xl bg-brand-orange text-[15px] font-bold text-white disabled:opacity-60">{busy ? "Sending…" : "Send"}</button>
               </form>

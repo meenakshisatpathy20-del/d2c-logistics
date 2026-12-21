@@ -17,8 +17,8 @@ export default function WelcomePage() {
     <div className="min-h-screen bg-page">
       <header className="mx-auto flex max-w-5xl items-center justify-between px-5 pt-6">
         <Logo compact />
-        <Link href="/help" className="text-[13px] font-semibold text-brand-blue hover:underline">
-          How it works
+        <Link href="/track/help" className="text-[13px] font-semibold text-brand-blue hover:underline">
+          Help with an order
         </Link>
       </header>
       <main className="mx-auto max-w-5xl px-5 pb-16 pt-10">
