@@ -150,6 +150,16 @@ export class DelhiveryAdapter implements CourierAdapter {
     return out.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
   }
 
+  /** Delhivery's edit API changes the payment type of a booking that is not yet delivered. */
+  async toPrepaid(awb: string): Promise<{ updated: boolean }> {
+    const r = await this.call<{ status?: boolean | string; remark?: string }>('/api/p/edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waybill: awb, pt: 'Pre-paid', cod: 0 }),
+    });
+    return { updated: r.status === true || r.status === 'true' };
+  }
+
   async cancel(awb: string): Promise<{ cancelled: boolean }> {
     const r = await this.call<{ status?: boolean | string; remark?: string }>('/api/p/edit', {
       method: 'POST',

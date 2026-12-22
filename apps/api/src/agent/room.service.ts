@@ -368,7 +368,7 @@ export class RoomService {
         e.kind === 'ASK'
           ? list.length > 1
             ? `${who}, ${list.length} problems need you: ${items(flags)} Please reply here with the executive's name and a time for each AWB.`
-            : `${who}, ${about(f)}. ${sentence(f.message)} Please reply here with the executive's name and a time.`
+            : `${who}, ${about(f)}. ${sentence(f.message)} ${f.type === 'COD_TO_PREPAID' ? 'Please confirm here once the booking shows prepaid.' : "Please reply here with the executive's name and a time."}`
           : e.kind === 'REMINDER'
             ? list.length > 1
               ? `${who}, reminder: ${list.length} cases are still waiting on you: ${items(flags)} Please reply with the executive's name and a time.`

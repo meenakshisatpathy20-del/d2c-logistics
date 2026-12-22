@@ -103,6 +103,11 @@ export class DemoCourierAdapter implements CourierAdapter {
     };
   }
 
+  /** Demo: only Delhivery-style couriers take the change by API; the others are told in their group. */
+  async toPrepaid(awb: string): Promise<{ updated: boolean }> {
+    return { updated: awb.startsWith(this.profile.awbPrefix) && this.code === 'DELHIVERY' };
+  }
+
   async cancel(awb: string): Promise<{ cancelled: boolean }> {
     return { cancelled: awb.startsWith(this.profile.awbPrefix) };
   }

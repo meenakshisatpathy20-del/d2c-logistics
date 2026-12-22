@@ -113,6 +113,8 @@ export interface CourierAdapter {
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
   cancel(awb: string): Promise<{ cancelled: boolean }>;
+  /** The customer paid online: change the booking to prepaid so the executive collects no cash. */
+  toPrepaid?(awb: string): Promise<{ updated: boolean }>;
   /** Return pickup: the courier collects from the customer (consignee) and brings it to our warehouse. */
   bookReturn(req: BookingRequest, now?: Date): Promise<BookingResult>;
   /** Tells the courier to send an executive to the warehouse (live couriers only). */

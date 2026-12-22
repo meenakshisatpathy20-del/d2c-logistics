@@ -55,6 +55,8 @@ export type RaisedType = keyof typeof RAISED;
  */
 export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party }> = {
   NOT_BOOKED: { label: 'Order not booked within 24 hours', group: 'BOOKING', turn: 'OURS' },
+  COD_TO_PREPAID: { label: 'Customer paid online: the courier must not collect cash', group: 'DELIVERY', turn: 'COURIER' },
+  PAID_TWICE: { label: 'Paid online and in cash: one must be refunded (a person decides)', group: 'MONEY', turn: 'OURS' },
   NOT_PACKED: { label: 'Parcels not packed 1 hour before pickup', group: 'PICKUPS', turn: 'VENDOR' },
   PARCELS_WAITING: { label: 'Parcels waiting at a vendor more than 1 working day', group: 'PICKUPS', turn: 'COURIER' },
   NOT_AT_HUB: { label: 'Picked up but not at the hub within 24 hours', group: 'TRANSIT', turn: 'COURIER' },
