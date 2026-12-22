@@ -49,9 +49,22 @@ d2csale.com was down when checked (502), so it is not included.
 10. **Courier connection check.** Each courier's API login is tested every morning, so a "courier authentication failed" error shows up before an urgent order needs that courier (24 Dec).
 11. **Never blocked by a middleman.** No wallet and no "invoice overdue" lock: we book directly with each courier.
 
-## 4. Build list for the rest of the week
+## 4. Remaining gaps from the research, now in the plan
 
-- **22 Dec:** phone and address changes sent to the courier; every RTO we ask for tracked; customer-confirmed failed deliveries.
-- **23 Dec:** pincode embargo fallback; rate cards per weight slab; stuck-lane auto switch; vendor "Ready since" stamp.
-- **24 Dec:** courier invoice check; return receipt check; daily courier connection check.
-- **25 Dec:** full walkthrough of every role, gaps fixed, live site restarted, final demo.
+These came up in the market research and the group, but were not yet on the list:
+
+12. **Weight proof at packing.** The vendor records weight and size (with a photo) when packing. A courier weight charge that comes in later is disputed automatically with that proof, even after the courier's 7-day window. Nothing is deducted until a person settles it.
+13. **COD payout tracking.** Every courier's COD remittance is matched line by line against delivered orders. Each deduction must have a reason, and late payouts are chased past the promised cycle (for example 7 days).
+14. **Failed delivery acted on within hours.** Every failed delivery gets an action (customer asked, reattempt booked or return decided) well inside 36 hours, with a timer on each one, because nearly all of those left longer end in RTO.
+15. **COD confirmation before dispatch.** Risky COD orders (new number, high value, high-RTO pincode) are confirmed by the customer, or offered a pay-online link, before packing.
+16. **Email fallback.** When WhatsApp is down or a courier contact goes quiet, the same message and escalation go by email to that courier's contacts.
+17. **Courier change after booking.** Before pickup, a stuck or blocked parcel can be moved to another courier in one step: cancel, rebook, new label.
+18. **Cases are never closed without a fix.** A case closes only with an outcome and proof, and the person who raised it (team, vendor or customer) can reopen it.
+19. **Equal service for small brands.** Every brand on the platform gets the same timers, autopilot and escalations, whatever its volume.
+
+## 5. Build list for the rest of the week
+
+- **22 Dec:** phone and address changes sent to the courier; every RTO we ask for tracked; customer-confirmed failed deliveries; failed-delivery timer (act within hours); COD confirmation before dispatch.
+- **23 Dec:** pincode embargo fallback; rate cards per weight slab; stuck-lane auto switch; vendor "Ready since" stamp; one-step courier change before pickup.
+- **24 Dec:** courier invoice check; weight proof at packing with auto dispute; COD payout tracking; return receipt check; daily courier connection check with email fallback; cases close only with an outcome and can be reopened.
+- **25 Dec:** check every brand gets the same service; full walkthrough of every role, gaps fixed, live site restarted, final demo.
