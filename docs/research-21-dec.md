@@ -272,6 +272,27 @@ Each item lists the problem, the evidence, what we build, and who gains. Letters
 
 Each day is tested end to end, pushed, and written up in the README.
 
+### Found in the 22 Dec walkthrough (customer, Sakshi as logistics, founder, courier group)
+
+Fixed the same day:
+
+- Customer adds a number, then changes the address: the second change closed the first, so the courier could miss the number. Now the newer ask carries both.
+- The courier's message went to the parcel's oldest open case. Now it goes to the case it is about: "customer not available, RTO" to the customer's "nobody came" (and is refused with the customer's answer), "updated" to the change request (which closes with thanks).
+- "Pickup kal hoga" with no AWB was filed on a parcel already picked up. Now the agent asks which pickup.
+- Each case showed twice on the order page; the plain "delivery failed" and "nobody came" were two rows for one parcel. Now one row each, and the failed delivery folds into the customer's case.
+- The customer portal in Hindi was half English; "Nobody came" stayed on offer after the customer had said it; a page refresh asked for the code again; request names showed our case wording. All fixed.
+
+Added to the plan:
+
+| Day | Gap | Fix |
+|---|---|---|
+| 23 Dec | Issues list still shows a parcel's different cases (new address, nobody came) as separate rows | One row per AWB with its open cases inside (goes with K) |
+| 23 Dec | A risky COD order can be shipped from the order page while the customer is still being asked | "Ship" warns: the customer has not confirmed yet; ship anyway needs a reason |
+| 23 Dec | A failed delivery shows "waiting on us" while the customer has the one-tap question | Shows "waiting on customer" until they answer or 12 h pass (goes with H) |
+| 24 Dec | The agent addresses the WhatsApp name as written ("@Ekart" for "Ekart Ravi") | Match the sender to the courier's contact list and use the person's name (goes with P) |
+| 24 Dec | Customer help page and return reasons are English only | Hindi for both |
+| 25 Dec | 18–22 Dec work is not on the live site yet | Azure restart, then the demo on the live link |
+
 ## Sources
 
 - National Consumer Helpline non-delivery figures, fake attempts: [ClickPost NDR statistics](https://www.clickpost.ai/blog/ndr-failed-delivery-statistics-india), [Cybiqon on fake attempts](https://cybiqon.in/blog/fake-delivery-attempt-ndr-india), [GoCredit on 5.1 lakh complaints](https://gocredit.money/news/51l-ecommerce-complaints-is-your-refund-safe-20260812)

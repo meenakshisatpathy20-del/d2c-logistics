@@ -108,6 +108,15 @@ export class DemoCourierAdapter implements CourierAdapter {
     return { updated: awb.startsWith(this.profile.awbPrefix) && this.code === 'DELHIVERY' };
   }
 
+  /** Demo: like toPrepaid, only Delhivery-style couriers take changes by API; others hear in their group. */
+  async updateConsignee(awb: string): Promise<{ updated: boolean }> {
+    return { updated: awb.startsWith(this.profile.awbPrefix) && this.code === 'DELHIVERY' };
+  }
+
+  async requestRto(awb: string): Promise<{ requested: boolean }> {
+    return { requested: awb.startsWith(this.profile.awbPrefix) && this.code === 'DELHIVERY' };
+  }
+
   async cancel(awb: string): Promise<{ cancelled: boolean }> {
     return { cancelled: awb.startsWith(this.profile.awbPrefix) };
   }

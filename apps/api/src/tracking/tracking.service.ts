@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AlertsService } from '../alerts/alerts.service.js';
-import { type CustomerStep, sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { type CustomerStep, langOf, sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { createToken } from '../auth/session.js';
 import { BrandService } from '../common/brand.service.js';
 import { settleAdvance } from '../common/cod-advance.js';
 import { CouriersService } from '../couriers/couriers.service.js';
@@ -171,6 +172,9 @@ export class TrackingService {
         await sendCustomerUpdate(this.alerts, {
           brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
           courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
+          lang: langOf(s.order),
+          attemptAt: step === 'NDR' ? lastScanAt : undefined,
+          path: step === 'NDR' ? `/track/attempt?t=${encodeURIComponent(createToken('attempt-check', { shipmentId: s.id, at: lastScanAt.toISOString() }, 72 * 60, now))}` : undefined,
         });
       }
       // A new scan clears a "no scan" flag.
@@ -196,6 +200,28 @@ export class TrackingService {
         dueAt: new Date(now.getTime() + 4 * HOUR),
         now,
       });
+    }
+    // A return we asked for: a return scan closes it; a delivery instead is a claim, never a quiet close.
+    if (fresh.length) {
+      const asked = await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'RTO_REQUESTED', resolvedAt: null } });
+      if (asked && status.startsWith('RTO')) {
+        await this.resolve(s.id, ['RTO_REQUESTED'], now, 'Courier started the return');
+      } else if (asked && status === 'DELIVERED') {
+        await this.resolve(s.id, ['RTO_REQUESTED'], now, 'Delivered instead of returned');
+        const value = Number(s.order.orderValue);
+        const cod = s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0;
+        const claim = await this.prisma.redFlag.create({
+          data: {
+            brandId, orderId: s.orderId, shipmentId: s.id, courierCode: s.courierCode, type: 'DELIVERED_AFTER_RTO', severity: 'CRITICAL',
+            title: `${s.awb}: delivered after we asked for it back`,
+            message: `We asked ${s.courier.name} on ${asked.createdAt.toLocaleDateString('en-IN')} to return AWB ${s.awb}, but it was delivered. ${cod > 0 ? `Remit the ₹${cod.toLocaleString('en-IN')} cash if it was collected, or pay` : 'Pay'} the order value ₹${value.toLocaleString('en-IN')} as a claim, with the delivery proof.`,
+            action: 'Claim the order value (or the COD) from the courier, with our return request as proof',
+            ownerId: (await this.brands.ownerFor('FINANCE'))?.id,
+            waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 48 * HOUR), createdAt: now,
+          },
+        });
+        await this.prisma.issueEvent.create({ data: { flagId: claim.id, kind: 'ASK', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: claim.message, createdAt: now } });
+      }
     }
     if (status === 'RTO_DELIVERED' || status === 'DELIVERED') {
       await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, conflict ? 'Held: the courier scans contradict each other' : status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');

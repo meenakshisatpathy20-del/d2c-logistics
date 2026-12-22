@@ -45,6 +45,8 @@ export interface RateQuote {
   effectiveCost?: number;
   /** Set by the comparison: the cheapest reliable courier for this parcel. */
   recommended: boolean;
+  /** Attempts customers in this area told us never happened (last 90 days). */
+  fakeAttempts?: number;
   /** Our team switched this courier off (account on hold, too many misses). */
   switchedOff?: boolean;
   /** Its last booking failed in the past 30 minutes (e.g. authentication): not recommended. */
@@ -113,6 +115,10 @@ export interface CourierAdapter {
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
   cancel(awb: string): Promise<{ cancelled: boolean }>;
+  /** The customer changed the phone or address after booking: change it on the courier's booking. */
+  updateConsignee?(awb: string, c: { phone?: string; address?: string }): Promise<{ updated: boolean }>;
+  /** We want the parcel back: ask the courier to stop delivery and return it (RTO). */
+  requestRto?(awb: string): Promise<{ requested: boolean }>;
   /** The customer paid online: change the booking to prepaid so the executive collects no cash. */
   toPrepaid?(awb: string): Promise<{ updated: boolean }>;
   /** Return pickup: the courier collects from the customer (consignee) and brings it to our warehouse. */

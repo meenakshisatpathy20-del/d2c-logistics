@@ -11,6 +11,10 @@ export type RtoRiskInput = {
   pincode: string;
   addressLine: string;
   pastReturns: number;
+  /** Share of our parcels to this pin code area that came back (0-1), when we have enough to judge. */
+  areaReturnShare?: number | null;
+  /** First order from this mobile number. */
+  newCustomer?: boolean;
 };
 
 const FAR_PREFIXES = ['78', '79', '737', '18', '19', '744'];
@@ -41,6 +45,14 @@ export function rtoRisk(o: RtoRiskInput): { score: number; reasons: string[] } {
   if (o.pastReturns > 0) {
     score += 30;
     reasons.push(`Refused ${o.pastReturns} order${o.pastReturns > 1 ? 's' : ''} before`);
+  }
+  if (o.areaReturnShare != null && o.areaReturnShare >= 0.3) {
+    score += 15;
+    reasons.push(`${Math.round(o.areaReturnShare * 100)}% of our parcels to this area came back`);
+  }
+  if (o.newCustomer && o.paymentMode === 'COD') {
+    score += 5;
+    reasons.push('First order from this number');
   }
   return { score: Math.min(100, score), reasons };
 }

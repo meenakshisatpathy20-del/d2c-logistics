@@ -50,6 +50,7 @@ export class WatchdogService {
       returns: await this.returnStuck(brandId, now),
       rtoUnchecked: await this.rtoUnchecked(brandId, now),
       attempts: await this.attempts(brandId, now),
+      ndr36: await this.ndrNoAction(brandId, now),
       notScanned: await this.handedNotScanned(brandId, now),
     };
     if (Object.values(counts).some(Boolean)) this.log.log(counts);
@@ -262,6 +263,61 @@ export class WatchdogService {
     }
     await this.settle(brandId, 'RTO_NOT_RECEIVED', list.map((s) => s.id), now, async () => 'Checked in at the warehouse');
     return list.length;
+  }
+
+  /**
+   * A failed delivery left alone for 36 hours almost always comes back (RTO).
+   * From 12 hours with no action (no customer answer, no new day or address,
+   * no reattempt, nobody on our team acting), it is raised; from 24 hours it is urgent.
+   */
+  private async ndrNoAction(brandId: string, now: Date) {
+    const list = await this.prisma.shipment.findMany({
+      where: { brandId, status: 'NDR' },
+      include: { order: true, courier: true, events: { where: { status: 'NDR' }, orderBy: { occurredAt: 'desc' }, take: 1 } },
+    });
+    const late: string[] = [];
+    for (const s of list) {
+      const at = s.events[0]?.occurredAt;
+      if (!at) continue;
+      const hours = Math.floor((now.getTime() - at.getTime()) / HOUR);
+      if (hours < 12) continue;
+      const [customer, answered, acted] = await Promise.all([
+        this.prisma.redFlag.count({ where: { shipmentId: s.id, createdAt: { gte: at }, type: { in: ['ADDRESS_CHANGE', 'REATTEMPT_REQUESTED', 'FAKE_ATTEMPT', 'DETAILS_CHANGED'] } } }),
+        this.prisma.auditLog.count({ where: { entityId: s.id, action: 'ATTEMPT_CHECKED', createdAt: { gte: at } } }),
+        this.prisma.redFlag.count({ where: { shipmentId: s.id, type: 'NDR', actedAt: { gte: at } } }),
+      ]);
+      if (customer || answered || acted) continue;
+      late.push(s.id);
+      const left = Math.max(0, 36 - hours);
+      const title = left > 0 ? `Failed delivery ${hours} hours ago, no action: ${left} hours before it usually returns` : `Failed delivery ${hours} hours ago with no action: it will likely come back`;
+      // One parcel, one case: the open "delivery failed" case itself carries the clock.
+      const ndr = await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'NDR', resolvedAt: null } });
+      if (ndr) {
+        const urgent = hours >= 24;
+        if (ndr.title !== title) {
+          await this.prisma.redFlag.update({ where: { id: ndr.id }, data: { title, dueAt: new Date(at.getTime() + 36 * HOUR), action: 'Call the customer, then pick a day, fix the address or ask the courier for a reattempt', ...(urgent ? { severity: 'CRITICAL' } : {}) } });
+        }
+        const mark = urgent ? '24 hours since the failed delivery' : '12 hours since the failed delivery';
+        const said = await this.prisma.issueEvent.findFirst({ where: { flagId: ndr.id, body: { startsWith: mark } } });
+        if (!said) await this.prisma.issueEvent.create({ data: { flagId: ndr.id, kind: 'SYSTEM', actorName: 'Watch clock', actorParty: 'SYSTEM', body: `${mark} and no action yet. Most parcels left 36 hours come back: call the customer now.`, createdAt: now } });
+        continue;
+      }
+      await this.raise(brandId, now, {
+        shipmentId: s.id,
+        type: 'NDR_36H',
+        severity: hours >= 24 ? 'CRITICAL' : 'WARNING',
+        title,
+        message: `${s.courier.name} · ${s.awb} · ${s.order.customerName}, ${s.order.city} · courier said: ${s.events[0]?.remark ?? 'not delivered'}. The customer has not answered the "did anyone come?" message.`,
+        action: 'Call the customer, then pick a day, fix the address or ask the courier for a reattempt',
+        dueAt: new Date(at.getTime() + 36 * HOUR),
+        role: 'SUPPORT',
+      });
+    }
+    await this.settle(brandId, 'NDR_36H', late, now, async (f) => {
+      const s = f.shipmentId ? await this.prisma.shipment.findUnique({ where: { id: f.shipmentId } }) : null;
+      return s?.status === 'DELIVERED' ? 'Delivered' : s?.status?.startsWith('RTO') ? 'Returned to seller' : 'Attempt recorded';
+    });
+    return late.length;
   }
 
   /** Three or more failed attempts: call the customer before it goes back. */

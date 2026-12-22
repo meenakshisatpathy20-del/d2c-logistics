@@ -196,6 +196,11 @@ model Order {
   codAdvance    Decimal     @default(0) @db.Decimal(12, 2) // paid online at checkout; the courier collects codAmount
   advanceStatus String? // PAID, ADJUSTED, FORFEITED, REFUNDED
   codConfirmed  Boolean? // null = not asked yet
+  altPhone      String? // a second number the customer gave for delivery
+  addressLat    Float? // map pin dropped by the customer
+  addressLng    Float?
+  digipin       String? // India Post DIGIPIN for the pin, printed on the label and sent to the courier
+  language      String? // customer's language for messages: en (default) or hi
   weightGrams   Int
   lengthCm      Int
   breadthCm     Int

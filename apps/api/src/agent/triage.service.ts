@@ -8,7 +8,7 @@ import { IssuesService } from '../issues/issues.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AGENT_NAME } from './agent.service.js';
 import { llmTriage } from './llm.js';
-import { RoomService } from './room.service.js';
+import { CONFIRMED, NOT_AVAILABLE, RoomService } from './room.service.js';
 import { type ChatLine, chatRefs, cleanName, looksLikeAwb, numberedParts, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
 import { timeLabel } from './when.js';
 
@@ -194,7 +194,23 @@ export class TriageService {
         for (const ref of refs) if (!known.has(ref) && looksLikeAwb(ref)) unmatched.push(ref);
         // One case per pickup for pickup problems (a list of 8 AWBs at one vendor is one chase), else per parcel.
         const done = new Set<string>();
-        for (const s of ships) {
+        // "Pickup kal hoga" with no AWB is not about the last parcel talked of if that one is already picked up.
+        const pickupTalk = !own && !!r.type && groupOf(r.type) === 'PICKUPS';
+        const usable = pickupTalk ? ships.filter((s) => ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)) : ships;
+        if (pickupTalk && !usable.length && courier && party !== 'OURS') {
+          const pending = await this.prisma.redFlag.findMany({ where: { brandId, courierCode: courier.code, resolvedAt: null, pickupId: { not: null } }, include: { pickup: { include: { warehouse: true } } }, take: 2 });
+          if (pending.length === 1) {
+            await this.issues.logChat(pending[0].id, { party, who: l.sender, body: l.body, kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
+            flagIds.push(pending[0].id);
+            updated.add(pending[0].id);
+            href = `/issues/${pending[0].id}`;
+            did.push(`Updated ${pending[0].title} (the only pickup open with ${courier.name})`);
+          } else {
+            did.push('Pickup message with no AWB, and the last parcel talked of is already picked up: asked which pickup');
+            await this.room.post(brandId, courier.code, 'TRIAGE', `@${l.sender.split(' ')[0]}, which pickup is this about? Please send the AWB or the vendor name.`, { toGroup: true, reason: 'No AWB in the message and no single open pickup to match it to.', confidence: 'HIGH', at: new Date(now.getTime() + 1) });
+          }
+        }
+        for (const s of usable) {
           const type = r.type && RAISED[r.type] ? r.type : typeForStatus(s.status);
           const key = groupOf(type) === 'PICKUPS' && s.pickupId ? `p:${s.pickupId}` : `s:${s.id}`;
           if (done.has(key)) continue;
@@ -373,7 +389,7 @@ export class TriageService {
     const pickupCase = groupOf(type) === 'PICKUPS' && s.pickupId;
     // The parcel's own case first: a reply naming this AWB is about it, not another parcel on the same pickup.
     const open =
-      (await this.prisma.redFlag.findFirst({ where: { brandId, resolvedAt: null, shipmentId: s.id }, orderBy: { createdAt: 'asc' } })) ??
+      pickCase(await this.prisma.redFlag.findMany({ where: { brandId, resolvedAt: null, shipmentId: s.id }, orderBy: { createdAt: 'asc' } }), l.body, type) ??
       (pickupCase ? await this.prisma.redFlag.findFirst({ where: { brandId, resolvedAt: null, pickupId: s.pickupId }, orderBy: { createdAt: 'asc' } }) : null);
     if (open) {
       await this.issues.logChat(open.id, { party, who: l.sender, body: l.body, kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
@@ -446,4 +462,23 @@ export class TriageService {
       rows: rows.map((m) => ({ id: m.id, at: m.sentAt, sender: m.sender, party: m.party, courierCode: m.courierCode, body: m.body, kind: m.kind, refs: m.refs, unmatched: m.unmatched, flagIds: m.flagIds, promiseAt: m.promiseAt, readBy: m.readBy })),
     };
   }
+}
+
+/**
+ * A parcel can have several open cases (a new address, a failed delivery, the
+ * customer's "nobody came"): a courier message goes to the one it is about.
+ */
+export function pickCase<T extends { type: string; waitingOn: string | null }>(open: T[], body: string, type: string): T | null {
+  if (!open.length) return null;
+  // In order of priority: the customer's own word first.
+  const by = (types: string[]) => types.map((t) => open.find((f) => f.type === t)).find(Boolean);
+  if (NOT_AVAILABLE.test(body)) {
+    const f = by(['FAKE_ATTEMPT', 'RTO_REQUESTED', 'NDR', 'NDR_36H', 'REATTEMPT_REQUESTED']);
+    if (f) return f;
+  }
+  if (CONFIRMED.test(body)) {
+    const f = by(/address|phone|number/i.test(body) ? ['DETAILS_CHANGED'] : /prepaid|cod|cash/i.test(body) ? ['COD_TO_PREPAID'] : /rto|return/i.test(body) ? ['RTO_REQUESTED'] : ['DETAILS_CHANGED', 'COD_TO_PREPAID', 'RTO_REQUESTED']);
+    if (f) return f;
+  }
+  return open.find((f) => f.type === type) ?? open.find((f) => groupOf(f.type) === groupOf(type)) ?? open.find((f) => f.waitingOn === 'COURIER') ?? open[0];
 }

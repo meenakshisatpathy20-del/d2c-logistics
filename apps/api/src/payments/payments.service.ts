@@ -235,7 +235,7 @@ export class PaymentsService {
       const closed = await this.ledger.settle(brandId, o.id, r, now);
       if (!s && o.status === 'NEW' && guardOn() && (was === 'PENDING' || was === 'MISMATCH' || was === 'REFUNDED')) {
         // Still waiting for the customer to confirm the address: the money alone does not ship it.
-        const waiting = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE'] }, resolvedAt: null } });
+        const waiting = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE', 'COD_CONFIRM'] }, resolvedAt: null } });
         if (waiting) return { orderNumber, status: r.status, did: 'Paid; books once the customer confirms the address', reason: r.reason };
         // It was held only for the money: book it now, nobody has to remember.
         try {
@@ -343,7 +343,7 @@ export class PaymentsService {
       }
     }
     // The customer's "pay online" request is answered.
-    const asked = await this.prisma.redFlag.findMany({ where: { brandId, orderId: o.id, type: 'PAY_ONLINE', resolvedAt: null } });
+    const asked = await this.prisma.redFlag.findMany({ where: { brandId, orderId: o.id, type: { in: ['PAY_ONLINE', 'COD_CONFIRM'] }, resolvedAt: null } });
     for (const f of asked) {
       await this.prisma.redFlag.update({ where: { id: f.id }, data: { resolvedAt: now, outcome: 'Paid online: no cash to pay on delivery', waitingOn: null, faultParty: 'NONE' } });
       await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'RESOLVED', actorName: 'Payment guard', actorParty: 'SYSTEM', body: `${inr(full.received)} received online (${full.reference}). The order is now prepaid.`, createdAt: now } });

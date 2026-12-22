@@ -92,7 +92,7 @@ export class DocumentsService {
       .fillColor(NAVY)
       .text(`${o.addressLine}${o.city ? `, ${o.city}` : ''}${o.state ? `, ${o.state}` : ''}`, 14, 184, { width: W - 28 });
     doc.font('Helvetica-Bold').fontSize(16).text(`PIN ${o.pincode}`, 14, doc.y + 4);
-    doc.font('Helvetica').fontSize(10).text(`Mobile ${o.customerPhone}`, 14, doc.y + 2);
+    doc.font('Helvetica').fontSize(10).text(`Mobile ${o.customerPhone}${o.altPhone ? ` / ${o.altPhone}` : ''}${o.digipin ? `   DIGIPIN ${o.digipin}` : ''}`, 14, doc.y + 2);
 
     const payY = 278;
     const cod = o.paymentMode === 'COD';

@@ -45,10 +45,26 @@ export function needFor(type: string | null | undefined, awbs: string): string {
       return 'the UTR (bank reference) and the date of payment';
     case 'CREDIT_NOTE_PENDING':
       return 'the credit note number, or the statement line showing the adjustment';
+    case 'DETAILS_CHANGED':
+      return `a confirmation that the booking${on} shows the new phone and address`;
+    case 'COD_TO_PREPAID':
+      return `a confirmation that the booking${on} shows prepaid (do not collect cash)`;
+    case 'RTO_REQUESTED':
+      return `a confirmation that the parcel${on} is marked RTO and will not be delivered`;
+    case 'DELIVERED_AFTER_RTO':
+      return `the claim amount and the payment date${on}`;
+    case 'NDR':
+    case 'NDR_36H':
+      return `the reattempt date and the executive's name${on}`;
     default:
       return `the executive's name and a pickup time${on}`;
   }
 }
+
+/** A courier's "customer not available" kind of reason for not delivering. */
+export const NOT_AVAILABLE = /not (available|reachable|responding|picking)|unavailable|no response|cnr|door ?lock|refus|rto|out of station|call(s)? not (picked|answered)/i;
+/** "Updated", "changed", "ho gaya", "kar diya": the courier did what was asked. */
+export const CONFIRMED = /\b(updated?|changed|edited|done|marked|ho gaya|ho gya|kar diya|kar diye|kr diya|confirmed?)\b/i;
 
 export type LineDone = {
   brandId: string;
@@ -71,6 +87,15 @@ export type LineDone = {
  * clock speaks up when a time passes. What an agent says in the group goes out
  * through the WhatsApp bridge; with no bridge it shows in the app only.
  */
+/** How the autopilot ends its first message for cases that need a confirmation, not a time. */
+const CLOSING: Record<string, string> = {
+  COD_TO_PREPAID: 'Please confirm here once the booking shows prepaid.',
+  DETAILS_CHANGED: 'Please confirm here once the booking is updated.',
+  RTO_REQUESTED: 'Please confirm here once it is marked RTO.',
+  DELIVERED_AFTER_RTO: 'Please confirm the claim amount and date here.',
+  FAKE_ATTEMPT: "Please reply here with the executive's name, the call log and the reattempt time.",
+};
+
 @Injectable()
 export class RoomService {
   private readonly log = new Logger(RoomService.name);
@@ -280,6 +305,31 @@ export class RoomService {
       }
     }
 
+    // Proof: "customer not available" against the customer's own word that nobody came.
+    if (flag.type === 'FAKE_ATTEMPT' && NOT_AVAILABLE.test(d.body)) {
+      const said = await this.prisma.auditLog.findFirst({ where: { brandId: d.brandId, action: 'ATTEMPT_CHECKED', entityId: flag.shipmentId ?? '' }, orderBy: { createdAt: 'desc' } });
+      const note = (said?.after as { note?: string } | null)?.note;
+      const why = `The customer told us${said ? ` at ${clock(said.createdAt)}` : ''} that nobody came or called${note ? `: "${note}"` : ''}.`;
+      await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Excuse not accepted (confidence high): ${why}`, createdAt: d.now } });
+      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+      const awb = flag.shipment?.awb ?? awbs;
+      await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted for AWB ${awb}. ${why} Please do not mark it RTO. Reattempt today and share the executive's name and the call log.`, d.body), { toGroup: true, reason: `The customer answered the one-tap check after the failed delivery. ${why} A return needs the call record.`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+      return;
+    }
+    // "Updated" from the courier closes a request to change the booking (the RTO request waits for the scan).
+    if (['DETAILS_CHANGED', 'COD_TO_PREPAID', 'RTO_REQUESTED'].includes(flag.type) && CONFIRMED.test(d.body) && !/\?/.test(d.body)) {
+      const awb = flag.shipment?.awb ?? awbs;
+      if (flag.type === 'RTO_REQUESTED') {
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'REPLY', actorName: d.sender, actorParty: 'COURIER', body: d.body, createdAt: d.now } });
+        await this.post(d.brandId, d.courier.code, 'CHASER', `Thanks @${name}. AWB ${awb} closes when the return scan shows; please make sure it is not delivered and no cash is collected.`, { toGroup: true, reason: 'A return closes on the courier scan, not on a chat message.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
+      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome: `Confirmed by ${d.sender} in the ${d.courier.name} group`, waitingOn: null, waitingSince: null, faultParty: 'NONE' } });
+      await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'RESOLVED', actorName: d.sender, actorParty: 'COURIER', body: d.body, createdAt: d.now } });
+      await this.post(d.brandId, d.courier.code, 'CHASER', `Thanks @${name}, noted: AWB ${awb} is updated.`, { toGroup: true, reason: 'The courier confirmed the change on its booking.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+      return;
+    }
+
     // Chaser: what the courier's answer means for the clock.
     let say: string | null = null;
     let reason = '';
@@ -367,8 +417,8 @@ export class RoomService {
       const text =
         e.kind === 'ASK'
           ? list.length > 1
-            ? `${who}, ${list.length} problems need you: ${items(flags)} Please reply here with the executive's name and a time for each AWB.`
-            : `${who}, ${about(f)}. ${sentence(f.message)} ${f.type === 'COD_TO_PREPAID' ? 'Please confirm here once the booking shows prepaid.' : "Please reply here with the executive's name and a time."}`
+            ? `${who}, ${list.length} problems need you: ${items(flags)} ${flags.every((x) => CLOSING[x.type] && x.type !== 'FAKE_ATTEMPT') ? 'Please confirm each one here.' : "Please reply here with the executive's name and a time for each AWB."}`
+            : `${who}, ${about(f)}. ${sentence(f.message)} ${CLOSING[f.type] ?? "Please reply here with the executive's name and a time."}`
           : e.kind === 'REMINDER'
             ? list.length > 1
               ? `${who}, reminder: ${list.length} cases are still waiting on you: ${items(flags)} Please reply with the executive's name and a time.`

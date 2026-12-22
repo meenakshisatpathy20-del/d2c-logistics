@@ -5,6 +5,7 @@ import { BrandService } from '../common/brand.service.js';
 import { riskLevel, rtoRisk } from '../common/rto-risk.js';
 import { slotLabel } from '../common/ist.js';
 import { CouriersService } from '../couriers/couriers.service.js';
+import { ConsigneeService, SYNCABLE } from './consignee.service.js';
 import { BillingService } from '../billing/billing.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { laneFor } from './lanes.js';
@@ -86,6 +87,7 @@ export class OrdersService {
     private readonly brands: BrandService,
     private readonly couriers: CouriersService,
     private readonly billing: BillingService,
+    private readonly consignee: ConsigneeService,
   ) {}
 
   /** The Orders screen: one page of a tab, with search, filters and every tab's count. */
@@ -206,7 +208,7 @@ export class OrdersService {
         rtoWarehouse: true,
         messages: { orderBy: { createdAt: 'asc' } },
         // Problems about the order itself, before it has a shipment (e.g. not booked in 24 hours).
-        redFlags: { where: { resolvedAt: null }, include: { owner: true }, orderBy: { createdAt: 'desc' } },
+        redFlags: { where: { resolvedAt: null, shipmentId: null }, include: { owner: true }, orderBy: { createdAt: 'desc' } },
         shipments: {
           orderBy: { createdAt: 'desc' },
           include: {
@@ -236,7 +238,7 @@ export class OrdersService {
       createdAt: o.createdAt,
       brand: o.productBrand ?? 'D2C',
       items: o.items,
-      customer: { name: o.customerName, phone: o.customerPhone, address: o.addressLine, city: o.city, state: o.state, pincode: o.pincode },
+      customer: { name: o.customerName, phone: o.customerPhone, altPhone: o.altPhone, address: o.addressLine, city: o.city, state: o.state, pincode: o.pincode, digipin: o.digipin, language: o.language ?? 'en' },
       payment: {
         mode: o.paymentMode,
         orderValue: Number(o.orderValue),
@@ -251,7 +253,12 @@ export class OrdersService {
       pickupFrom: { code: o.pickupWarehouse.code, name: o.pickupWarehouse.name, city: o.pickupWarehouse.city, pincode: o.pickupWarehouse.pincode },
       returnTo: o.rtoWarehouse ? { name: o.rtoWarehouse.name, city: o.rtoWarehouse.city } : null,
       rtoRisk: { score: risk.score, level: riskLevel(risk.score), reasons: risk.reasons },
-      canEdit: o.status !== 'CANCELLED' && (!live || PRE_PICKUP.includes(live.status)),
+      // With the courier: the phone and address can still change (they are passed on); the rest is fixed.
+      canEdit: o.status !== 'CANCELLED' && (!live || SYNCABLE.includes(live.status)),
+      canEditAll: o.status !== 'CANCELLED' && (!live || PRE_PICKUP.includes(live.status)),
+      // Picked up and not delivered: we can ask the courier to bring it back.
+      canAskReturn: !!live && ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'NDR'].includes(live.status) && !(await this.prisma.redFlag.findFirst({ where: { shipmentId: live.id, type: 'RTO_REQUESTED', resolvedAt: null } })),
+      liveShipmentId: live?.id ?? null,
       canEditPincode: o.status !== 'CANCELLED' && !live,
       canCancel: o.status !== 'CANCELLED' && (!live || PRE_PICKUP.includes(live.status)),
       shipments: o.shipments.map((s) => ({
@@ -372,9 +379,22 @@ export class OrdersService {
     if (!o) throw new NotFoundException('Order not found');
     const s = o.shipments[0];
     if (o.status === 'CANCELLED') throw new BadRequestException('A cancelled order cannot be changed');
-    if (s && !PRE_PICKUP.includes(s.status)) throw new BadRequestException('The courier already has this parcel; details can no longer change');
     if (s && (patch.pincode !== undefined || patch.weightGrams !== undefined)) {
       throw new BadRequestException('Pin code and weight set the courier rate. Cancel the shipment and book again to change them.');
+    }
+    // Booked: a new phone or address is passed to the courier (by API, or told in its group), not left in our panel.
+    if (s) {
+      if (patch.customerName !== undefined || patch.city !== undefined || patch.state !== undefined) {
+        if (!PRE_PICKUP.includes(s.status)) throw new BadRequestException('The courier already has this parcel: only the phone and address can still change.');
+      }
+      const sync = patch.customerPhone !== undefined || patch.addressLine !== undefined;
+      const { customerPhone, addressLine, ...rest } = patch;
+      if (Object.keys(rest).length) await this.prisma.order.update({ where: { id: o.id }, data: rest });
+      if (sync) {
+        const actor = actorId ? await this.prisma.user.findUnique({ where: { id: actorId }, select: { name: true } }) : null;
+        await this.consignee.change(o.id, { phone: customerPhone, addressLine }, { name: actor?.name ?? 'Our team', party: 'OURS', actorId }, now);
+      }
+      return this.detail(o.id);
     }
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, (o as Record<string, unknown>)[k]]));
     await this.prisma.order.update({ where: { id: o.id }, data: patch });

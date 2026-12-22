@@ -9,7 +9,29 @@ import { fullLink } from './alerts.service.js';
  */
 export type CustomerStep = 'BOOKED' | 'OUT_FOR_DELIVERY' | 'NDR' | 'RTO_INITIATED' | 'DELIVERED';
 
-export function customerText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null }, link: string) {
+export type Lang = 'en' | 'hi';
+/** The customer's language: set on the order (store or portal), else the platform default. */
+export const langOf = (o: { language?: string | null }): Lang => ((o.language ?? process.env.CUSTOMER_LANGUAGE) === 'hi' ? 'hi' : 'en');
+
+/** Hindi for Tier 2 and 3 customers; amounts and links stay as they are. */
+function hindiText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null }, link: string) {
+  const pay = o.cod > 0 ? ` ₹${o.cod.toLocaleString('en-IN')} तैयार रखें (नकद या UPI, सिर्फ़ कूरियर को).` : '';
+  switch (step) {
+    case 'BOOKED':
+      return `आपका ऑर्डर ${o.orderNumber} ${o.courier} से भेज दिया गया है. ट्रैक करें, डिलीवरी का दिन चुनें या पता ठीक करें: ${link}`;
+    case 'OUT_FOR_DELIVERY':
+      return `आपका ऑर्डर ${o.orderNumber} आज पहुँचेगा.${pay} घर पर नहीं हैं? दूसरा दिन चुनें: ${link}`;
+    case 'NDR':
+      return `ऑर्डर ${o.orderNumber} की डिलीवरी नहीं हो पाई${o.remark ? ` (कूरियर: ${o.remark})` : ''}. क्या कूरियर सच में आया था? एक टैप में बताएं: ${link}`;
+    case 'RTO_INITIATED':
+      return `ऑर्डर ${o.orderNumber} हमें वापस भेजा जा रहा है. अब भी चाहिए? आज ही बताएं: ${link}`;
+    case 'DELIVERED':
+      return `ऑर्डर ${o.orderNumber} डिलीवर हो गया. नहीं मिला? 48 घंटे में बताएं: ${link}`;
+  }
+}
+
+export function customerText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null }, link: string, lang: Lang = 'en') {
+  if (lang === 'hi') return hindiText(step, o, link);
   const pay = o.cod > 0 ? ` Keep ₹${o.cod.toLocaleString('en-IN')} ready (cash or UPI to the courier only).` : '';
   switch (step) {
     case 'BOOKED':
@@ -17,7 +39,7 @@ export function customerText(step: CustomerStep, o: { orderNumber: string; couri
     case 'OUT_FOR_DELIVERY':
       return `Your order ${o.orderNumber} arrives today.${pay} Not home? Pick another day: ${link}`;
     case 'NDR':
-      return `We could not deliver order ${o.orderNumber}${o.remark ? ` (${o.remark})` : ''}. Pick a new day or fix the address. Nobody came? Tell us: ${link}`;
+      return `We could not deliver order ${o.orderNumber}${o.remark ? ` (courier says: ${o.remark})` : ''}. Did the courier really come? Tell us in one tap: ${link}`;
     case 'RTO_INITIATED':
       return `Order ${o.orderNumber} is being sent back to us. Still want it? Tell us today: ${link}`;
     case 'DELIVERED':
@@ -27,19 +49,22 @@ export function customerText(step: CustomerStep, o: { orderNumber: string; couri
 
 export async function sendCustomerUpdate(
   alerts: AlertsService,
-  m: { brandId: string; shipmentId: string; step: CustomerStep; phone: string; orderNumber: string; courier: string; cod: number; remark?: string | null; now: Date },
+  m: { brandId: string; shipmentId: string; step: CustomerStep; phone: string; orderNumber: string; courier: string; cod: number; remark?: string | null; now: Date; lang?: Lang; path?: string; attemptAt?: Date },
 ) {
-  const link = fullLink(`/track?o=${encodeURIComponent(m.orderNumber)}`);
+  // A failed delivery gets its own one-tap link ("did the courier come?"), no sign-in needed.
+  const path = m.path ?? `/track?o=${encodeURIComponent(m.orderNumber)}`;
+  const link = fullLink(path);
   return alerts.send({
     brandId: m.brandId,
     channel: 'SMS',
     to: `+91 ${m.phone.replace(/\D/g, '').slice(-10)}`,
     kind: `CUSTOMER_${m.step}`,
     title: `Customer update: ${m.step.replace(/_/g, ' ').toLowerCase()} · ${m.orderNumber}`,
-    body: customerText(m.step, m, link),
-    link: `/track?o=${encodeURIComponent(m.orderNumber)}`,
+    body: customerText(m.step, m, link, m.lang),
+    link: path,
     // One message per step per parcel, however often tracking runs.
-    dedupeKey: `customer:${m.shipmentId}:${m.step}`,
+    // A second failed attempt on another day asks again.
+    dedupeKey: `customer:${m.shipmentId}:${m.step}${m.attemptAt ? `:${m.attemptAt.toISOString()}` : ''}`,
     now: m.now,
   });
 }

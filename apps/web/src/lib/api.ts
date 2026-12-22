@@ -300,7 +300,7 @@ export type OrderDetail = {
   createdAt: string;
   brand: string;
   items: { name: string; qty: number; price: number }[];
-  customer: { name: string; phone: string; address: string; city: string; state: string; pincode: string };
+  customer: { name: string; phone: string; altPhone: string | null; address: string; city: string; state: string; pincode: string; digipin: string | null; language: string };
   payment: { mode: "COD" | "PREPAID"; orderValue: number; collect: number; advance: number; advanceStatus: string | null; check: string | null; checkNote: string | null };
   parcel: { weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number };
   pickupFrom: { code: string; name: string; city: string; pincode: string };
@@ -308,6 +308,9 @@ export type OrderDetail = {
   rtoRisk: { score: number; level: "LOW" | "MEDIUM" | "HIGH"; reasons: string[] };
   canEdit: boolean;
   canEditPincode: boolean;
+  canEditAll: boolean;
+  canAskReturn: boolean;
+  liveShipmentId: string | null;
   canCancel: boolean;
   shipments: {
     id: string;
@@ -335,6 +338,9 @@ export type OrderDetail = {
 export const getOrder = (id: string) => request<OrderDetail>(`/api/orders/${encodeURIComponent(id)}`);
 export const editOrder = (id: string, patch: Partial<{ customerName: string; customerPhone: string; addressLine: string; city: string; state: string; pincode: string; weightGrams: number }>) =>
   request<OrderDetail>(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+/** We want the parcel back: the courier is asked to return it; a later "delivered" becomes a claim. */
+export const askReturn = (shipmentId: string, reason: string) =>
+  request<{ id: string; byApi: boolean; already: boolean }>(`/api/shipments/${shipmentId}/rto-request`, { method: "POST", body: JSON.stringify({ reason }) });
 export const cancelOrder = (id: string, scope: "shipment" | "order", reason: string) =>
   request<OrderDetail>(`/api/orders/${id}/cancel`, { method: "POST", body: JSON.stringify({ scope, reason }) });
 

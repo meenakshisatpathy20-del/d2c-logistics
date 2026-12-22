@@ -12,11 +12,12 @@ import { WeightService } from './weight.service.js';
 import { BillingController } from '../billing/billing.controller.js';
 import { BillingService } from '../billing/billing.service.js';
 import { RtoService } from './rto.service.js';
+import { ConsigneeService } from './consignee.service.js';
 
 @Module({
   imports: [CouriersModule, AlertsModule],
   controllers: [ShipmentsController, BillingController],
-  providers: [RtoService, BillingService, WeightService, ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
-  exports: [BillingService, ShipmentsService, BrandService, DocumentsService, OrdersService, PaymentLedgerService],
+  providers: [ConsigneeService, RtoService, BillingService, WeightService, ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
+  exports: [ConsigneeService, BillingService, ShipmentsService, BrandService, DocumentsService, OrdersService, PaymentLedgerService],
 })
 export class ShipmentsModule {}

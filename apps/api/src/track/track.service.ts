@@ -7,6 +7,8 @@ import { BrandService } from '../common/brand.service.js';
 import { firstTurn } from '../issues/issue-rules.js';
 import { RETURN_REASONS, ReturnsService, returnDays, type ReturnReason } from '../returns/returns.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ConsigneeService, SYNCABLE } from '../shipments/consignee.service.js';
+import { digipin, inIndia, isDigipin } from '../common/digipin.js';
 
 const CODE_MINUTES = 10;
 const VIEW_MINUTES = 120;
@@ -30,8 +32,24 @@ export const REQUESTS = {
   LATE: { type: 'DELAYED', title: 'Customer says the order is late', severity: 'WARNING' },
   DAMAGED: { type: 'DAMAGED', title: 'Customer says it arrived damaged, opened or with items missing', severity: 'CRITICAL' },
   PAY_ONLINE: { type: 'PAY_ONLINE', title: 'Customer wants to pay online instead of cash', severity: 'WARNING' },
+  PHONE: { type: 'DETAILS_CHANGED', title: 'Customer gave another number for the delivery person', severity: 'WARNING' },
+  CONFIRM_COD: { type: 'COD_CONFIRM', title: 'Customer confirmed cash on delivery', severity: 'WARNING' },
+  NOT_MY_ORDER: { type: 'COD_CONFIRM', title: 'Customer says they did not place this order', severity: 'CRITICAL' },
 } as const;
 export type RequestKind = keyof typeof REQUESTS;
+
+/** What the customer reads about their own requests: plain words, never our case wording. */
+const CUSTOMER_TITLE: Record<string, string> = {
+  DETAILS_CHANGED: 'New phone or address sent to the courier',
+  COD_CONFIRM: 'Confirm your cash-on-delivery order',
+  FAKE_ATTEMPT: 'You told us nobody came',
+  ADDRESS_CHANGE: 'New delivery day or address',
+  ADDRESS_UNCLEAR: 'Confirm your address',
+  PAY_ONLINE: 'Pay online instead of cash',
+  DELAYED: 'You told us the order is late',
+};
+const customerOutcome = (o: string | null) =>
+  !o ? null : /by API|booking/.test(o) ? 'The courier has the new details' : /newer change/.test(o) ? 'Sent again with your newer change' : /^Booked$/.test(o) ? 'Shipped' : o;
 
 /**
  * Customer Delivery Hub: one link, no app, no password. The customer finds the
@@ -49,6 +67,7 @@ export class TrackService {
     private readonly brands: BrandService,
     private readonly alerts: AlertsService,
     private readonly returns: ReturnsService,
+    private readonly consignee: ConsigneeService,
   ) {}
 
   /** The customer's order on any brand of the platform: order number or AWB, and the mobile number must match. */
@@ -207,11 +226,19 @@ export class TrackService {
       returnDays: returnDays(),
       returnReasons: RETURN_REASONS,
       return: s?.returnRequest ? { status: s.returnRequest.status, reverseAwb: s.returnRequest.reverseAwb, refundAmount: s.returnRequest.refundAmount === null ? null : Number(s.returnRequest.refundAmount), rejectReason: s.returnRequest.rejectReason } : null,
-      requests: o.redFlags.map((f) => ({ title: f.title, at: f.createdAt, open: !f.resolvedAt, outcome: f.outcome })),
+      requests: o.redFlags.map((f) => ({ title: f.type === 'DETAILS_CHANGED' ? `New ${/phone and address/.test(f.title) ? 'phone and address' : /phone/.test(f.title) ? 'phone number' : 'address'} sent to the courier` : CUSTOMER_TITLE[f.type] ?? f.title, at: f.createdAt, open: !f.resolvedAt, outcome: customerOutcome(f.outcome) })),
+      language: o.language === 'hi' ? 'hi' : 'en',
+      altPhone: o.altPhone ? `••••••${o.altPhone.slice(-4)}` : null,
+      digipin: o.digipin,
+      pinned: o.addressLat !== null,
+      // A risky cash-on-delivery order waits for the customer: confirm it, or pay online instead.
+      // Already told us nobody came: do not offer the same button again while it is checked.
+      nobodyCameOpen: o.redFlags.some((f) => f.type === 'FAKE_ATTEMPT' && !f.resolvedAt),
+      codCheck: !!(await this.prisma.redFlag.findFirst({ where: { orderId: o.id, type: 'COD_CONFIRM', resolvedAt: null, waitingOn: 'CUSTOMER' } })),
     };
   }
 
-  async request(token: string | undefined, body: { kind: RequestKind; date?: string; address?: string; pincode?: string; text?: string; reason?: ReturnReason }, now = new Date()) {
+  async request(token: string | undefined, body: { kind: RequestKind; date?: string; address?: string; pincode?: string; text?: string; reason?: ReturnReason; phone?: string; lat?: number; lng?: number; digipin?: string }, now = new Date()) {
     const id = this.orderIdFrom(token, now);
     if (body.kind === 'RETURN') {
       if (!body.reason) throw new BadRequestException('Tell us why you are returning it.');
@@ -222,6 +249,33 @@ export class TrackService {
     const s = o.shipments.find((x) => x.status !== 'CANCELLED') ?? o.shipments[0] ?? null;
     const status: string = s?.status ?? 'NOT_SHIPPED';
     const r = REQUESTS[body.kind];
+    // A map pin or DIGIPIN from the customer: the executive finds the door, not just the street.
+    const pin = this.pinFrom(body);
+    if (body.kind === 'CONFIRM_COD' || body.kind === 'NOT_MY_ORDER') return this.answerCod(o, body.kind, now);
+    if (body.kind === 'PHONE') {
+      const phone = last10(body.phone ?? '');
+      if (!/^[6-9]\d{9}$/.test(phone)) throw new BadRequestException('Enter a 10-digit mobile number.');
+      if (phone === last10(o.customerPhone)) throw new BadRequestException('That is already the number on your order.');
+      if (s && !SYNCABLE.includes(status)) throw new BadRequestException('This order is no longer on its way, so the number cannot change.');
+      if (!s) {
+        await this.prisma.order.update({ where: { id: o.id }, data: { altPhone: phone } });
+        return { ok: true, message: 'Saved. The delivery person will also have this number.' };
+      }
+      const r = await this.consignee.change(o.id, { altPhone: phone }, { name: `${o.customerName} (customer)`, party: 'CUSTOMER' }, now);
+      return { ok: true, message: r.byApi ? 'Done. The courier now has this number too.' : 'We have sent this number to the courier and will confirm here once they update it.' };
+    }
+    if (body.kind === 'ADDRESS' && s && CHANGEABLE.includes(status) && !(await this.prisma.redFlag.findFirst({ where: { orderId: o.id, type: 'ADDRESS_UNCLEAR', resolvedAt: null } }))) {
+      if (body.pincode && body.pincode !== o.pincode) throw new BadRequestException('A different pin code needs a new booking. Use "Ask us" and our team will arrange it.');
+      if ((!body.address || body.address.trim().length < 8) && !pin && !body.text?.trim()) throw new BadRequestException('Please write the full address: house number, street and area.');
+      const r = await this.consignee.change(o.id, { addressLine: body.address && body.address.trim().length >= 8 ? body.address : undefined, landmark: body.text, ...pin }, { name: `${o.customerName} (customer)`, party: 'CUSTOMER' }, now);
+      return { ok: true, message: r.byApi ? 'Done. The courier has your new address for the next attempt.' : 'We have sent your new address to the courier and will confirm here once they update it.' };
+    }
+    if (body.kind === 'ADDRESS' && status === 'NOT_SHIPPED' && !(await this.prisma.redFlag.findFirst({ where: { orderId: o.id, type: 'ADDRESS_UNCLEAR', resolvedAt: null } }))) {
+      if (!body.address || body.address.trim().length < 8) throw new BadRequestException('Please write the full address: house number, street and area.');
+      const landmark = body.text?.trim() ? `, near ${body.text.trim()}` : '';
+      await this.prisma.order.update({ where: { id: o.id }, data: { addressLine: `${body.address.trim()}${landmark}`.slice(0, 200), ...(body.pincode ? { pincode: body.pincode } : {}), ...(pin ? { addressLat: pin.lat, addressLng: pin.lng, digipin: pin.digipin } : {}) } });
+      return { ok: true, message: 'Saved. Your order will be shipped to this address.' };
+    }
     if ((body.kind === 'RESCHEDULE' || body.kind === 'ADDRESS') && !(CHANGEABLE.includes(status) || status === 'NOT_SHIPPED')) {
       throw new BadRequestException('The parcel is already out for delivery or delivered, so the day and address can no longer change.');
     }
@@ -248,7 +302,7 @@ export class TrackService {
       const landmark = body.text?.trim().slice(0, 100);
       if (body.kind === 'ADDRESS' && (!body.address || body.address.trim().length < 8)) throw new BadRequestException('Please write the full address: house number, street and area.');
       const addressLine = body.kind === 'ADDRESS' ? body.address!.trim().slice(0, 200) : landmark ? `${o.addressLine}, ${landmark}`.slice(0, 200) : o.addressLine;
-      await this.prisma.order.update({ where: { id: o.id }, data: { addressLine, ...(body.kind === 'ADDRESS' && body.pincode ? { pincode: body.pincode } : {}) } });
+      await this.prisma.order.update({ where: { id: o.id }, data: { addressLine, ...(body.kind === 'ADDRESS' && body.pincode ? { pincode: body.pincode } : {}), ...(pin ? { addressLat: pin.lat, addressLng: pin.lng, digipin: pin.digipin } : {}) } });
       await this.prisma.redFlag.update({ where: { id: asked.id }, data: { resolvedAt: now, outcome: 'Customer confirmed the address', waitingOn: null, note: body.kind === 'ADDRESS' ? `New address: ${addressLine}` : 'Customer says the address is right' } });
       await this.prisma.issueEvent.create({
         data: { flagId: asked.id, kind: 'MESSAGE', actorName: `${o.customerName} (customer)`, actorParty: 'CUSTOMER', body: body.kind === 'ADDRESS' ? `Fixed the address: ${addressLine}` : `The address is right${landmark ? `; landmark: ${landmark}` : ''}`, via: 'TRACKING_PAGE', createdAt: now },
@@ -286,5 +340,104 @@ export class TrackService {
       DAMAGED: 'Sorry about this. Our team will contact you for photos and sort out a replacement or refund.',
     };
     return { ok: true, message: said[body.kind] ?? 'Thank you. Our team has it and will update you here.' };
+  }
+
+  private pinFrom(body: { lat?: number; lng?: number; digipin?: string }): { lat?: number; lng?: number; digipin: string } | null {
+    if (typeof body.lat === 'number' && typeof body.lng === 'number') {
+      if (!inIndia(body.lat, body.lng)) throw new BadRequestException('That location is outside India.');
+      return { lat: body.lat, lng: body.lng, digipin: digipin(body.lat, body.lng) };
+    }
+    if (body.digipin) {
+      if (!isDigipin(body.digipin)) throw new BadRequestException('A DIGIPIN looks like 39J-49L-L8T4.');
+      const d = body.digipin.trim().toUpperCase().replace(/-/g, '');
+      return { digipin: `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` };
+    }
+    return null;
+  }
+
+  /** Messages in the customer's language from now on (English or Hindi). */
+  async setLanguage(token: string | undefined, lang: string, now = new Date()) {
+    const id = this.orderIdFrom(token, now);
+    if (lang !== 'en' && lang !== 'hi') throw new BadRequestException('Pick English or Hindi.');
+    const o = await this.prisma.order.update({ where: { id }, data: { language: lang } });
+    // The same customer gets the same language on their other orders that are still on the way.
+    await this.prisma.order.updateMany({ where: { customerPhone: o.customerPhone, status: { notIn: ['DELIVERED', 'CANCELLED'] } }, data: { language: lang } });
+    return { ok: true, language: lang };
+  }
+
+  /** A risky COD order waiting for the customer: "yes, it is mine, I will pay cash", or "I did not order this". */
+  private async answerCod(o: { id: string; customerName: string }, kind: 'CONFIRM_COD' | 'NOT_MY_ORDER', now: Date) {
+    const f = await this.prisma.redFlag.findFirst({ where: { orderId: o.id, type: 'COD_CONFIRM', resolvedAt: null } });
+    if (!f) throw new BadRequestException('Nothing to confirm on this order.');
+    const who = `${o.customerName} (customer)`;
+    if (kind === 'CONFIRM_COD') {
+      await this.prisma.order.update({ where: { id: o.id }, data: { codConfirmed: true } });
+      await this.prisma.redFlag.update({ where: { id: f.id }, data: { resolvedAt: now, outcome: 'Customer confirmed cash on delivery', waitingOn: null } });
+      await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'RESOLVED', actorName: who, actorParty: 'CUSTOMER', body: 'Yes, I placed this order and will pay on delivery.', via: 'TRACKING_PAGE', createdAt: now } });
+      return { ok: true, message: 'Thank you. Your order will be packed and shipped now.' };
+    }
+    // Cancelling is a person's call: the team sees it at once and decides.
+    await this.prisma.order.update({ where: { id: o.id }, data: { codConfirmed: false } });
+    await this.prisma.redFlag.update({ where: { id: f.id }, data: { severity: 'CRITICAL', title: 'Customer says they did not place this order', action: 'Cancel the order (do not ship)', waitingOn: 'OURS', waitingSince: now } });
+    await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'MESSAGE', actorName: who, actorParty: 'CUSTOMER', body: 'I did not place this order.', via: 'TRACKING_PAGE', createdAt: now } });
+    return { ok: true, message: 'Thank you for telling us. This order will not be shipped.' };
+  }
+
+  // ---------- One tap after a failed delivery: "did the courier come?" ----------
+
+  private attemptFrom(token: string | undefined, now: Date) {
+    const t = readToken('attempt-check', token, now);
+    if (!t) throw new UnauthorizedException('This link has expired. Open your order from the tracking page.');
+    return t as { shipmentId: string; at: string };
+  }
+
+  async attemptInfo(token: string | undefined, now = new Date()) {
+    const t = this.attemptFrom(token, now);
+    const s = await this.prisma.shipment.findUniqueOrThrow({ where: { id: t.shipmentId }, include: { order: true, courier: true, events: { where: { status: 'NDR' }, orderBy: { occurredAt: 'desc' }, take: 1 } } });
+    const answered = await this.prisma.auditLog.findFirst({ where: { entityId: s.id, action: 'ATTEMPT_CHECKED', createdAt: { gte: new Date(t.at) } } });
+    return {
+      orderNumber: s.order.orderNumber,
+      courier: s.courier.name,
+      at: t.at,
+      remark: s.events[0]?.remark ?? null,
+      language: s.order.language === 'hi' ? 'hi' : 'en',
+      answered: answered ? ((answered.after as { came: boolean }).came ? 'CAME' : 'NOBODY_CAME') : null,
+    };
+  }
+
+  /**
+   * The customer's answer. "Nobody came" becomes a fake-attempt case on the
+   * courier (chased in its group, with a reattempt asked today) and counts
+   * against that courier for this area. Either way the customer lands on the
+   * order to pick a day or fix the address.
+   */
+  async answerAttempt(token: string | undefined, came: boolean, note: string | undefined, now = new Date()) {
+    const t = this.attemptFrom(token, now);
+    const s = await this.prisma.shipment.findUniqueOrThrow({ where: { id: t.shipmentId }, include: { order: true, courier: true, events: { where: { status: 'NDR' }, orderBy: { occurredAt: 'desc' }, take: 1 } } });
+    const view = createToken('track-view', { o: s.orderId }, VIEW_MINUTES, now);
+    const done = await this.prisma.auditLog.findFirst({ where: { entityId: s.id, action: 'ATTEMPT_CHECKED', createdAt: { gte: new Date(t.at) } } });
+    if (done) return { ok: true, token: view, message: 'We already have your answer. Thank you.' };
+    await this.prisma.auditLog.create({ data: { brandId: s.brandId, action: 'ATTEMPT_CHECKED', entityType: 'Shipment', entityId: s.id, after: { came, at: t.at, note: note?.slice(0, 300) ?? null }, createdAt: now } });
+    const ndr = await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'NDR', resolvedAt: null } });
+    const who = `${s.order.customerName} (customer)`;
+    const when = new Date(t.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+    if (came) {
+      if (ndr) await this.prisma.issueEvent.create({ data: { flagId: ndr.id, kind: 'MESSAGE', actorName: who, actorParty: 'CUSTOMER', body: `Customer confirms the courier came on ${when}.${note ? ` ${note}` : ''}`, via: 'TRACKING_PAGE', createdAt: now } });
+      return { ok: true, token: view, message: 'Thank you. Pick a new day or fix the address so the next attempt works.' };
+    }
+    const flag = await this.prisma.redFlag.create({
+      data: {
+        brandId: s.brandId, orderId: s.orderId, shipmentId: s.id, courierCode: s.courierCode, type: 'FAKE_ATTEMPT', severity: 'CRITICAL',
+        title: `${s.awb}: customer says nobody came`,
+        message: `AWB ${s.awb} was marked "${s.events[0]?.remark ?? 'delivery failed'}" on ${when}, but the customer says nobody came or called.${note ? ` Customer: "${note.slice(0, 200)}".` : ''} Please reattempt today and share the executive's name and call log.`,
+        action: 'Courier reattempts today and shares the call log; claim the RTO charge if it returns',
+        ownerId: (await this.brands.ownerFor('SUPPORT', s.brandId))?.id,
+        waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 6 * HOUR), createdAt: now,
+      },
+    });
+    await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'ASK', actorName: who, actorParty: 'SYSTEM', body: flag.message, via: 'TRACKING_PAGE', createdAt: now } });
+    // One parcel, one case to chase: the failed delivery is now followed on the customer's "nobody came".
+    if (ndr) await this.prisma.redFlag.update({ where: { id: ndr.id }, data: { resolvedAt: now, outcome: 'Customer says nobody came: followed on the fake-attempt case', waitingOn: null, waitingSince: null, note: 'Customer says nobody came: see the fake-attempt case' } });
+    return { ok: true, token: view, message: 'Sorry about that. We have asked the courier to come again today and to explain. You can also pick another day here.' };
   }
 }

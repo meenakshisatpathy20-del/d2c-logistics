@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import {
+  Undo2,
   ArrowLeft,
   Ban,
   Camera,
@@ -22,7 +23,7 @@ import Link from "next/link";
 import { type ReactNode, useCallback, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass, type Tone } from "@/components/ui/primitives";
-import { actOnFlag, announceShipmentsChanged, cancelOrder, editOrder, getOrder, type OrderDetail } from "@/lib/api";
+import { actOnFlag, announceShipmentsChanged, askReturn, cancelOrder, editOrder, getOrder, type OrderDetail } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { shipOrders } from "@/lib/ship-orders";
 import { useLive } from "@/lib/use-live";
@@ -70,6 +71,7 @@ export function OrderDetailView({ id }: { id: string }) {
   const { data: o, error, refresh } = useLive(load, 30_000);
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [returning, setReturning] = useState(false);
   const [shipping, setShipping] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const { canShip } = useShell();
@@ -94,7 +96,7 @@ export function OrderDetailView({ id }: { id: string }) {
 
   const live = o.shipments.find((s) => s.status !== "CANCELLED") ?? null;
   const st = STATUS[o.status] ?? { label: o.status, tone: "grey" as const };
-  const openFlags = [...(o.orderFlags ?? []), ...o.shipments.flatMap((s) => s.flags.filter((f) => f.open))];
+  const openFlags = [...new Map([...(o.orderFlags ?? []), ...o.shipments.flatMap((s) => s.flags.filter((f) => f.open))].map((f) => [f.id, f])).values()];
 
   async function ship() {
     setShipping(true);
@@ -167,6 +169,11 @@ export function OrderDetailView({ id }: { id: string }) {
               <Pencil size={15} /> Edit
             </Button>
           ) : null}
+          {canShip && o.canAskReturn ? (
+            <Button variant="secondary" onClick={() => setReturning((v) => !v)}>
+              <Undo2 size={15} /> Ask courier to return it
+            </Button>
+          ) : null}
           {canShip && o.canCancel ? (
             <Button variant="secondary" onClick={() => setCancelling((v) => !v)} className="text-flag-red">
               <Ban size={15} /> Cancel
@@ -181,6 +188,7 @@ export function OrderDetailView({ id }: { id: string }) {
         </p>
       ) : null}
       {cancelling ? <CancelBox order={o} onDone={() => (setCancelling(false), refresh())} /> : null}
+      {returning && o.liveShipmentId ? <ReturnBox shipmentId={o.liveShipmentId} cod={o.payment.mode === "COD"} onDone={() => (setReturning(false), refresh())} /> : null}
       {editing ? <EditBox order={o} onDone={() => (setEditing(false), refresh())} /> : null}
 
       <div className="grid gap-6 xl:grid-cols-[1fr_360px] [&>*]:min-w-0">
@@ -329,12 +337,14 @@ export function OrderDetailView({ id }: { id: string }) {
             <SectionTitle icon={<MapPin size={16} className="text-brand-green" />} title="Customer" />
             <div className="space-y-1 px-5 py-4 text-[13.5px]">
               <p className="font-semibold text-ink">{o.customer.name}</p>
-              <p className="text-ink-2">+91 {o.customer.phone}</p>
+              <p className="text-ink-2">+91 {o.customer.phone}{o.customer.altPhone ? ` · also ${o.customer.altPhone}` : ""}</p>
               <p className="text-muted">
                 {o.customer.address}
                 {o.customer.city ? `, ${o.customer.city}` : ""}
                 {o.customer.state ? `, ${o.customer.state}` : ""} · <span className="font-medium text-ink-2">{o.customer.pincode}</span>
               </p>
+              {o.customer.digipin ? <p className="text-[12.5px] text-muted">Map pin from the customer · DIGIPIN <b className="text-ink-2">{o.customer.digipin}</b></p> : null}
+              {o.customer.language === "hi" ? <p className="text-[12.5px] text-muted">Messages go to this customer in Hindi</p> : null}
             </div>
           </Card>
 
@@ -483,11 +493,15 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
     <Card className="mb-6 p-5">
       <h2 className="text-[15px] font-semibold text-ink">Edit delivery details</h2>
       <p className="mt-0.5 text-[13px] text-muted">
-        {order.canEditPincode ? "Not booked yet, so everything can change." : "Booked: the pin code is fixed by the courier rate. To change it, cancel the shipment and book again."}
+        {order.canEditPincode
+          ? "Not booked yet, so everything can change."
+          : order.canEditAll
+            ? "Booked: the pin code is fixed by the courier rate. A new phone or address is sent to the courier, and the label is reprinted."
+            : "With the courier: only the phone and address can change. We send them to the courier (by API, or in its WhatsApp group until it confirms)."}
       </p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Customer name">
-          <input className={inputClass} value={f.customerName} onChange={set("customerName")} />
+          <input className={inputClass} value={f.customerName} disabled={!order.canEditAll} onChange={set("customerName")} />
         </Field>
         <Field label="Mobile">
           <input className={inputClass} value={f.customerPhone} inputMode="numeric" maxLength={10} onChange={set("customerPhone")} />
@@ -501,10 +515,10 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
           </Field>
         </div>
         <Field label="City">
-          <input className={inputClass} value={f.city} onChange={set("city")} />
+          <input className={inputClass} value={f.city} disabled={!order.canEditAll} onChange={set("city")} />
         </Field>
         <Field label="State">
-          <input className={inputClass} value={f.state} onChange={set("state")} />
+          <input className={inputClass} value={f.state} disabled={!order.canEditAll} onChange={set("state")} />
         </Field>
       </div>
       {error ? <p className="mt-3 text-[13px] font-medium text-flag-red">{error}</p> : null}
@@ -514,6 +528,46 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
         </Button>
         <Button onClick={save} disabled={busy}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : null} Save changes
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function ReturnBox({ shipmentId, cod, onDone }: { shipmentId: string; cod: boolean; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      await askReturn(shipmentId, reason.trim());
+      announceShipmentsChanged();
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="mb-6 p-5">
+      <h2 className="text-[15px] font-semibold text-ink">Ask the courier to bring it back (RTO)</h2>
+      <p className="mt-0.5 text-[13px] text-muted">
+        The courier is told not to deliver{cod ? " and not to collect cash" : ""}, and we watch for the return scan. If it is delivered anyway, a claim on the courier opens by itself.
+      </p>
+      <div className="mt-4">
+        <Field label="Why">
+          <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. customer refunded, fake order" autoFocus />
+        </Field>
+      </div>
+      {error ? <p className="mt-3 text-[13px] font-medium text-flag-red">{error}</p> : null}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onDone}>
+          Close
+        </Button>
+        <Button onClick={confirm} disabled={busy || reason.trim().length < 3}>
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Undo2 size={15} />} Ask for the return
         </Button>
       </div>
     </Card>

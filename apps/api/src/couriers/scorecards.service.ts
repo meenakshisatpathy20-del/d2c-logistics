@@ -68,7 +68,15 @@ export class ScorecardsService {
       FROM "Shipment" s JOIN "Order" o ON o.id = s."orderId"
       WHERE s."brandId" = ${brandId} AND s."createdAt" >= ${from} AND s.status IN ('DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED')
       GROUP BY 1, 2`;
-    this.couriers.setLaneStats(Object.fromEntries(rows.map((r) => [`${r.code}:${r.lane}`, { delivered: Number(r.delivered), rto: Number(r.rto) }])));
+    // Customer-confirmed fake attempts ("nobody came") per courier per area.
+    const fakes = await this.prisma.$queryRaw<{ code: string; lane: string; n: bigint }[]>`
+      SELECT f."courierCode" AS code, substr(o.pincode, 1, 3) AS lane, count(*) AS n
+      FROM "RedFlag" f JOIN "Order" o ON o.id = f."orderId"
+      WHERE f."brandId" = ${brandId} AND f.type = 'FAKE_ATTEMPT' AND f."createdAt" >= ${from} AND f."courierCode" IS NOT NULL
+      GROUP BY 1, 2`;
+    const stats: Record<string, { delivered: number; rto: number; fake?: number }> = Object.fromEntries(rows.map((r) => [`${r.code}:${r.lane}`, { delivered: Number(r.delivered), rto: Number(r.rto) }]));
+    for (const f of fakes) stats[`${f.code}:${f.lane}`] = { ...(stats[`${f.code}:${f.lane}`] ?? { delivered: 0, rto: 0 }), fake: Number(f.n) };
+    this.couriers.setLaneStats(stats);
     return rows.length;
   }
 

@@ -130,17 +130,17 @@ export class CouriersService implements OnModuleInit {
   }
 
   /** Delivered vs returned per courier per area ("EKART:400"), from our own parcels. */
-  private lanes: Record<string, { delivered: number; rto: number }> = {};
+  private lanes: Record<string, { delivered: number; rto: number; fake?: number }> = {};
 
-  setLaneStats(stats: Record<string, { delivered: number; rto: number }>) {
+  setLaneStats(stats: Record<string, { delivered: number; rto: number; fake?: number }>) {
     this.lanes = stats;
   }
 
   /** Delivery success to this pin code's area, once there are at least LANE_MIN parcels to judge by. */
-  laneSuccess(code: string, pincode: string): { pct: number | null; parcels: number } {
+  laneSuccess(code: string, pincode: string): { pct: number | null; parcels: number; fake: number } {
     const l = this.lanes[`${code}:${pincode.slice(0, 3)}`];
     const parcels = l ? l.delivered + l.rto : 0;
-    return { pct: l && parcels >= LANE_MIN ? Math.round((l.delivered / parcels) * 100) : null, parcels };
+    return { pct: l && parcels >= LANE_MIN ? Math.round((l.delivered / parcels) * 100) : null, parcels, fake: l?.fake ?? 0 };
   }
 
   /** Earned pickup on-time %, from the scorecards (refreshed with the job loop). */
@@ -190,8 +190,10 @@ export class CouriersService implements OnModuleInit {
         const lane = this.laneSuccess(a.code, req.destinationPincode);
         const base = a.quote(req);
         // A parcel that comes back costs the forward freight again for the return, and the sale.
-        const effectiveCost = Math.round(base.total + (lane.pct === null ? 0 : ((100 - lane.pct) / 100) * 2 * base.total));
-        const q = { ...base, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, effectiveCost };
+        // Attempts the customer told us never happened: each one is a wasted day and often a return, so it counts against the courier here.
+        const fakeShare = lane.parcels ? Math.min(1, lane.fake / lane.parcels) : lane.fake > 0 ? 1 : 0;
+        const effectiveCost = Math.round(base.total + (lane.pct === null ? 0 : ((100 - lane.pct) / 100) * 2 * base.total) + fakeShare * base.total);
+        const q = { ...base, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, fakeAttempts: lane.fake, effectiveCost };
         return this.isActive(a.code) ? q : { ...q, serviceable: false, switchedOff: true };
       })
       .sort(

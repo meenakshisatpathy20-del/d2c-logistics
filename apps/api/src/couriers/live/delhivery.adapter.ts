@@ -150,6 +150,21 @@ export class DelhiveryAdapter implements CourierAdapter {
     return out.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
   }
 
+  /** Delhivery's edit API also changes the consignee's phone and address on a live booking. */
+  async updateConsignee(awb: string, c: { phone?: string; address?: string }): Promise<{ updated: boolean }> {
+    const r = await this.call<{ status?: boolean | string }>('/api/p/edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waybill: awb, ...(c.phone ? { phone: c.phone } : {}), ...(c.address ? { add: c.address } : {}) }),
+    });
+    return { updated: r.status === true || r.status === 'true' };
+  }
+
+  /** Delhivery turns a cancellation of a shipped parcel into a return to origin. */
+  async requestRto(awb: string): Promise<{ requested: boolean }> {
+    return { requested: (await this.cancel(awb)).cancelled };
+  }
+
   /** Delhivery's edit API changes the payment type of a booking that is not yet delivered. */
   async toPrepaid(awb: string): Promise<{ updated: boolean }> {
     const r = await this.call<{ status?: boolean | string; remark?: string }>('/api/p/edit', {

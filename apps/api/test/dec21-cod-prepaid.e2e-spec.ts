@@ -69,7 +69,8 @@ describe('21 Dec: cash on delivery paid online becomes prepaid everywhere (e2e)'
     await app.get(RoomService).clockTick(new Date());
     const said = await prisma.chatMessage.findFirst({ where: { flagIds: { has: ask.id }, toGroup: true, agent: { in: ['CHASER', 'CLOCK'] } } });
     expect(said?.body).toMatch(/do not collect ₹1,499/);
-    expect(said?.body).toMatch(/confirm here once the booking shows prepaid/);
+    // Alone, or as one numbered item when other cases wait on the same courier.
+    expect(said?.body).toMatch(/confirm here once the booking shows prepaid|Please confirm each one here|executive's name and a time for each AWB/);
   });
 
   it('a courier with an API is changed directly, with no group message needed', async () => {
