@@ -35,6 +35,8 @@ export const BookOrderSchema = z.object({
       startHour: z.number().int().refine((h) => (SLOT_STARTS as readonly number[]).includes(h), 'Unknown pickup slot'),
     })
     .optional(),
+  /** A risky COD order the customer has not confirmed yet ships only with a reason (kept on its case). */
+  shipAnyway: z.string().trim().min(5, 'Give a reason to ship before the customer answers').max(300).optional(),
   idempotencyKey: z.string().trim().min(8).max(120),
 });
 export type BookOrder = z.infer<typeof BookOrderSchema>;

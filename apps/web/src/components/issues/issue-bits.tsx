@@ -102,3 +102,24 @@ export function IssueLine({ r }: { r: IssueRow }) {
     </Link>
   );
 }
+
+/** A row in the inbox: the parcel's lead case, with its other open cases listed inside it. */
+export function ParcelLine({ r }: { r: IssueRow }) {
+  if (!r.alsoOpen?.length) return <IssueLine r={r} />;
+  return (
+    <div>
+      <IssueLine r={r} />
+      <ul className="-mt-1 space-y-1 pb-3 pl-9 pr-4">
+        {r.alsoOpen.map((o) => (
+          <li key={o.id}>
+            <Link href={`/issues/${o.id}`} className="flex flex-wrap items-baseline gap-x-2 rounded-md border border-line bg-page/50 px-2.5 py-1.5 text-[12.5px] hover:bg-page">
+              <span className="text-muted">Same parcel:</span>
+              <span className="font-medium text-ink">{o.title}</span>
+              <span className="text-muted">· waiting on {o.waitingOnLabel.toLowerCase()}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

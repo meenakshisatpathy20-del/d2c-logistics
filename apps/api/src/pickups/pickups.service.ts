@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { laneBlocks } from '../couriers/lane-guard.js';
+import { BillingService } from '../billing/billing.service.js';
 import { BrandService } from '../common/brand.service.js';
 import { CONFIRM_LEAD_HOURS, istAt, istDateKey, istDayStart, slotAfter, slotLabel } from '../common/ist.js';
 import { CouriersService } from '../couriers/couriers.service.js';
@@ -31,6 +33,7 @@ export class PickupsService {
     private readonly prisma: PrismaService,
     private readonly couriers: CouriersService,
     private readonly brands: BrandService,
+    private readonly billing: BillingService,
   ) {}
 
   async run(now: Date = new Date()) {
@@ -175,6 +178,32 @@ export class PickupsService {
     return { from: p.courier.name, to: to.courierName, slot: `${landed.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' })}, ${slotLabel(landed)}` };
   }
 
+  /**
+   * One parcel to another courier before pickup, in one step: the new booking
+   * is made first (so the parcel is never left with none), then the old one is
+   * cancelled, the wallet difference settled, and the new label is ready. The
+   * order keeps its history; the old AWB stays in the audit log.
+   */
+  async changeCourier(shipmentId: string, input: { courierCode?: string; reason: string }, actor: { id: string; name: string }, now: Date = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const s = await this.prisma.shipment.findFirst({ where: { id: shipmentId, brandId }, include: { courier: true, pickup: true } });
+    if (!s) throw new NotFoundException('Parcel not found');
+    if (!['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status) || !s.pickup) throw new BadRequestException('Already picked up: the courier can no longer be changed. Ask the courier to return it instead.');
+    if (input.courierCode && input.courierCode === s.courierCode) throw new BadRequestException(`Already booked with ${s.courier.name}.`);
+    // The same slot if the new courier can still confirm it, else the next one it can.
+    let slot = { slotStart: s.pickup.slotStart, slotEnd: s.pickup.slotEnd };
+    while (slot.slotStart.getTime() - now.getTime() < CONFIRM_LEAD_HOURS * HOUR) slot = slotAfter(slot.slotStart);
+    const to = await this.moveParcels(s.pickup.id, slot, true, now, 0, { only: s.id, to: input.courierCode });
+    if (!to?.awb) throw new BadRequestException(input.courierCode ? `${input.courierCode} could not book this parcel (not serviceable or not connected). Pick another courier.` : 'No other courier delivers this parcel.');
+    await this.prisma.auditLog.create({
+      data: { brandId, actorId: actor.id || null, action: 'COURIER_CHANGED', entityType: 'Order', entityId: s.orderId, before: { courier: s.courierCode, awb: s.awb }, after: { courier: to.courierName, awb: to.awb, reason: input.reason, by: actor.name }, createdAt: now },
+    });
+    // Cases about the old booking's pickup are about a booking that no longer exists.
+    await this.prisma.redFlag.updateMany({ where: { shipmentId: s.id, resolvedAt: null, type: { in: ['PICKUP_MISSED', 'PICKUP_UNCONFIRMED', 'PICKUP_PENDING', 'PICKUP_CLAIM'] } }, data: { resolvedAt: now, outcome: `Moved to ${to.courierName} (AWB ${to.awb})`, waitingOn: null } });
+    const landed = (await this.prisma.pickup.findUniqueOrThrow({ where: { id: to.id } })).slotStart;
+    return { from: s.courier.name, to: to.courierName, oldAwb: s.awb, awb: to.awb, slot: `${landed.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' })}, ${slotLabel(landed)}`, labelUrl: `/api/labels.pdf?ids=${s.id}` };
+  }
+
   /** Every pickup from today for the next 7 days, grouped by day: the Pickups screen and the vendor view. */
   async upcoming(filter: { warehouseId?: string | null } = {}, now: Date = new Date()) {
     const brandId = await this.brands.currentBrandId();
@@ -229,6 +258,13 @@ export class PickupsService {
         canHandOver: ['SCHEDULED', 'CONFIRMED', 'MISSED'].includes(p.status) && !p.handedOverAt && p.shipments.some((s) => ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)),
         parcelCount: p.shipments.length,
         packed: p.shipments.filter((s) => s.packedAt).length,
+        // Packed and still on the shelf: since when, and for how long (the proof if the courier says "not ready").
+        ...(() => {
+          const waiting = p.shipments.filter((s) => s.packedAt && ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status));
+          if (!waiting.length) return { readySince: null, waitingHours: null };
+          const at = Math.min(...waiting.map((s) => s.packedAt!.getTime()));
+          return { readySince: new Date(at), waitingHours: Math.max(0, Math.floor((now.getTime() - at) / HOUR)) };
+        })(),
         manifestUrl: `/api/pickups/${p.id}/manifest.pdf`,
         parcels: p.shipments.map((s) => ({
           id: s.id,
@@ -261,13 +297,15 @@ export class PickupsService {
     switchCourier: boolean,
     now: Date,
     missCount = 0,
-  ): Promise<{ id: string; courierName: string } | null> {
+    /** One parcel only, and/or a courier picked by our team instead of the most reliable one. */
+    opts: { only?: string; to?: string } = {},
+  ): Promise<{ id: string; courierName: string; awb?: string } | null> {
     const from = await this.prisma.pickup.findUniqueOrThrow({
       where: { id: pickupId },
       // Only parcels still waiting: one already picked up is with a courier and must never be re-booked.
-      include: { warehouse: true, courier: true, shipments: { where: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } }, include: { order: true } } },
+      include: { warehouse: true, courier: true, shipments: { where: { status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, ...(opts.only ? { id: opts.only } : {}) }, include: { order: true } } },
     });
-    let target: { id: string; courierName: string } | null = null;
+    let target: { id: string; courierName: string; awb?: string } | null = null;
 
     for (const s of from.shipments) {
       let courierCode = from.courierCode;
@@ -285,8 +323,8 @@ export class PickupsService {
           codAmount: Number(s.order.codAmount),
         };
         const ranked = this.couriers
-          .compareRates(req)
-          .filter((q) => q.serviceable && q.courierCode !== from.courierCode)
+          .compareRates(req, await laneBlocks(this.prisma, { pincode: s.order.pincode, warehouseId: from.warehouseId }, now))
+          .filter((q) => q.serviceable && q.courierCode !== from.courierCode && (!opts.to || q.courierCode === opts.to))
           .sort((a, b) => b.pickupOnTimePct - a.pickupOnTimePct || a.total - b.total);
         // If a courier's connection fails, the next most reliable one is tried.
         let best: (typeof ranked)[number] | null = null;
@@ -328,6 +366,8 @@ export class PickupsService {
             createdAt: now,
           },
         });
+        // A brand on our wallet pays the difference (or gets it back) for the new courier.
+        await this.billing.courierChanged(from.brandId, { id: s.id, oldAwb: s.awb, newAwb: booked.awb }, Number(s.chargedAmount), booked.chargedAmount, `${from.courier.name} to ${best.courierName}`, now);
         courierCode = best.courierCode;
         awb = booked.awb;
         charged = booked.chargedAmount;
@@ -350,7 +390,8 @@ export class PickupsService {
         },
         include: { courier: true },
       });
-      target = { id: pickup.id, courierName: pickup.courier.name };
+      target = { id: pickup.id, courierName: pickup.courier.name, awb };
+      if (opts.only) await this.prisma.pickup.update({ where: { id: from.id }, data: { parcelCount: { decrement: 1 } } });
       await this.prisma.shipment.update({
         where: { id: s.id },
         data: {

@@ -436,8 +436,34 @@ export class IssuesService {
       page,
       pages: Math.max(1, Math.ceil(total / size)),
       counts: { groups, waiting: Object.fromEntries(byWaiting.map((w) => [w.waitingOn ?? 'OURS', w._count])) },
-      rows: await this.costs(rows, now).then((c) => rows.map((f) => this.row(f, now, c.get(f.id) ?? null))),
+      rows: await this.onePerParcel(q.status === 'closed' ? null : rows).then(async (fold) =>
+        this.costs(rows, now).then((c) => rows.filter((f) => !fold.hidden.has(f.id)).map((f) => ({ ...this.row(f, now, c.get(f.id) ?? null), alsoOpen: fold.also.get(f.id) ?? [] }))),
+      ),
     };
+  }
+
+  /**
+   * One row per parcel: a parcel's other open cases (a new address, "nobody came")
+   * sit inside its most urgent case, not as rows of their own.
+   */
+  private async onePerParcel(rows: Flag[] | null) {
+    const also = new Map<string, { id: string; title: string; waitingOnLabel: string }[]>();
+    const hidden = new Set<string>();
+    if (!rows) return { also, hidden };
+    const lead = new Map<string, string>();
+    for (const f of rows) {
+      if (!f.shipmentId) continue;
+      if (lead.has(f.shipmentId)) hidden.add(f.id);
+      else lead.set(f.shipmentId, f.id);
+    }
+    if (!lead.size) return { also, hidden };
+    const open = await this.prisma.redFlag.findMany({ where: { shipmentId: { in: [...lead.keys()] }, resolvedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, shipmentId: true, title: true, waitingOn: true, type: true } });
+    for (const o of open) {
+      const leadId = lead.get(o.shipmentId!)!;
+      if (o.id === leadId) continue;
+      also.set(leadId, [...(also.get(leadId) ?? []), { id: o.id, title: o.title, waitingOnLabel: PARTY_LABEL[(o.waitingOn as Party | null) ?? firstTurn(o.type)] }]);
+    }
+    return { also, hidden };
   }
 
   private row(f: Flag, now: Date, cost: Cost | null = null) {

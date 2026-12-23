@@ -1,3 +1,4 @@
+import { callPin, callsBefore } from '../calls/calls.js';
 import { answerLine, courierQuestion } from './answers.js';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
@@ -64,6 +65,8 @@ export function needFor(type: string | null | undefined, awbs: string): string {
 /** A courier's "customer not available" kind of reason for not delivering. */
 export const NOT_AVAILABLE = /not (available|reachable|responding|picking)|unavailable|no response|cnr|door ?lock|refus|rto|out of station|call(s)? not (picked|answered)/i;
 /** "Updated", "changed", "ho gaya", "kar diya": the courier did what was asked. */
+/** "Material not ready", "maal ready nahi": the parcels were said not to be ready. */
+export const NOT_READY = /not ready|ready nahi|tayyar nahi|taiyar nahi|not packed|packed nahi/i;
 export const CONFIRMED = /\b(updated?|changed|edited|done|marked|ho gaya|ho gya|kar diya|kar diye|kr diya|confirmed?)\b/i;
 
 export type LineDone = {
@@ -250,9 +253,19 @@ export class RoomService {
         await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, claim not accepted. ${why} Please check which AWB you mean.`, d.body), { toGroup: true, reason: `The courier's tracking scan is proof the parcel left the vendor. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
+      // The vendor's own "packed and ready" stamp beats "material not ready".
+      const ready = await this.readySince(flag);
+      if (ready && ready.at < d.sentAt && NOT_READY.test(d.body)) {
+        const why = `${wh.name} marked ${ready.parcels} parcel${ready.parcels > 1 ? 's' : ''} packed and ready at ${clock(ready.at)}${ready.photos ? `, with ${ready.photos} packing photo${ready.photos > 1 ? 's' : ''}` : ''}.`;
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Claim rejected (confidence high): ${why}`, createdAt: d.now } });
+        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now, promiseAt: null, promiseText: null } });
+        await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, claim not accepted. ${why} The pickup is still due: please send the executive's name and a time today.`, d.body), { toGroup: true, reason: `The vendor's ready stamp in the app is earlier than the claim. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
       const ph = d.photoId ? await this.prisma.chatPhoto.findUnique({ where: { id: d.photoId } }) : null;
       const seen = ph ? await llmPhoto(`data:${ph.mime};base64,${Buffer.from(ph.data).toString('base64')}`).catch((e) => (this.log.warn(`Photo read failed: ${(e as Error).message}`), null)) : null;
       const v = proofVerdict({ claimAt: d.sentAt, takenAt: ph?.takenAt ?? null, hasPhoto: !!ph, shows: (seen?.shows as Shows) ?? null, seen: seen?.seen ?? null, vendor: wh.name, hours: wh });
+      if (ready && ready.at < d.sentAt) v.reasons.push(`${wh.name} had marked the parcels packed and ready at ${clock(ready.at)}.`);
       const reason = `${v.reasons.join(' ')}${seen ? ' (photo read by AI)' : ph ? ' (photo not read by AI: hours and time decide)' : ''}`;
       let say: string;
       if (v.verdict === 'REJECTED') say = `@${name}, claim not accepted. ${v.reasons[0]} The pickup is still due: please send the executive's name and a time today.`;
@@ -309,12 +322,25 @@ export class RoomService {
     if (flag.type === 'FAKE_ATTEMPT' && NOT_AVAILABLE.test(d.body)) {
       const said = await this.prisma.auditLog.findFirst({ where: { brandId: d.brandId, action: 'ATTEMPT_CHECKED', entityId: flag.shipmentId ?? '' }, orderBy: { createdAt: 'desc' } });
       const note = (said?.after as { note?: string } | null)?.note;
-      const why = `The customer told us${said ? ` at ${clock(said.createdAt)}` : ''} that nobody came or called${note ? `: "${note}"` : ''}.`;
+      const log = flag.shipmentId ? await callsBefore(this.prisma, flag.shipmentId, d.brandId, d.now, 48) : null;
+      const why = `The customer told us${said ? ` at ${clock(said.createdAt)}` : ''} that nobody came or called${note ? `: "${note}"` : ''}.${log && !log.answered ? ` Our delivery number shows ${log.calls ? `${log.calls} unanswered call${log.calls > 1 ? 's' : ''}` : 'no call'} for this parcel.` : ''}`;
       await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Excuse not accepted (confidence high): ${why}`, createdAt: d.now } });
       await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
       const awb = flag.shipment?.awb ?? awbs;
       await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted for AWB ${awb}. ${why} Please do not mark it RTO. Reattempt today and share the executive's name and the call log.`, d.body), { toGroup: true, reason: `The customer answered the one-tap check after the failed delivery. ${why} A return needs the call record.`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
       return;
+    }
+    // Proof: "customer not reachable" when the delivery number shows no call at all.
+    if (['NDR', 'NDR_36H'].includes(flag.type) && flag.shipmentId && NOT_AVAILABLE.test(d.body)) {
+      const log = await callsBefore(this.prisma, flag.shipmentId, d.brandId, d.now, 24);
+      if (log && !log.calls) {
+        const awb = flag.shipment?.awb ?? awbs;
+        const why = `Our delivery number shows no call to the customer for AWB ${awb} in the last 24 hours.`;
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Excuse not accepted (confidence high): ${why}`, createdAt: d.now } });
+        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+        await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted. ${why} Please call through ${log.relay}, PIN ${callPin(String(awb))} (on the label) and reattempt today. Do not mark it RTO.`, d.body), { toGroup: true, reason: `Every call to the customer goes through the delivery number, so its log is the proof. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
     }
     // "Updated" from the courier closes a request to change the booking (the RTO request waits for the scan).
     if (['DETAILS_CHANGED', 'COD_TO_PREPAID', 'RTO_REQUESTED'].includes(flag.type) && CONFIRMED.test(d.body) && !/\?/.test(d.body)) {
@@ -356,6 +382,16 @@ export class RoomService {
       reason = 'A reply with no time and no result does not stop the reminders.';
     }
     await this.post(d.brandId, d.courier.code, 'CHASER', await this.voice(say, d.body), { toGroup: true, reason, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+  }
+
+  /** When the vendor marked this pickup's (or parcel's) waiting parcels packed and ready, with how many photos. */
+  private async readySince(flag: { pickupId: string | null; shipmentId: string | null }) {
+    const where = flag.pickupId ? { pickupId: flag.pickupId } : flag.shipmentId ? { id: flag.shipmentId } : null;
+    if (!where) return null;
+    const parcels = await this.prisma.shipment.findMany({ where: { ...where, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, packedAt: { not: null } }, select: { packedAt: true, _count: { select: { photos: true } } } });
+    if (!parcels.length) return null;
+    const at = new Date(Math.min(...parcels.map((p) => p.packedAt!.getTime())));
+    return { at, parcels: parcels.length, photos: parcels.reduce((n, p) => n + p._count.photos, 0) };
   }
 
   /** The agent's words in the courier's own language when the AI is on; the plain text otherwise. */

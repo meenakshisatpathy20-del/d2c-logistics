@@ -106,7 +106,7 @@ export function read(body: string, now: Date): Reading {
   if (/\bfar[- ]?(off|away)\b|\bcome to (the |a |their )?(hub|branch|office|godown)\b|\b(drop|bring) (it|them|the (parcels?|boxes?|shipments?)) (at|to) (the |their |a )?(hub|branch|office|godown)\b|\bself[- ]?drop\b/.test(t)) {
     return { kind: 'CLAIM', type: 'PICKUP_FAR_DROP', promiseAt: null, amount, refs };
   }
-  if (/\b(warehouse|shop|store|seller|vendor) (was |is )?(closed|shut)|\bclosed\b.*\b(warehouse|shop)|not ready|pickup attempted|attempted pickup|no one (was )?(there|available)|seller not available/.test(t)) {
+  if (/\b(warehouse|shop|store|seller|vendor) (was |is )?(closed|shut)|\bclosed\b.*\b(warehouse|shop)|not ready|pickup attempted|attempted pickup|no one (was )?(there|available)|seller not available|\b(warehouse|shop|godown|dukaan|shutter) (band|bandh)\b|\b(band|bandh) (tha|thi|hai|hain)\b|(maal|material|parcel|shipment)s? (ready|tayyar|taiyar) nahi|ready nahi|not packed|packed nahi/.test(t)) {
     return { kind: 'CLAIM', type: 'PICKUP_CLAIM', promiseAt, amount, refs };
   }
   const type = typeFor(t);

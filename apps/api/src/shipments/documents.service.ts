@@ -1,3 +1,4 @@
+import { callPin } from '../calls/calls.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import bwipjs from 'bwip-js';
 import PDFDocument from 'pdfkit';
@@ -92,7 +93,10 @@ export class DocumentsService {
       .fillColor(NAVY)
       .text(`${o.addressLine}${o.city ? `, ${o.city}` : ''}${o.state ? `, ${o.state}` : ''}`, 14, 184, { width: W - 28 });
     doc.font('Helvetica-Bold').fontSize(16).text(`PIN ${o.pincode}`, 14, doc.y + 4);
-    doc.font('Helvetica').fontSize(10).text(`Mobile ${o.customerPhone}${o.altPhone ? ` / ${o.altPhone}` : ''}${o.digipin ? `   DIGIPIN ${o.digipin}` : ''}`, 14, doc.y + 2);
+    // Number masking: the executive calls the delivery number with the parcel's PIN; the customer's phone stays hidden.
+    const relay = (await this.prisma.brand.findUnique({ where: { id: s.brandId }, select: { callRelay: true } }))?.callRelay;
+    const phone = relay ? `Call ${relay}, PIN ${callPin(s.awb)}` : `Mobile ${o.customerPhone}${o.altPhone ? ` / ${o.altPhone}` : ''}`;
+    doc.font(relay ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).text(`${phone}${o.digipin ? `   DIGIPIN ${o.digipin}` : ''}`, 14, doc.y + 2);
 
     const payY = 278;
     const cod = o.paymentMode === 'COD';

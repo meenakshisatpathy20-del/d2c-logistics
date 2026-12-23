@@ -66,10 +66,22 @@ describe('Brand wallet, COD payout and the warehouse check of returned parcels (
       .send({ scans: list.map(([status, hoursAgo]) => ({ awb, status, at: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() })) })
       .expect(200);
 
-  it('no money, no booking; our team adds the transfer; each parcel is charged freight + fee, and given back if cancelled', async () => {
+  it('a short wallet never stops a packed order: it ships on grace credit and a recharge case opens; past the grace it stops with the exact amount', async () => {
+    const id0 = await storeOrder(`PB-${run}-0`);
+    await brand.post(`/api/orders/${id0}/book`).send({ courierCode: 'XPRESSBEES' }).expect(201);
+    const low = await prisma.redFlag.findFirstOrThrow({ where: { brandId, type: 'WALLET_LOW', resolvedAt: null } });
+    expect(low.title).toMatch(/Wallet at ₹-[\d.]+: shipping on grace credit/);
+    expect(low.severity).toBe('CRITICAL');
+    // The grace used up: booking stops and says exactly how much to add.
+    await prisma.brand.update({ where: { id: brandId }, data: { graceCredit: 0 } });
+    const no = await brand.post(`/api/orders/${await storeOrder(`PB-${run}-00`)}/book`).send({ courierCode: 'XPRESSBEES' }).expect(400);
+    expect(no.body.message).toMatch(/Wallet balance ₹-[\d.]+ is not enough for this parcel's ₹[\d.]+ .*Add at least ₹[\d.]+ to book/);
+    await brand.post(`/api/orders/${id0}/cancel`).send({ scope: 'shipment', reason: 'Wallet test' }).expect(201);
+    await prisma.brand.update({ where: { id: brandId }, data: { graceCredit: 1000 } });
+  });
+
+  it('our team adds the transfer; each parcel is charged freight + fee, and given back if cancelled', async () => {
     const id = await storeOrder(`PB-${run}-1`);
-    const no = await brand.post(`/api/orders/${id}/book`).send({ courierCode: 'XPRESSBEES' }).expect(400);
-    expect(no.body.message).toMatch(/Wallet balance ₹0 is less than/);
 
     await brand.post(`/api/billing/brands/${brandId}/recharge`).send({ amount: 500, reference: `UTR${run}` }).expect(403); // a brand cannot top itself up
     await founder.post(`/api/billing/brands/${brandId}/recharge`).send({ amount: 500, reference: `UTR${run}` }).expect(200);
@@ -107,7 +119,7 @@ describe('Brand wallet, COD payout and the warehouse check of returned parcels (
     expect(paid.body.wallet.balance).toBeCloseTo(before + 799, 2);
 
     const all = (await founder.get('/api/billing/brands').expect(200)).body;
-    expect(all.find((x: { slug: string }) => x.slug === slug)).toMatchObject({ parcels30d: 2, platformFee: 10 });
+    expect(all.find((x: { slug: string }) => x.slug === slug)).toMatchObject({ parcels30d: 3, platformFee: 10 }) // the grace-credit parcel too (booked, then cancelled);
     await brand.get('/api/billing/brands').expect(403);
   });
 

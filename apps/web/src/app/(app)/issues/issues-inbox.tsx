@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { IssueLine } from "@/components/issues/issue-bits";
+import { ParcelLine } from "@/components/issues/issue-bits";
 import { Button, Card, Field, inputClass } from "@/components/ui/primitives";
 import { type CourierInfo, getCouriers, getIssues, getIssueTypes, type IssueGroup, type IssueType, type Party, raiseIssue } from "@/lib/api";
 import { useLive } from "@/lib/use-live";
@@ -132,7 +132,7 @@ export function IssuesInbox() {
       ) : (
         <div className="divide-y divide-line border-t border-line">
           {data.rows.map((r) => (
-            <IssueLine key={r.id} r={r} />
+            <ParcelLine key={r.id} r={r} />
           ))}
         </div>
       )}

@@ -2,6 +2,7 @@ import { JarvisController } from '../jarvis/jarvis.controller.js';
 import { JarvisService } from '../jarvis/jarvis.service.js';
 import { SavingsService } from '../jarvis/savings.service.js';
 import { Module } from '@nestjs/common';
+import { CallsController } from '../calls/calls.js';
 import { CodModule } from '../cod/cod.module.js';
 import { PaymentsModule } from '../payments/payments.module.js';
 import { AgentController } from '../agent/agent.controller.js';
@@ -22,6 +23,7 @@ import { ScorecardsService } from '../couriers/scorecards.service.js';
 import { PartnerController } from '../partner/partner.controller.js';
 import { PartnerService } from '../partner/partner.service.js';
 import { PickupsService } from '../pickups/pickups.service.js';
+import { PickupsController } from '../pickups/pickups.controller.js';
 import { ShipmentsModule } from '../shipments/shipments.module.js';
 import { TodayController } from '../today/today.controller.js';
 import { TodayService } from '../today/today.service.js';
@@ -34,7 +36,7 @@ import { WatchdogService } from './watchdog.service.js';
 
 @Module({
   imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule, ReturnsModule],
-  controllers: [InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
+  controllers: [CallsController, PickupsController, InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
   providers: [InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
   exports: [JobsService],
 })

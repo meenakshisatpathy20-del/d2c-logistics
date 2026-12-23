@@ -286,9 +286,9 @@ Added to the plan:
 
 | Day | Gap | Fix |
 |---|---|---|
-| 23 Dec | Issues list still shows a parcel's different cases (new address, nobody came) as separate rows | One row per AWB with its open cases inside (goes with K) |
-| 23 Dec | A risky COD order can be shipped from the order page while the customer is still being asked | "Ship" warns: the customer has not confirmed yet; ship anyway needs a reason |
-| 23 Dec | A failed delivery shows "waiting on us" while the customer has the one-tap question | Shows "waiting on customer" until they answer or 12 h pass (goes with H) |
+| 23 Dec (done) | Issues list still shows a parcel's different cases (new address, nobody came) as separate rows | One row per AWB with its open cases inside (goes with K) |
+| 23 Dec (done) | A risky COD order can be shipped from the order page while the customer is still being asked | "Ship" warns: the customer has not confirmed yet; ship anyway needs a reason |
+| 23 Dec (done) | A failed delivery shows "waiting on us" while the customer has the one-tap question | Shows "waiting on customer" until they answer or 12 h pass (goes with H) |
 | 24 Dec | The agent addresses the WhatsApp name as written ("@Ekart" for "Ekart Ravi") | Match the sender to the courier's contact list and use the person's name (goes with P) |
 | 24 Dec | Customer help page and return reasons are English only | Hindi for both |
 | 25 Dec | 18–22 Dec work is not on the live site yet | Azure restart, then the demo on the live link |

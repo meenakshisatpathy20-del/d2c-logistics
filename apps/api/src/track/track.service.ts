@@ -422,7 +422,11 @@ export class TrackService {
     const who = `${s.order.customerName} (customer)`;
     const when = new Date(t.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
     if (came) {
-      if (ndr) await this.prisma.issueEvent.create({ data: { flagId: ndr.id, kind: 'MESSAGE', actorName: who, actorParty: 'CUSTOMER', body: `Customer confirms the courier came on ${when}.${note ? ` ${note}` : ''}`, via: 'TRACKING_PAGE', createdAt: now } });
+      if (ndr) {
+        await this.prisma.issueEvent.create({ data: { flagId: ndr.id, kind: 'MESSAGE', actorName: who, actorParty: 'CUSTOMER', body: `Customer confirms the courier came on ${when}.${note ? ` ${note}` : ''}`, via: 'TRACKING_PAGE', createdAt: now } });
+        // The customer answered: our turn to set the reattempt.
+        if (ndr.waitingOn === 'CUSTOMER') await this.prisma.redFlag.update({ where: { id: ndr.id }, data: { waitingOn: 'OURS', waitingSince: now } });
+      }
       return { ok: true, token: view, message: 'Thank you. Pick a new day or fix the address so the next attempt works.' };
     }
     const flag = await this.prisma.redFlag.create({

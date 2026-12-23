@@ -117,13 +117,15 @@ export function RateCalculator() {
                         </Badge>
                       ) : null}
                     </td>
-                    <td className="py-3 pr-3 text-ink-2">{q.switchedOff ? "Switched off by our team" : q.serviceable ? q.zone.toLowerCase() : "Not serviceable"}</td>
+                    <td className="py-3 pr-3 text-ink-2">{q.switchedOff ? "Switched off by our team" : q.embargoed ? <span className="text-flag-red">{q.embargoed}</span> : q.serviceable ? q.zone.toLowerCase() : "Not serviceable"}</td>
                     <td className="py-3 pr-3 text-ink-2">{q.etaDays} days</td>
                     <td className={clsx("py-3 pr-3", q.pickupOnTimePct < 85 ? "font-medium text-flag-red" : "text-ink-2")}>{q.pickupOnTimePct}%</td>
                     <td className="py-3 pr-3 text-ink-2">{q.chargedWeightGrams / 1000} kg</td>
                     <td className="py-3 pr-5 text-right font-semibold text-ink">
                       {formatINR(q.total)}
                       {q.codCharge ? <div className="text-[11px] font-normal text-muted">incl. COD {formatINR(q.codCharge)}</div> : null}
+                      {q.slab ? <div className="text-[11px] font-normal text-muted">card slab {q.slab}</div> : null}
+                      {q.slabMissing ? <div className="max-w-[220px] text-[11px] font-medium text-flag-red">{q.slabMissing}</div> : null}
                     </td>
                   </tr>
                 ))}

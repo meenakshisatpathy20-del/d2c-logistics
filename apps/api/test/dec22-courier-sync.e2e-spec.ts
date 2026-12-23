@@ -214,6 +214,11 @@ describe('22 Dec: what changes after booking reaches the courier; failed deliver
 
     const r2 = await send('I');
     const f2 = await prisma.redFlag.findFirstOrThrow({ where: { orderId: r2.body.orderId, type: 'COD_CONFIRM', resolvedAt: null } });
+    // "Ship" while the customer is still being asked: refused, unless someone gives a reason.
+    const row = { orderNumber: `E2E-${run}-I`, customerName: 'Pooja Verma', customerPhone: mobile, addressLine: 'House 12, Gali 4, Rajendra Nagar', city: 'Lucknow', pincode: '226004', paymentMode: 'COD', orderValue: 2499, weightGrams: 500, lengthCm: 20, breadthCm: 15, heightCm: 8, warehouseCode: 'WHFQFV', idempotencyKey: `e2e-${run}-I-ship` };
+    const held = await founder.post('/api/shipments').send(row).expect(409);
+    expect(held.body.message).toMatch(/customer has not confirmed this risky cash-on-delivery order yet .*give a reason to ship anyway/);
+    await founder.post('/api/shipments').send({ ...row, shipAnyway: 'ok' }).expect(400);
     await prisma.redFlag.update({ where: { id: f2.id }, data: {} });
     const view = createToken('track-view', { o: r2.body.orderId }, 30);
     expect((await ask(view, { kind: 'NOT_MY_ORDER' }).expect(200)).body.message).toMatch(/will not be shipped/);
@@ -221,6 +226,10 @@ describe('22 Dec: what changes after booking reaches the courier; failed deliver
     expect(after).toMatchObject({ waitingOn: 'OURS', resolvedAt: null, action: 'Cancel the order (do not ship)' });
     // Nothing is cancelled by itself: a person decides.
     expect((await prisma.order.findUniqueOrThrow({ where: { id: r2.body.orderId } })).status).toBe('NEW');
+    expect((await founder.post('/api/shipments').send(row).expect(409)).body.message).toMatch(/says they did not place this order/);
+    // A person checked on a call and ships it: the reason closes the case.
+    await founder.post('/api/shipments').send({ ...row, shipAnyway: 'Customer confirmed on a call: sister placed it' }).expect(201);
+    expect((await prisma.redFlag.findUniqueOrThrow({ where: { id: f2.id } })).outcome).toBe("Shipped without the customer's answer: Customer confirmed on a call: sister placed it");
   });
 
   it('messages go out in Hindi once the customer picks it', async () => {

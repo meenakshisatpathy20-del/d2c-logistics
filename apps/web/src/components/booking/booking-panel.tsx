@@ -200,6 +200,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
             heightCm: Number(dims.h),
             paymentMode: payment,
             codAmount: collect,
+            warehouseCode: warehouse,
           },
           ctrl.signal,
         );
@@ -215,7 +216,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [origin, pincode, weight, dims, payment, collect, parcelReady]);
+  }, [origin, pincode, weight, dims, payment, collect, parcelReady, warehouse]);
 
   // Weight check: the usual weight of this product in our past orders.
   useEffect(() => {
@@ -560,7 +561,9 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                           {q === cheapest && !q.recommended ? <Badge tone="grey">Cheapest</Badge> : null}
                           {q.serviceable && q.etaDays === fastest && !q.recommended ? <Badge tone="blue">Fastest</Badge> : null}
                           {q.failingNow ? <Badge tone="red">Bookings failing</Badge> : null}
+                          {q.stuck ? <Badge tone="red">Missing pickups here</Badge> : null}
                         </span>
+                        {q.stuck ? <span className="block text-xs text-flag-red">{q.stuck}</span> : null}
                         <span className="text-xs text-muted">
                           {q.serviceable ? (
                             <>
@@ -579,6 +582,8 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                             </>
                           ) : q.switchedOff ? (
                             "Switched off by our team"
+                          ) : q.embargoed ? (
+                            q.embargoed
                           ) : (
                             "Doesn't deliver here"
                           )}

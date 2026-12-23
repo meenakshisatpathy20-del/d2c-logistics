@@ -51,7 +51,20 @@ export interface RateQuote {
   switchedOff?: boolean;
   /** Its last booking failed in the past 30 minutes (e.g. authentication): not recommended. */
   failingNow?: boolean;
+  /** The courier has stopped serving this pin code for now (embargo): not bookable, with why. */
+  embargoed?: string;
+  /** It missed pickups at this warehouse lately: shown, but not recommended, with why. */
+  stuck?: string;
+  /** SLAB = priced from the courier's rate card; FORMULA = the per-500 g rate (no card, or heavier than it covers). */
+  rateSource?: 'SLAB' | 'FORMULA';
+  /** The slab used, e.g. "up to 1 kg". */
+  slab?: string;
+  /** The rate card has no slab for this weight: say so, so someone adds it before the courier bills its own price. */
+  slabMissing?: string;
 }
+
+/** What the database knows about this lane right now: embargoes and couriers stuck at the warehouse. */
+export type LaneBlocks = { embargoed: Record<string, string>; stuck: Record<string, string> };
 
 /** Who receives the parcel (forward) or gives it back (return). A live courier needs it; the demo does not. */
 export interface Consignee {

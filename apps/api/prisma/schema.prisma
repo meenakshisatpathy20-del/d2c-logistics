@@ -21,6 +21,10 @@ model Brand {
   /// Brands that ship on our courier contracts pay from a prepaid wallet; our own brand pays couriers directly.
   billing       Boolean @default(false)
   walletBalance Decimal @default(0) @db.Decimal(12, 2)
+  /// Booking goes on even when the wallet is short, down to minus this much: packed orders never wait on a top-up.
+  graceCredit   Decimal @default(1000) @db.Decimal(12, 2)
+  /// Number masking: the delivery number printed on labels instead of the customer's phone (null = print the phone).
+  callRelay     String?
   platformFee   Decimal @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
   aggregatorFee Decimal @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
 
@@ -280,6 +284,7 @@ model Shipment {
   @@index([brandId, status])
   @@index([orderId])
   @@index([pickupId])
+  calls            CallLog[]
 }
 
 model TrackingEvent {
@@ -800,4 +805,48 @@ model CodPayout {
   createdAt DateTime @default(now())
 
   @@index([brandId, createdAt])
+}
+
+/// A pin code a courier has stopped serving for now (floods, strikes, festivals, "ODA closed").
+/// Learned from the courier's own scans or added by our team; shared by every brand.
+model CourierEmbargo {
+  id          String   @id @default(cuid())
+  courierCode String
+  pincode     String
+  reason      String
+  source      String // SCAN, TEAM
+  until       DateTime
+  createdAt   DateTime @default(now())
+
+  @@unique([courierCode, pincode])
+  @@index([pincode])
+}
+
+/// A courier's contract price for one weight slab in one zone (freight, before the COD charge).
+/// A parcel is priced at the smallest slab it fits; heavier than the card covers is flagged.
+model RateSlab {
+  id          String   @id @default(cuid())
+  courierCode String
+  zone        String // LOCAL, REGIONAL, METRO, NATIONAL, SPECIAL
+  upToGrams   Int
+  price       Decimal  @db.Decimal(10, 2)
+  updatedAt   DateTime @updatedAt
+  updatedBy   String?
+
+  @@unique([courierCode, zone, upToGrams])
+}
+
+/// A call through the delivery number printed on the label (number masking): the executive
+/// dials it and the parcel's PIN, and is connected without ever seeing the customer's phone.
+/// The log is the proof for "customer not reachable".
+model CallLog {
+  id          String   @id @default(cuid())
+  shipmentId  String
+  at          DateTime @default(now())
+  durationSec Int      @default(0)
+  connected   Boolean  @default(false)
+  caller      String?
+  shipment    Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId, at])
 }

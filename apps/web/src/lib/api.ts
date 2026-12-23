@@ -16,6 +16,13 @@ export type RateQuote = {
   recommended: boolean;
   switchedOff?: boolean;
   failingNow?: boolean;
+  /** The courier is not serving this pin code right now, and why. */
+  embargoed?: string;
+  /** It missed pickups at this warehouse lately: not recommended, and why. */
+  stuck?: string;
+  rateSource?: "SLAB" | "FORMULA";
+  slab?: string;
+  slabMissing?: string;
   pickupPctSource?: "earned" | "contract";
   deliveredPct?: number | null;
   laneParcels?: number;
@@ -31,7 +38,14 @@ export type RateRequest = {
   heightCm: number;
   paymentMode: "PREPAID" | "COD";
   codAmount: number;
+  /** The pickup warehouse, so couriers that keep missing pickups there are not recommended. */
+  warehouseCode?: string;
 };
+
+export type RateCard = { courierCode: string; courierName: string; zones: { zone: string; slabs: { upToGrams: number; price: number }[]; missing: string | null }[] };
+export const getRateCards = () => request<RateCard[]>("/api/couriers/rate-cards");
+export const saveRateCard = (code: string, zone: string, slabs: { upToKg: number; price: number }[]) =>
+  request<RateCard>(`/api/couriers/${code}/rate-cards/${zone}`, { method: "PUT", body: JSON.stringify({ slabs }) });
 
 export async function fetchRates(req: RateRequest, signal?: AbortSignal): Promise<RateQuote[]> {
   const res = await fetch(`${API_URL}/api/couriers/rates`, {
@@ -328,7 +342,7 @@ export type OrderDetail = {
     packedAt: string | null;
     photos: { id: string; url: string; at: string }[];
     events: { status: string; location: string | null; remark: string | null; at: string }[];
-    flags: { id: string; type: string; title: string; message: string; owner: string | null; action: string | null; note: string | null; escalationLevel: number; open: boolean; createdAt: string }[];
+    flags: { id: string; type: string; title: string; message: string; owner: string | null; action: string | null; note: string | null; escalationLevel: number; waitingOn?: string | null; open: boolean; createdAt: string }[];
   }[];
   messages: { from: string; name: string | null; body: string; channel: string; at: string }[];
   /** Open problems about the order itself (e.g. not booked in 24 hours). */
@@ -341,6 +355,8 @@ export const editOrder = (id: string, patch: Partial<{ customerName: string; cus
 /** We want the parcel back: the courier is asked to return it; a later "delivered" becomes a claim. */
 export const askReturn = (shipmentId: string, reason: string) =>
   request<{ id: string; byApi: boolean; already: boolean }>(`/api/shipments/${shipmentId}/rto-request`, { method: "POST", body: JSON.stringify({ reason }) });
+export const changeCourier = (shipmentId: string, courierCode: string | undefined, reason: string) =>
+  request<{ from: string; to: string; oldAwb: string; awb: string; slot: string; labelUrl: string }>(`/api/shipments/${shipmentId}/change-courier`, { method: "POST", body: JSON.stringify({ courierCode, reason }) });
 export const cancelOrder = (id: string, scope: "shipment" | "order", reason: string) =>
   request<OrderDetail>(`/api/orders/${id}/cancel`, { method: "POST", body: JSON.stringify({ scope, reason }) });
 
@@ -472,6 +488,9 @@ export type UpcomingPickup = {
   canHandOver: boolean;
   parcelCount: number;
   packed: number;
+  /** Packed and still waiting for the courier since then. */
+  readySince: string | null;
+  waitingHours: number | null;
   manifestUrl: string;
   parcels: {
     id: string;
@@ -542,6 +561,8 @@ export type IssueRow = {
   faultParty: string | null;
   /** What the delay is costing: order value held up, COD not collected, days past the promised date. */
   cost: { parcels: number; value: number; cod: number; daysLate: number } | null;
+  /** The same parcel's other open cases, shown inside this row (one row per parcel). */
+  alsoOpen?: { id: string; title: string; waitingOnLabel: string }[];
 };
 export type IssuesPage = {
   total: number;

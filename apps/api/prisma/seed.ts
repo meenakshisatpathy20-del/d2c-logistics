@@ -11,6 +11,7 @@ import { codAdvanceFor } from '../src/common/cod-advance.js';
 import { istAt } from '../src/common/ist.js';
 import { CouriersService } from '../src/couriers/couriers.service.js';
 import { DEMO_COURIERS } from '../src/couriers/demo/profiles.js';
+import { ZONE_MULTIPLIER } from '../src/couriers/demo/zones.js';
 import { AlertsService } from '../src/alerts/alerts.service.js';
 import { verdict } from '../src/payments/payment-guard.js';
 import { PaymentLedgerService } from '../src/payments/payment-ledger.service.js';
@@ -29,6 +30,8 @@ async function main() {
     create: { name: 'D2C Ecommerce India', slug: 'd2c' },
   });
   // Our own collection accounts (demo values; set the real UPI IDs in Payments).
+  // Number masking on for the demo brand: labels show this delivery number and a PIN.
+  if (!brand.callRelay) await prisma.brand.update({ where: { id: brand.id }, data: { callRelay: process.env.CALL_RELAY_NUMBER || '080-4718-2300' } });
   if (!brand.payees.length) await prisma.brand.update({ where: { id: brand.id }, data: { payees: ['d2cecommerce@icici', 'D2C Ecommerce India'] } });
 
   // Couriers: all in DEMO mode until live accounts are ready. Xpressbees is the backup.
@@ -38,6 +41,17 @@ async function main() {
       update: { name: c.name },
       create: { code: c.code, name: c.name, mode: 'DEMO', isBackup: c.code === 'DELHIVERY' },
     });
+    // Demo rate cards per zone: every 0.5 kg up to 5 kg, then 7.5 and 10 kg, at the contract's per-500 g prices.
+    // Heavier parcels show "slab missing" until finance adds one. Only filled once: a card our team edited is never overwritten.
+    if (!(await prisma.rateSlab.count({ where: { courierCode: c.code } }))) {
+      const slabs = [...Array.from({ length: 10 }, (_, i) => (i + 1) * 500), 7500, 10_000];
+      await prisma.rateSlab.createMany({
+        data: c.zones.flatMap((zone) =>
+          slabs.map((g) => ({ courierCode: c.code, zone, upToGrams: g, price: Math.round((c.baseFreight + (g / 500 - 1) * c.additionalPer500g) * ZONE_MULTIPLIER[zone] * 100) / 100 })),
+        ),
+        skipDuplicates: true,
+      });
+    }
   }
 
   // Demo team sign-ins: <role>@d2c.demo with DEMO_PASSWORD (default below). Change before real use.
@@ -190,7 +204,7 @@ async function demoHistory(brandId: string) {
   const alerts = new AlertsService(prisma, brands);
   const ledger = new PaymentLedgerService(prisma, brands, alerts);
   const shipments = new ShipmentsService(prisma, couriers, brands, ledger, alerts, new BillingService(prisma, brands));
-  const pickups = new PickupsService(prisma, couriers, brands);
+  const pickups = new PickupsService(prisma, couriers, brands, new BillingService(prisma, brands));
   const tracking = new TrackingService(prisma, couriers, brands, alerts);
 
   const products: Array<[string, string, number]> = [

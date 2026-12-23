@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, type OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { BookingRequest, BookingResult, CourierAdapter, RateQuote, RateRequest } from './courier.types.js';
+import type { BookingRequest, BookingResult, CourierAdapter, LaneBlocks, RateQuote, RateRequest } from './courier.types.js';
 import { DemoCourierAdapter } from './demo/demo-courier.adapter.js';
 import { DelhiveryAdapter } from './live/delhivery.adapter.js';
 import { DEMO_COURIERS } from './demo/profiles.js';
@@ -13,6 +13,8 @@ import { DEMO_COURIERS } from './demo/profiles.js';
 export const RELIABLE_PICKUP_PCT = 85;
 /** Parcels to an area before its delivery success counts. */
 export const LANE_MIN = 10;
+/** A complete rate card covers parcels up to this weight. */
+export const CARD_TOP_GRAMS = 10_000;
 
 /** A courier's booking connection failed; carries which courier, for failover and the issue. */
 export class BookingError extends Error {
@@ -37,6 +39,8 @@ export class CouriersService implements OnModuleInit {
   private readonly failing = new Map<string, string>();
   /** Last booking result per courier, so a courier failing right now is not recommended. */
   private readonly lastResult = new Map<string, { ok: boolean; at: number }>();
+  /** Contract rate cards: "COURIER:ZONE" to its slabs, lightest first. */
+  private slabs = new Map<string, { upTo: number; price: number }[]>();
 
   constructor(@Optional() private readonly prisma?: PrismaService) {}
 
@@ -50,6 +54,48 @@ export class CouriersService implements OnModuleInit {
       if (r.lastFailedAt && (!r.lastBookedAt || r.lastFailedAt > r.lastBookedAt)) this.lastResult.set(r.code, { ok: false, at: r.lastFailedAt.getTime() });
       if (r.simulateError) this.failing.set(r.code, r.simulateError);
     }
+    await this.loadSlabs();
+  }
+
+  /** Reads every rate card from the database (on start, and after a card is saved). */
+  async loadSlabs() {
+    if (!this.prisma) return;
+    const rows = await this.prisma.rateSlab.findMany({ orderBy: { upToGrams: 'asc' } });
+    const next = new Map<string, { upTo: number; price: number }[]>();
+    for (const r of rows) next.set(`${r.courierCode}:${r.zone}`, [...(next.get(`${r.courierCode}:${r.zone}`) ?? []), { upTo: r.upToGrams, price: Number(r.price) }]);
+    this.slabs = next;
+  }
+
+  /** Every courier's card per zone it serves, with what is missing, for the Rates screen. */
+  rateCards() {
+    return DEMO_COURIERS.map((p) => ({
+      courierCode: p.code,
+      courierName: p.name,
+      zones: p.zones.map((zone) => {
+        const slabs = this.slabs.get(`${p.code}:${zone}`) ?? [];
+        const top = slabs.at(-1)?.upTo ?? 0;
+        return {
+          zone,
+          slabs: slabs.map((x) => ({ upToGrams: x.upTo, price: x.price })),
+          missing: !slabs.length ? 'No card for this zone' : top < CARD_TOP_GRAMS ? `Nothing above ${top / 1000} kg` : null,
+        };
+      }),
+    }));
+  }
+
+  /**
+   * A quote priced from the courier's rate card: the smallest slab the parcel
+   * fits. Heavier than the card covers, or no card for the zone: the per-500 g
+   * rate, flagged so the card gets completed.
+   */
+  private priced(code: string, q: RateQuote): RateQuote {
+    const kg = (g: number) => `${g / 1000} kg`;
+    const card = this.slabs.get(`${code}:${q.zone}`);
+    if (!card?.length) return this.slabs.size ? { ...q, rateSource: 'FORMULA', slabMissing: `No ${q.zone.toLowerCase()} rate card: priced at the per-500 g rate` } : { ...q, rateSource: 'FORMULA' };
+    const slab = card.find((x) => x.upTo >= q.chargedWeightGrams);
+    if (!slab) return { ...q, rateSource: 'FORMULA', slabMissing: `No ${kg(q.chargedWeightGrams)} slab on the ${q.zone.toLowerCase()} card (it stops at ${kg(card.at(-1)!.upTo)}): priced at the per-500 g rate` };
+    const freight = slab.price;
+    return { ...q, freight, total: Math.round((freight + q.codCharge) * 100) / 100, rateSource: 'SLAB', slab: `up to ${kg(slab.upTo)}` };
   }
 
   /**
@@ -62,6 +108,9 @@ export class CouriersService implements OnModuleInit {
       const simulated = this.failing.get(code);
       if (simulated) throw new Error(simulated);
       const result = await adapter.book(req, now);
+      // What we owe the courier follows its rate card, not a formula.
+      const card = this.priced(code, adapter.quote(req));
+      if (card.rateSource === 'SLAB') result.chargedAmount = card.total;
       this.lastResult.set(code, { ok: true, at: now.getTime() });
       if (this.prisma) await this.prisma.courier.update({ where: { code }, data: { lastBookedAt: now } });
       return result;
@@ -184,17 +233,19 @@ export class CouriersService implements OnModuleInit {
    * cheapest once its returns to this area are counted (our own delivery history),
    * so a courier that keeps missing pickups or bringing parcels back is not suggested just because it is cheap.
    */
-  compareRates(req: RateRequest): RateQuote[] {
+  compareRates(req: RateRequest, blocks: LaneBlocks = { embargoed: {}, stuck: {} }): RateQuote[] {
     const quotes = [...this.adapters.values()]
       .map((a) => {
         const lane = this.laneSuccess(a.code, req.destinationPincode);
-        const base = a.quote(req);
+        const base = this.priced(a.code, a.quote(req));
         // A parcel that comes back costs the forward freight again for the return, and the sale.
         // Attempts the customer told us never happened: each one is a wasted day and often a return, so it counts against the courier here.
         const fakeShare = lane.parcels ? Math.min(1, lane.fake / lane.parcels) : lane.fake > 0 ? 1 : 0;
         const effectiveCost = Math.round(base.total + (lane.pct === null ? 0 : ((100 - lane.pct) / 100) * 2 * base.total) + fakeShare * base.total);
         const q = { ...base, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, fakeAttempts: lane.fake, effectiveCost };
-        return this.isActive(a.code) ? q : { ...q, serviceable: false, switchedOff: true };
+        if (!this.isActive(a.code)) return { ...q, serviceable: false, switchedOff: true };
+        if (blocks.embargoed[a.code] && q.serviceable) return { ...q, serviceable: false, embargoed: blocks.embargoed[a.code] };
+        return blocks.stuck[a.code] ? { ...q, stuck: blocks.stuck[a.code] } : q;
       })
       .sort(
         (a, b) =>
@@ -206,7 +257,7 @@ export class CouriersService implements OnModuleInit {
       return !!r && !r.ok && Date.now() - r.at < 30 * 60_000;
     };
     const serviceable = quotes.filter((q) => q.serviceable);
-    const healthy = serviceable.filter((q) => !failingNow(q.courierCode));
+    const healthy = serviceable.filter((q) => !failingNow(q.courierCode) && !q.stuck);
     // Recommended: among couriers that pick up reliably, the lowest price once returns to this area are counted.
     const byEffective = (xs: RateQuote[]) => [...xs].sort((a, b) => (a.effectiveCost ?? a.total) - (b.effectiveCost ?? b.total) || a.etaDays - b.etaDays)[0];
     const pick = byEffective(healthy.filter((q) => q.pickupOnTimePct >= RELIABLE_PICKUP_PCT)) ?? healthy[0] ?? serviceable[0];

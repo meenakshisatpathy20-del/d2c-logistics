@@ -6,6 +6,7 @@ import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slot
 import { BookingError, CouriersService, RELIABLE_PICKUP_PCT } from '../couriers/couriers.service.js';
 import { sameOrder } from '../common/order-number.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { laneBlocks } from '../couriers/lane-guard.js';
 import { BillingService } from '../billing/billing.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookOrder, BulkBook } from './booking.schema.js';
@@ -45,6 +46,16 @@ export class ShipmentsService {
     if (existing?.shipments.length) {
       throw new ConflictException(`Order #${input.orderNumber} is already booked (AWB ${existing.shipments[0].awb})`);
     }
+    // A risky COD order waits for the customer's answer; shipping before it needs a reason on the record.
+    const asking = existing ? await this.prisma.redFlag.findFirst({ where: { brandId, orderId: existing.id, type: 'COD_CONFIRM', resolvedAt: null } }) : null;
+    if (asking && !input.shipAnyway) {
+      const at = asking.createdAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      throw new ConflictException(
+        asking.waitingOn === 'CUSTOMER'
+          ? `The customer has not confirmed this risky cash-on-delivery order yet (asked ${at}). Wait for their answer, or give a reason to ship anyway.`
+          : `The customer says they did not place this order. Cancel it, or give a reason to ship anyway.`,
+      );
+    }
 
     // Switch-over: an order already booked on the old platform is never booked again.
     const elsewhere = await this.prisma.bookedElsewhere.findFirst({ where: { brandId, orderNumber: { in: sameOrder(input.orderNumber) } } });
@@ -77,12 +88,14 @@ export class ShipmentsService {
       paymentMode: input.paymentMode,
       codAmount: collect,
     };
-    const quotes = this.couriers.compareRates(rateReq);
+    // Embargoed pin codes and couriers stuck at this warehouse are known before the quote.
+    const quotes = this.couriers.compareRates(rateReq, await laneBlocks(this.prisma, { pincode: input.pincode, warehouseId: warehouse.id }, now));
     const quote = input.courierCode
       ? quotes.find((q) => q.courierCode === input.courierCode)
       : quotes.find((q) => q.recommended);
-    if (!quote) throw new BadRequestException(`Unknown courier ${input.courierCode}`);
+    if (!quote) throw new BadRequestException(input.courierCode ? `Unknown courier ${input.courierCode}` : `No courier delivers to pin code ${input.pincode} right now.`);
     if (quote.switchedOff) throw new BadRequestException(`${quote.courierName} is switched off by our team right now. Pick another courier.`);
+    if (quote.embargoed) throw new BadRequestException(`${quote.courierName}: ${quote.embargoed}. Pick another courier.`);
     if (!quote.serviceable) throw new BadRequestException(`${quote.courierName} does not deliver to pin code ${input.pincode}`);
     // A brand on a prepaid wallet books only with money for the parcel in it.
     await this.billing.canBook(brandId, quote.total);
@@ -201,6 +214,9 @@ export class ShipmentsService {
     }
     const { booked, slotStart, slotEnd } = chosen;
     const picked = chosen.quote;
+    // Say why the usual courier was not used, so nobody wonders why the label changed.
+    const around = quotes.filter((q) => q.courierCode !== picked.courierCode && (q.embargoed || q.stuck) && (q.effectiveCost ?? q.total) <= (picked.effectiveCost ?? picked.total));
+    const routedAround = !input.courierCode && around.length ? ` (${around.map((q) => `${q.courierName}: ${(q.embargoed ?? q.stuck)!.split(':')[0].toLowerCase()}`).join('; ')})` : '';
     const adapter = this.couriers.get(picked.courierCode);
     const owner = await this.brands.ownerFor('OPS');
 
@@ -233,7 +249,7 @@ export class ShipmentsService {
           lastScanAt: now,
           idempotencyKey: input.idempotencyKey,
           createdAt: now,
-          events: { create: { status: 'BOOKED', location: warehouse.city, remark: `Booked with ${picked.courierName}`, occurredAt: now } },
+          events: { create: { status: 'BOOKED', location: warehouse.city, remark: `Booked with ${picked.courierName}${routedAround}`, occurredAt: now } },
         },
       });
       await this.billing.chargeShipment(tx, brandId, { id: created.id, awb: booked.awb, chargedAmount: Number(booked.chargedAmount) }, picked.courierName, now);
@@ -258,6 +274,10 @@ export class ShipmentsService {
     }
     const summary = await this.summary(shipment.id);
     // Booked: an "order cannot be booked" issue for it is done.
+    if (asking && input.shipAnyway) {
+      await this.prisma.issueEvent.create({ data: { flagId: asking.id, kind: 'ACTION', actorName: 'D2C Logistics', actorParty: 'OURS', body: `Shipped before the customer answered. Reason: ${input.shipAnyway}`, createdAt: now } });
+      await this.prisma.redFlag.update({ where: { id: asking.id }, data: { resolvedAt: now, outcome: `Shipped without the customer's answer: ${input.shipAnyway}`, waitingOn: null } });
+    }
     await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: { in: ['ORDER_INCOMPLETE', 'ADDRESS_UNCLEAR', 'COD_CONFIRM'] }, resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
     // The customer gets the tracking link at once, so nobody has to call them.
     const ord = await this.prisma.order.findUnique({ where: { id: shipment.orderId } });

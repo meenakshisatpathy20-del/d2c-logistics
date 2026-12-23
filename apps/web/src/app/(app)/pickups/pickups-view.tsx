@@ -126,6 +126,12 @@ function PickupRow({ p, onChanged }: { p: UpcomingPickup; onChanged: () => void 
         <span className={clsx("flex items-center gap-1 text-[12.5px]", p.packed === p.parcelCount && p.parcelCount ? "text-[#0e6e05]" : "text-muted")}>
           <PackageCheck size={14} /> {p.packed}/{p.parcelCount} packed
         </span>
+        {p.readySince ? (
+          <span title="The vendor's ready stamp: the courier's 'not ready' after this is refused" className={clsx("text-[12px] font-medium", (p.waitingHours ?? 0) >= 4 ? "text-flag-red" : "text-muted")}>
+            Ready since {new Date(p.readySince).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })}
+            {p.waitingHours ? ` · waiting ${p.waitingHours} h` : ""}
+          </span>
+        ) : null}
         <span className="flex gap-1.5">
           <a href={p.manifestUrl} target="_blank" rel="noreferrer" className="flex h-8 items-center gap-1 rounded-lg border border-line bg-white px-2.5 text-[12.5px] font-medium text-ink-2 hover:bg-page">
             <FileText size={13} /> Manifest

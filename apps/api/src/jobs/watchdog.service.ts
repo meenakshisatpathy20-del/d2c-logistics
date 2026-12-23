@@ -295,7 +295,8 @@ export class WatchdogService {
       if (ndr) {
         const urgent = hours >= 24;
         if (ndr.title !== title) {
-          await this.prisma.redFlag.update({ where: { id: ndr.id }, data: { title, dueAt: new Date(at.getTime() + 36 * HOUR), action: 'Call the customer, then pick a day, fix the address or ask the courier for a reattempt', ...(urgent ? { severity: 'CRITICAL' } : {}) } });
+          // 12 hours with no answer from the customer: no longer their turn, ours.
+          await this.prisma.redFlag.update({ where: { id: ndr.id }, data: { title, dueAt: new Date(at.getTime() + 36 * HOUR), action: 'Call the customer, then pick a day, fix the address or ask the courier for a reattempt', ...(urgent ? { severity: 'CRITICAL' } : {}), ...(ndr.waitingOn === 'CUSTOMER' ? { waitingOn: 'OURS', waitingSince: now } : {}) } });
         }
         const mark = urgent ? '24 hours since the failed delivery' : '12 hours since the failed delivery';
         const said = await this.prisma.issueEvent.findFirst({ where: { flagId: ndr.id, body: { startsWith: mark } } });
