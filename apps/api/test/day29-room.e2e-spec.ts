@@ -46,7 +46,7 @@ describe('Day 29: Resolve Hub room and incidents (e2e)', () => {
     const agents = feed.messages.filter((m: { party: string }) => m.party === 'AGENT');
     expect(agents.map((m: { agent: string }) => m.agent)).toEqual(expect.arrayContaining(['TRIAGE', 'CHASER', 'PROOF']));
     // This parcel's Proof reply (the group feed is shared with other tests).
-    const proof = agents.find((m: { agent: string; refs?: string[]; body: string; reason?: string }) => m.agent === 'PROOF' && ((m.refs ?? []).includes(s.awb) || m.body.includes(s.awb) || (m.reason ?? '').includes('Star India')));
+    const proof = agents.find((m: { agent: string; refs?: string[]; body: string; reason?: string }) => m.agent === 'PROOF' && ((m.refs ?? []).includes(s.awb) || m.body.includes(s.awb) || /Star India is open/.test(m.reason ?? '')));
     expect(proof.toGroup).toBe(true);
     expect(proof.reason).toMatch(/Star India is open/);
     expect(proof.confidence).toBeTruthy();
