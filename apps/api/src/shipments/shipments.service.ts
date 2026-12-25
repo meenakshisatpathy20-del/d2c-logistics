@@ -1,3 +1,5 @@
+import { ewayMessage, needsEway } from '../common/eway.js';
+import { termsFor } from '../couriers/claims.js';
 import { sendCustomerUpdate } from '../alerts/customer-updates.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
@@ -46,6 +48,9 @@ export class ShipmentsService {
     if (existing?.shipments.length) {
       throw new ConflictException(`Order #${input.orderNumber} is already booked (AWB ${existing.shipments[0].awb})`);
     }
+    // GST: a parcel worth ₹50,000 or more ships only with its e-way bill number.
+    const ewayBill = input.ewayBill ?? existing?.ewayBill ?? null;
+    if (needsEway(input.orderValue, ewayBill)) throw new BadRequestException(ewayMessage(input.orderValue));
     // A risky COD order waits for the customer's answer; shipping before it needs a reason on the record.
     const asking = existing ? await this.prisma.redFlag.findFirst({ where: { brandId, orderId: existing.id, type: 'COD_CONFIRM', resolvedAt: null } }) : null;
     if (asking && !input.shipAnyway) {
@@ -139,6 +144,7 @@ export class ShipmentsService {
       // The store's own item list (names, SKUs, quantities) is kept; a hand-typed product replaces it.
       items: !input.productName && Array.isArray(existing?.items) && existing.items.length ? (existing.items as Prisma.InputJsonValue) : [{ name: input.productName ?? 'Order items', qty: 1, price: input.orderValue }],
       rtoRisk: risk.score,
+      ...(ewayBill ? { ewayBill } : {}),
     };
 
     // Payment guard: prepaid money (or a COD advance) must be in OUR account and not refunded.
@@ -189,6 +195,7 @@ export class ShipmentsService {
             idempotencyKey: input.idempotencyKey,
             consignee: { name: input.customerName, phone: input.customerPhone, address: input.addressLine, city: input.city ?? '', state: input.state ?? '', pincode: input.pincode },
             pickupLocation: warehouse.name,
+            ewayBill: ewayBill ?? undefined,
             orderValue: input.orderValue,
             productName: input.productName ?? (Array.isArray(existing?.items) ? (existing.items[0] as { name?: string })?.name : undefined),
           },
@@ -216,6 +223,9 @@ export class ShipmentsService {
     const picked = chosen.quote;
     // Say why the usual courier was not used, so nobody wonders why the label changed.
     const around = quotes.filter((q) => q.courierCode !== picked.courierCode && (q.embargoed || q.stuck) && (q.effectiveCost ?? q.total) <= (picked.effectiveCost ?? picked.total));
+    // Worth more than the courier pays on a claim: said at booking, so the parcel can be insured.
+    const cap = termsFor(picked.courierCode).liabilityCap;
+    const overCap = input.orderValue > cap ? `. Order value ₹${input.orderValue.toLocaleString('en-IN')} is above ${picked.courierName}'s ₹${cap.toLocaleString('en-IN')} claim limit: insure parcels like this` : '';
     const routedAround = !input.courierCode && around.length ? ` (${around.map((q) => `${q.courierName}: ${(q.embargoed ?? q.stuck)!.split(':')[0].toLowerCase()}`).join('; ')})` : '';
     const adapter = this.couriers.get(picked.courierCode);
     const owner = await this.brands.ownerFor('OPS');
@@ -249,7 +259,7 @@ export class ShipmentsService {
           lastScanAt: now,
           idempotencyKey: input.idempotencyKey,
           createdAt: now,
-          events: { create: { status: 'BOOKED', location: warehouse.city, remark: `Booked with ${picked.courierName}${routedAround}`, occurredAt: now } },
+          events: { create: { status: 'BOOKED', location: warehouse.city, remark: `Booked with ${picked.courierName}${routedAround}${overCap}`, occurredAt: now } },
         },
       });
       await this.billing.chargeShipment(tx, brandId, { id: created.id, awb: booked.awb, chargedAmount: Number(booked.chargedAmount) }, picked.courierName, now);
@@ -278,7 +288,7 @@ export class ShipmentsService {
       await this.prisma.issueEvent.create({ data: { flagId: asking.id, kind: 'ACTION', actorName: 'D2C Logistics', actorParty: 'OURS', body: `Shipped before the customer answered. Reason: ${input.shipAnyway}`, createdAt: now } });
       await this.prisma.redFlag.update({ where: { id: asking.id }, data: { resolvedAt: now, outcome: `Shipped without the customer's answer: ${input.shipAnyway}`, waitingOn: null } });
     }
-    await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: { in: ['ORDER_INCOMPLETE', 'ADDRESS_UNCLEAR', 'COD_CONFIRM'] }, resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
+    await this.prisma.redFlag.updateMany({ where: { brandId, orderId: shipment.orderId, type: { in: ['ORDER_INCOMPLETE', 'ADDRESS_UNCLEAR', 'COD_CONFIRM', 'EWAY_BILL_MISSING'] }, resolvedAt: null }, data: { resolvedAt: now, outcome: 'Booked', waitingOn: null } });
     // The customer gets the tracking link at once, so nobody has to call them.
     const ord = await this.prisma.order.findUnique({ where: { id: shipment.orderId } });
     if (ord) {

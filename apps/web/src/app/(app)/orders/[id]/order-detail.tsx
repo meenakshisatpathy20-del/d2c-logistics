@@ -454,6 +454,7 @@ export function OrderDetailView({ id }: { id: string }) {
             <dl className="space-y-2 px-5 py-4 text-[13px]">
               <Row label="Weight" value={`${o.parcel.weightGrams / 1000} kg`} />
               <Row label="Size" value={`${o.parcel.lengthCm} × ${o.parcel.breadthCm} × ${o.parcel.heightCm} cm`} />
+              {o.parcel.ewayBill ? <Row label="E-way bill" value={o.parcel.ewayBill} /> : null}
               <Row label="Pickup from" value={`${o.pickupFrom.name}, ${o.pickupFrom.city}`} />
               <Row label="Returns to" value={o.returnTo ? `${o.returnTo.name}, ${o.returnTo.city}` : "Pickup address"} />
             </dl>
@@ -515,6 +516,7 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
     city: order.customer.city,
     state: order.customer.state,
     pincode: order.customer.pincode,
+    ewayBill: order.parcel.ewayBill ?? "",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -525,7 +527,7 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
     setError(null);
     const patch: Record<string, string> = {};
     for (const [k, v] of Object.entries(f)) {
-      const before = { customerName: order.customer.name, customerPhone: order.customer.phone, addressLine: order.customer.address, city: order.customer.city, state: order.customer.state, pincode: order.customer.pincode }[k];
+      const before = { customerName: order.customer.name, customerPhone: order.customer.phone, addressLine: order.customer.address, city: order.customer.city, state: order.customer.state, pincode: order.customer.pincode, ewayBill: order.parcel.ewayBill ?? "" }[k];
       if (v.trim() !== before) patch[k] = v.trim();
     }
     try {
@@ -569,6 +571,11 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
         <Field label="State">
           <input className={inputClass} value={f.state} disabled={!order.canEditAll} onChange={set("state")} />
         </Field>
+        {order.canEditPincode ? (
+          <Field label="E-way bill (₹50,000 or more)">
+            <input className={inputClass} value={f.ewayBill} inputMode="numeric" maxLength={12} placeholder="12 digits" onChange={set("ewayBill")} />
+          </Field>
+        ) : null}
       </div>
       {error ? <p className="mt-3 text-[13px] font-medium text-flag-red">{error}</p> : null}
       <div className="mt-4 flex justify-end gap-2">

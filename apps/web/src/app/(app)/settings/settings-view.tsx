@@ -5,7 +5,10 @@ import { AlertTriangle, Loader2, Pencil, Plus, Power, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
+import { useLive } from "@/lib/use-live";
 import {
+  checkConnections,
+  getConnections,
   type BilledBrand,
   getBilledBrands,
   payBrandCod,
@@ -554,8 +557,47 @@ function CouriersCard({ couriers, canManage, onChanged }: { couriers: CourierInf
           </div>
         ))}
       </div>
+      <MorningCheck canRun={canManage} />
       {canManage && couriers?.some((c) => c.mode === "DEMO") ? <TestFailure couriers={couriers} onChanged={onChanged} /> : null}
     </Card>
+  );
+}
+
+/** 8 am every day: each courier's login is tested before the day's bookings; a failure opens a case and orders go to the next courier. */
+function MorningCheck({ canRun }: { canRun: boolean }) {
+  const { data, refresh } = useLive(getConnections, 300_000);
+  const [busy, setBusy] = useState(false);
+  const checked = (data ?? []).filter((c) => c.checkedAt);
+  const last = checked.length ? checked.reduce((a, c) => (c.checkedAt! > a ? c.checkedAt! : a), checked[0].checkedAt!) : null;
+  const down = (data ?? []).filter((c) => c.ok === false);
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3 text-xs">
+      <span className={clsx("size-1.5 rounded-full", down.length ? "bg-flag-red" : last ? "bg-[#0e6e05]" : "bg-faint")} />
+      <span className={clsx(down.length ? "font-medium text-flag-red" : "text-ink-2")}>
+        {!last
+          ? "Morning connection check runs at 8 am."
+          : down.length
+            ? `Morning check: ${down.map((c) => `${c.name} (${c.note})`).join(", ")} failing; orders go to the next courier.`
+            : `Morning check: all ${checked.length} couriers connected · ${fmtWhen(last)}`}
+      </span>
+      {canRun ? (
+        <button
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await checkConnections();
+              await refresh();
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="ml-auto font-medium text-brand-blue hover:underline disabled:opacity-40"
+        >
+          {busy ? "Checking…" : "Check now"}
+        </button>
+      ) : null}
+    </div>
   );
 }
 

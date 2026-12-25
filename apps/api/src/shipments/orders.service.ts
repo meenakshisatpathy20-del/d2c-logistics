@@ -33,6 +33,7 @@ export const EditOrderSchema = z
     state: z.string().trim().max(60),
     pincode: z.string().regex(/^[1-9]\d{5}$/, 'Pin code must be 6 digits'),
     weightGrams: z.number().int().positive().max(50_000),
+    ewayBill: z.string().trim().regex(/^\d{12}$/, 'E-way bill number is 12 digits'),
   })
   .partial();
 export type EditOrder = z.infer<typeof EditOrderSchema>;
@@ -249,7 +250,7 @@ export class OrdersService {
         check: o.paymentStatus,
         checkNote: o.paymentNote,
       },
-      parcel: { weightGrams: o.weightGrams, lengthCm: o.lengthCm, breadthCm: o.breadthCm, heightCm: o.heightCm },
+      parcel: { weightGrams: o.weightGrams, lengthCm: o.lengthCm, breadthCm: o.breadthCm, heightCm: o.heightCm, ewayBill: o.ewayBill },
       pickupFrom: { code: o.pickupWarehouse.code, name: o.pickupWarehouse.name, city: o.pickupWarehouse.city, pincode: o.pickupWarehouse.pincode },
       returnTo: o.rtoWarehouse ? { name: o.rtoWarehouse.name, city: o.rtoWarehouse.city } : null,
       rtoRisk: { score: risk.score, level: riskLevel(risk.score), reasons: risk.reasons },
@@ -400,6 +401,8 @@ export class OrdersService {
     }
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, (o as Record<string, unknown>)[k]]));
     await this.prisma.order.update({ where: { id: o.id }, data: patch });
+    // The e-way bill is in: the hold lifts, and the order books on the next run.
+    if (patch.ewayBill) await this.prisma.redFlag.updateMany({ where: { orderId: o.id, type: 'EWAY_BILL_MISSING', resolvedAt: null }, data: { resolvedAt: now, outcome: 'E-way bill added', waitingOn: null } });
     await this.prisma.auditLog.create({
       data: { brandId, actorId, action: 'ORDER_EDITED', entityType: 'Order', entityId: o.id, before: before as Prisma.InputJsonValue, after: patch, createdAt: now },
     });

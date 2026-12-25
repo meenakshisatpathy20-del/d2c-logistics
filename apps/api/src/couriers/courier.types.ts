@@ -57,6 +57,8 @@ export interface RateQuote {
   stuck?: string;
   /** SLAB = priced from the courier's rate card; FORMULA = the per-500 g rate (no card, or heavier than it covers). */
   rateSource?: 'SLAB' | 'FORMULA';
+  /** The most the courier pays on a lost or damaged parcel without insurance (₹). */
+  liabilityCap?: number;
   /** The slab used, e.g. "up to 1 kg". */
   slab?: string;
   /** The rate card has no slab for this weight: say so, so someone adds it before the courier bills its own price. */
@@ -84,6 +86,8 @@ export interface BookingRequest extends RateRequest {
   pickupLocation?: string;
   orderValue?: number;
   productName?: string;
+  /** GST e-way bill for parcels worth ₹50,000 or more. */
+  ewayBill?: string;
 }
 
 export const BookingRequestSchema = RateRequestSchema.extend({
@@ -128,6 +132,8 @@ export interface CourierAdapter {
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
   cancel(awb: string): Promise<{ cancelled: boolean }>;
+  /** Tests the courier's login with a harmless call (the morning connection check). */
+  ping?(): Promise<{ ok: boolean; note: string }>;
   /** The customer changed the phone or address after booking: change it on the courier's booking. */
   updateConsignee?(awb: string, c: { phone?: string; address?: string }): Promise<{ updated: boolean }>;
   /** We want the parcel back: ask the courier to stop delivery and return it (RTO). */

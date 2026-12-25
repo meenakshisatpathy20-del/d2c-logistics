@@ -143,6 +143,10 @@ model Courier {
   lastError     String?
   failures24h   Int       @default(0)
   simulateError String? // demo only: makes every booking with this courier fail with this message
+  // Morning connection check: the courier's login tested before the day's bookings.
+  lastCheckAt   DateTime?
+  lastCheckOk   Boolean?
+  lastCheckNote String?
   createdAt DateTime    @default(now())
 
   shipments Shipment[]
@@ -228,6 +232,8 @@ model Order {
   @@unique([brandId, orderNumber])
   @@index([brandId, status])
   @@index([customerPhone])
+  /// GST e-way bill number (12 digits), required for parcels worth ₹50,000 or more.
+  ewayBill          String?
 }
 
 enum ShipmentStatus {
@@ -272,6 +278,8 @@ model Shipment {
   rtoReceivedAt    DateTime?
   rtoCondition     String? // OK, DAMAGED, WRONG_ITEM, MISSING
   rtoNote          String?
+  /// Weighed at our warehouse when a returned parcel comes back: compared with the weight it left at.
+  returnWeightG    Int?
   idempotencyKey   String         @unique // a retried booking never creates a second shipment
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -432,6 +440,10 @@ model RedFlag {
   orderId    String? // for problems about an order before it has a shipment
   order      Order?       @relation(fields: [orderId], references: [id])
   courierCode String? // the courier an account-level issue is about
+  /// The last day to file this claim with the courier (lost, damaged, short, overcharged): after it, the money is gone.
+  claimBy     DateTime?
+  /// Money this case is about (a promised credit note, an overcharge), matched against courier invoices.
+  amount      Decimal?     @db.Decimal(12, 2)
   type       String // PICKUP_UNCONFIRMED, PICKUP_MISSED, NO_SCAN_48H, NDR, RTO, WEIGHT_DISPUTE, or a raised type
   severity   FlagSeverity
   title      String
@@ -849,4 +861,38 @@ model CallLog {
   shipment    Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
 
   @@index([shipmentId, at])
+}
+
+/// A courier's invoice, checked line by line before anything is paid.
+model CourierInvoice {
+  id          String               @id @default(cuid())
+  brandId     String
+  courierCode String
+  number      String
+  billed      Decimal              @db.Decimal(12, 2)
+  approved    Decimal              @db.Decimal(12, 2)
+  held        Decimal              @db.Decimal(12, 2)
+  credits     Decimal              @default(0) @db.Decimal(12, 2)
+  status      String               @default("CHECKED") // CHECKED, PAID
+  checkedBy   String?
+  createdAt   DateTime             @default(now())
+  lines       CourierInvoiceLine[]
+
+  @@unique([brandId, courierCode, number])
+}
+
+model CourierInvoiceLine {
+  id         String         @id @default(cuid())
+  invoiceId  String
+  invoice    CourierInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  awb        String
+  kind       String // FREIGHT, RTO, WEIGHT, COD, CREDIT, OTHER
+  billed     Decimal        @db.Decimal(12, 2)
+  expected   Decimal?       @db.Decimal(12, 2)
+  status     String // OK, HELD, CREDIT
+  reason     String?
+  shipmentId String?
+
+  @@index([invoiceId])
+  @@index([awb, kind])
 }

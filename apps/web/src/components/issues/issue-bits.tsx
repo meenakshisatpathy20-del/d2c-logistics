@@ -28,9 +28,15 @@ export function WaitingOn({ party, person, minutes, compact = false }: { party: 
   );
 }
 
-export function IssueChips({ r }: { r: Pick<IssueRow, "reminders" | "promiseAt" | "promisesBroken" | "overdue" | "escalationLevel"> }) {
+export function IssueChips({ r }: { r: Pick<IssueRow, "reminders" | "promiseAt" | "promisesBroken" | "overdue" | "escalationLevel"> & Partial<Pick<IssueRow, "claimBy" | "claimDaysLeft">> }) {
+  const claimDays = r.claimDaysLeft ?? null;
   return (
     <span className="flex flex-wrap gap-1.5">
+      {r.claimBy && claimDays !== null ? (
+        <Chip tone={claimDays <= 2 ? "red" : "amber"} icon={<TriangleAlert size={11} />}>
+          {claimDays < 0 ? "Claim window closed" : `Claim by ${new Date(r.claimBy).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" })}`}
+        </Chip>
+      ) : null}
       {r.promiseAt ? (
         <Chip tone="blue" icon={<Handshake size={11} />}>
           Promised {new Date(r.promiseAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", day: "numeric", month: "short" })}

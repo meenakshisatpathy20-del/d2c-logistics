@@ -85,6 +85,15 @@ const HEADLINE: Record<string, string> = {
   RTO_DELIVERED: "Returned to us",
   CANCELLED: "Cancelled",
 };
+/** Return reasons in Hindi; the API keeps the English ones for our team. */
+const REASON_HI: Record<string, string> = {
+  WRONG_SIZE: "साइज़ या फिटिंग सही नहीं",
+  DAMAGED: "टूटा हुआ आया",
+  WRONG_ITEM: "गलत सामान भेजा",
+  NOT_AS_SHOWN: "वेबसाइट पर जैसा दिखाया वैसा नहीं",
+  CHANGED_MIND: "मन बदल गया",
+};
+
 const HEADLINE_HI: Record<string, string> = {
   NOT_SHIPPED: "आपका ऑर्डर तैयार हो रहा है",
   BOOKED: "आपका ऑर्डर पैक हो गया है",
@@ -514,10 +523,10 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
                 {o.kind === "RESCHEDULE" || o.kind === "REATTEMPT" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required={o.kind === "RESCHEDULE"} aria-label="Delivery day" /> : null}
                 {o.kind === "RETURN" ? (
                   <select className={input} value={reason} onChange={(e) => setReason(e.target.value)} required aria-label="Why are you returning it?">
-                    <option value="">Why are you returning it?</option>
+                    <option value="">{hi ? "वापस क्यों कर रहे हैं?" : "Why are you returning it?"}</option>
                     {Object.entries(v.returnReasons).map(([k, label]) => (
                       <option key={k} value={k}>
-                        {label}
+                        {hi ? (REASON_HI[k] ?? label) : label}
                       </option>
                     ))}
                   </select>

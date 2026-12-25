@@ -1,3 +1,4 @@
+import { termsFor } from './claims.js';
 import { Injectable, NotFoundException, type OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookingRequest, BookingResult, CourierAdapter, LaneBlocks, RateQuote, RateRequest } from './courier.types.js';
@@ -129,6 +130,20 @@ export class CouriersService implements OnModuleInit {
     }
   }
 
+  /**
+   * Morning connection check for one courier: its login is tested with a
+   * harmless call. A failure marks it failing, so it is not recommended until
+   * a booking or the next check works.
+   */
+  async ping(code: string, now: Date = new Date()): Promise<{ ok: boolean; note: string }> {
+    const a = this.get(code);
+    const simulated = this.failing.get(code);
+    const r = simulated ? { ok: false, note: simulated } : a.ping ? await a.ping() : { ok: true, note: 'Demo connection' };
+    if (!r.ok) this.lastResult.set(code, { ok: false, at: now.getTime() });
+    if (this.prisma) await this.prisma.courier.update({ where: { code }, data: { lastCheckAt: now, lastCheckOk: r.ok, lastCheckNote: r.note.slice(0, 300) } });
+    return r;
+  }
+
   /** Demo switch: make a courier's bookings fail (e.g. "Courier authentication failed"), or clear it. */
   async simulateFailure(code: string, message: string | null) {
     this.get(code);
@@ -242,7 +257,7 @@ export class CouriersService implements OnModuleInit {
         // Attempts the customer told us never happened: each one is a wasted day and often a return, so it counts against the courier here.
         const fakeShare = lane.parcels ? Math.min(1, lane.fake / lane.parcels) : lane.fake > 0 ? 1 : 0;
         const effectiveCost = Math.round(base.total + (lane.pct === null ? 0 : ((100 - lane.pct) / 100) * 2 * base.total) + fakeShare * base.total);
-        const q = { ...base, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, fakeAttempts: lane.fake, effectiveCost };
+        const q = { ...base, liabilityCap: termsFor(a.code).liabilityCap, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, fakeAttempts: lane.fake, effectiveCost };
         if (!this.isActive(a.code)) return { ...q, serviceable: false, switchedOff: true };
         if (blocks.embargoed[a.code] && q.serviceable) return { ...q, serviceable: false, embargoed: blocks.embargoed[a.code] };
         return blocks.stuck[a.code] ? { ...q, stuck: blocks.stuck[a.code] } : q;

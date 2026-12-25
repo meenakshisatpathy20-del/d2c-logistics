@@ -35,6 +35,8 @@ export const BookOrderSchema = z.object({
       startHour: z.number().int().refine((h) => (SLOT_STARTS as readonly number[]).includes(h), 'Unknown pickup slot'),
     })
     .optional(),
+  /** GST e-way bill number, needed for parcels worth ₹50,000 or more. */
+  ewayBill: z.string().trim().regex(/^\d{12}$/, 'E-way bill number is 12 digits').optional(),
   /** A risky COD order the customer has not confirmed yet ships only with a reason (kept on its case). */
   shipAnyway: z.string().trim().min(5, 'Give a reason to ship before the customer answers').max(300).optional(),
   idempotencyKey: z.string().trim().min(8).max(120),

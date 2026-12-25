@@ -97,6 +97,7 @@ export class DocumentsService {
     const relay = (await this.prisma.brand.findUnique({ where: { id: s.brandId }, select: { callRelay: true } }))?.callRelay;
     const phone = relay ? `Call ${relay}, PIN ${callPin(s.awb)}` : `Mobile ${o.customerPhone}${o.altPhone ? ` / ${o.altPhone}` : ''}`;
     doc.font(relay ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).text(`${phone}${o.digipin ? `   DIGIPIN ${o.digipin}` : ''}`, 14, doc.y + 2);
+    if (o.ewayBill) doc.font('Helvetica').fontSize(9).text(`E-way bill ${o.ewayBill}`, 14, doc.y + 1);
 
     const payY = 278;
     const cod = o.paymentMode === 'COD';

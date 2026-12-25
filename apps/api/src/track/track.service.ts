@@ -1,3 +1,4 @@
+import { customerRef } from '../issues/customer-ref.js';
 import { createHash, randomInt } from 'node:crypto';
 import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { AlertsService } from '../alerts/alerts.service.js';
@@ -334,12 +335,20 @@ export class TrackService {
     await this.prisma.issueEvent.create({
       data: { flagId: flag.id, kind: 'MESSAGE', actorName: `${o.customerName} (customer)`, actorParty: 'CUSTOMER', body: text, via: 'TRACKING_PAGE', createdAt: now },
     });
+    // A reference and a promise the customer can hold us to: an update within 48 hours (the watchdog keeps it).
+    const ref = customerRef(flag.id);
+    const hi = o.language === 'hi';
+    await this.alerts.send({
+      brandId: o.brandId, channel: 'SMS', to: `+91 ${o.customerPhone}`, kind: 'CUSTOMER_CASE_RECEIVED', title: `Your request ${ref}`,
+      body: hi ? `D2C: Aapki shikayat mil gayi hai (order ${o.orderNumber}, ref ${ref}). 48 ghante mein hum aapko update denge.` : `D2C: We have your request for order ${o.orderNumber} (ref ${ref}). You will hear from us within 48 hours.`,
+      dedupeKey: `case-ack:${flag.id}`, now,
+    });
     const said: Partial<Record<RequestKind, string>> = {
       PAY_ONLINE: 'Thank you. We will send a payment link to your mobile number. Once you pay, the courier will not ask for cash.',
       LATE: 'Sorry for the wait. We have asked the courier for the reason and a delivery date, and will update you here.',
       DAMAGED: 'Sorry about this. Our team will contact you for photos and sort out a replacement or refund.',
     };
-    return { ok: true, message: said[body.kind] ?? 'Thank you. Our team has it and will update you here.' };
+    return { ok: true, reference: ref, message: `${said[body.kind] ?? 'Thank you. Our team has it and will update you here.'} Your reference is ${ref}; you will hear from us within 48 hours.` };
   }
 
   private pinFrom(body: { lat?: number; lng?: number; digipin?: string }): { lat?: number; lng?: number; digipin: string } | null {

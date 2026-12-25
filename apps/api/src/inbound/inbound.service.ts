@@ -1,3 +1,4 @@
+import { ewayMessage, needsEway } from '../common/eway.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
@@ -34,6 +35,7 @@ export const InboundOrderSchema = z.object({
   weightGrams: z.number().int().positive().max(50_000).optional(),
   warehouseCode: z.string().trim().optional(),
   productBrand: z.string().trim().max(60).optional(),
+  ewayBill: z.string().trim().regex(/^\d{12}$/).optional(),
   items: z
     .array(
       z.object({
@@ -220,6 +222,7 @@ export class InboundService {
         breadthCm: 15,
         heightCm: 8,
         items: o.items,
+        ewayBill: o.ewayBill ?? null,
         createdAt: now,
       },
     });
@@ -248,6 +251,19 @@ export class InboundService {
         orderNumber: o.orderNumber,
         result: `Received; needs details: ${problems.join('; ')}`,
       };
+    }
+    // Worth ₹50,000 or more with no e-way bill: held here, not detained on the highway.
+    if (needsEway(o.orderValue, o.ewayBill)) {
+      const owner = await this.brands.ownerFor('OPS');
+      await this.prisma.redFlag.create({
+        data: {
+          brandId, orderId: order.id, type: 'EWAY_BILL_MISSING', severity: 'WARNING', ownerId: owner?.id, waitingOn: 'OURS', waitingSince: now, createdAt: now,
+          title: `Order #${o.orderNumber}: e-way bill needed before it ships`,
+          message: `${ewayMessage(o.orderValue)} Generate it on the GST e-way bill portal and add the number on the order; it books once added.`,
+          action: 'Add the e-way bill number', dueAt: new Date(now.getTime() + 4 * 3_600_000),
+        },
+      });
+      return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; held: needs an e-way bill (₹${o.orderValue.toLocaleString('en-IN')})` };
     }
     // An address the delivery boy may not find: ask the customer before we ship, not after it comes back.
     const addr = checkAddress(order);
@@ -362,8 +378,8 @@ export class InboundService {
         shipments: { none: {} },
         // Held for an address check or a COD confirmation that the customer has now answered (or paid online).
         redFlags: {
-          some: { type: { in: ['ADDRESS_UNCLEAR', 'COD_CONFIRM'] }, outcome: { in: ['Customer confirmed the address', 'Customer confirmed cash on delivery', 'Paid online: no cash to pay on delivery'] } },
-          none: { resolvedAt: null, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE', 'COD_CONFIRM'] } },
+          some: { type: { in: ['ADDRESS_UNCLEAR', 'COD_CONFIRM', 'EWAY_BILL_MISSING'] }, outcome: { in: ['Customer confirmed the address', 'Customer confirmed cash on delivery', 'Paid online: no cash to pay on delivery', 'E-way bill added'] } },
+          none: { resolvedAt: null, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE', 'COD_CONFIRM', 'EWAY_BILL_MISSING'] } },
         },
       },
       take: 50,
@@ -450,6 +466,7 @@ export class InboundService {
       heightCm: o.heightCm,
       idempotencyKey: `order:${o.id}`,
       courierCode,
+      ewayBill: o.ewayBill ?? undefined,
     });
     return this.shipments.book(input, now);
   }

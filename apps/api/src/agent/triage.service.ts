@@ -419,6 +419,7 @@ export class TriageService {
     const list = awbs.length ? ` AWBs: ${awbs.join(', ')}.` : '';
     if (open) {
       await this.issues.logChat(open.id, { party, who: l.sender, body: `${l.body}${list}`.slice(0, 2000), kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
+      if (r.amount && !open.amount) await this.prisma.redFlag.update({ where: { id: open.id }, data: { amount: r.amount } });
       if (awbs.length) {
         // The case title always names every AWB on it, so the courier sees which parcels without opening it.
         const known = [...new Set([...(/AWBs?: ([\d,\s A-Z-]+)/.exec(open.message)?.[1] ?? '').split(/[,\s]+/).filter((x) => x.length >= 8), ...awbs])];
@@ -434,6 +435,7 @@ export class TriageService {
         body: `From the ${courier.name} WhatsApp group, ${l.sender}: ${l.body}${list}`.slice(0, 2000),
         courierCode: courier.code,
         waitingOn: party === 'OURS' ? 'COURIER' : 'OURS',
+        ...(r.amount && ['CREDIT_NOTE_PENDING', 'OVERCHARGED', 'CLAIM_NOT_PAID'].includes(type) ? { amount: r.amount } : {}),
       },
       me,
       now,

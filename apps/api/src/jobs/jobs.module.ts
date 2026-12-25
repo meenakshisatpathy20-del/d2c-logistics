@@ -3,6 +3,7 @@ import { JarvisService } from '../jarvis/jarvis.service.js';
 import { SavingsService } from '../jarvis/savings.service.js';
 import { Module } from '@nestjs/common';
 import { CallsController } from '../calls/calls.js';
+import { InvoicesController, InvoicesService } from '../billing/invoices.js';
 import { CodModule } from '../cod/cod.module.js';
 import { PaymentsModule } from '../payments/payments.module.js';
 import { AgentController } from '../agent/agent.controller.js';
@@ -33,11 +34,12 @@ import { ReturnsModule } from '../returns/returns.module.js';
 import { InboundController } from '../inbound/inbound.controller.js';
 import { InboundService } from '../inbound/inbound.service.js';
 import { WatchdogService } from './watchdog.service.js';
+import { ReachController, ReachService } from './reach.service.js';
 
 @Module({
   imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule, ReturnsModule],
-  controllers: [CallsController, PickupsController, InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
-  providers: [InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
-  exports: [JobsService],
+  controllers: [ReachController, CallsController, InvoicesController, PickupsController, InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
+  providers: [ReachService, InvoicesService, InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
+  exports: [JobsService, ReachService],
 })
 export class JobsModule {}

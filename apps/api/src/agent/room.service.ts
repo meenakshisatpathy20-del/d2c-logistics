@@ -198,7 +198,26 @@ export class RoomService {
     return true;
   }
 
+  /**
+   * The person behind a WhatsApp sender: a number or a saved name like
+   * "Ekart Hub" is matched to the courier's contact list, so the agent says
+   * "@Ramesh", not "@+91" or "@Ekart".
+   */
+  async personName(brandId: string, courierCode: string, sender: string) {
+    const digits = sender.replace(/\D/g, '').slice(-10);
+    const contacts = await this.prisma.courierContact.findMany({ where: { brandId, courierCode, active: true }, select: { name: true, phone: true } });
+    const byPhone = digits.length === 10 ? contacts.find((c) => c.phone.replace(/\D/g, '').slice(-10) === digits) : undefined;
+    const clean = sender.replace(/\(.*?\)/g, '').trim().toLowerCase();
+    const byName = contacts.find((c) => clean.length >= 3 && (c.name.toLowerCase().startsWith(clean) || clean.startsWith(first(c.name).toLowerCase())));
+    const hit = byPhone ?? byName;
+    if (hit) return first(hit.name);
+    // Not on our list: a bare number or a company label gets no name rather than a wrong one.
+    const f = first(sender);
+    return /^\+?\d/.test(f) || /hub|team|ops|support|logistics|express|courier|delhivery|ekart|shadowfax|xpressbees|bluedart|amazon|blitz|pikndel/i.test(f) ? 'team' : f;
+  }
+
   async afterLine(d: LineDone) {
+    const said = await this.personName(d.brandId, d.courier.code, d.sender);
     const flag = d.flagIds[0]
       ? await this.prisma.redFlag.findUnique({ where: { id: d.flagIds[0] }, include: { pickup: { include: { warehouse: true } }, courierContact: true, shipment: { include: { order: { include: { pickupWarehouse: true } } } } } })
       : null;
@@ -218,7 +237,7 @@ export class RoomService {
       });
     }
     // A courier asking for a parcel's facts gets them from our data at once.
-    if (d.party !== 'OURS' && d.reading.type !== 'PICKUP_FAR_DROP' && (await this.answerCourier(d, new Date(at.getTime() + 1)))) return;
+    if (d.party !== 'OURS' && d.reading.type !== 'PICKUP_FAR_DROP' && (await this.answerCourier({ ...d, sender: said }, new Date(at.getTime() + 1)))) return;
     if (!flag || d.party === 'OURS') {
       if (flag && d.party === 'OURS' && d.reading.kind === 'ASK') {
         const who = flag.courierContact?.name ?? d.courier.name;
@@ -226,7 +245,7 @@ export class RoomService {
       }
       return;
     }
-    const name = first(d.sender);
+    const name = said;
     const next = new Date(at.getTime() + 2);
 
     // Asked to bring the parcels to a hub: the booking is a pickup from our warehouse, so the pickup is still due.

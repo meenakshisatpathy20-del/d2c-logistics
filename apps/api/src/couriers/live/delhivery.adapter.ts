@@ -65,6 +65,16 @@ export class DelhiveryAdapter implements CourierAdapter {
     return { ...this.card.quote(req), mode: this.mode };
   }
 
+  /** A serviceability lookup for one pin code: proves the token works before the day's bookings. */
+  async ping() {
+    try {
+      await this.call<unknown>('/c/api/pin-codes/json/?filter_codes=110001');
+      return { ok: true, note: 'API login works' };
+    } catch (e) {
+      return { ok: false, note: (e as Error).message.slice(0, 200) };
+    }
+  }
+
   private async call<T>(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<T> {
     const res = await fetch(`${this.base}${path}`, {
       ...init,
@@ -89,6 +99,7 @@ export class DelhiveryAdapter implements CourierAdapter {
     const q = this.quote(reverse ? { ...req, paymentMode: 'PREPAID', codAmount: 0 } : req);
     if (!q.serviceable) throw new Error(`Delhivery does not deliver to pin code ${req.destinationPincode}`);
     const shipment = {
+      ...(req.ewayBill ? { ewbn: req.ewayBill } : {}),
       name: c.name,
       add: c.address,
       pin: c.pincode,

@@ -1,3 +1,4 @@
+import { ReachService } from './reach.service.js';
 import { JarvisService } from '../jarvis/jarvis.service.js';
 import { CodService } from '../cod/cod.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
@@ -54,6 +55,7 @@ export class JobsService implements OnApplicationBootstrap {
     private readonly inbound: InboundService,
     private readonly returns: ReturnsService,
     private readonly prisma: PrismaService,
+    private readonly reach: ReachService,
   ) {}
 
   /** Last scorecard refresh, per brand. */
@@ -122,6 +124,8 @@ export class JobsService implements OnApplicationBootstrap {
     const alerts = await this.alerts.run(now);
     // 9 am: the J.A.R.V.I.S. briefing to the founder and the ops team.
     const jarvis = await this.jarvis.morning(now);
-    return { pickups, tracking, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis };
+    // 8 am courier connection check; email when WhatsApp is down or a contact is silent.
+    const reach = await this.reach.run(now);
+    return { pickups, tracking, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach };
   }
 }

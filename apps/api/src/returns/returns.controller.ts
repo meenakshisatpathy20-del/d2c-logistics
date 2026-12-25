@@ -41,7 +41,7 @@ export class ReturnsController {
   @HttpCode(200)
   received(@Param('id') id: string, @Body() body: unknown, @Req() req: Req) {
     const b = parse(ReceivedSchema, body);
-    return this.returns.received(id, b.condition, b.note, req.user!.name);
+    return this.returns.received(id, b.condition, b.note, req.user!.name, new Date(), b.weightGrams);
   }
 
   /** Finance paid the customer: the payment reference closes the return. */

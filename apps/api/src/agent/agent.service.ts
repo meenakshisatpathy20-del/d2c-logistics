@@ -535,7 +535,7 @@ export class AgentService {
     if (!courier) return { body: `Which courier owes the ${money(i.amount)}? Say for example "credit ${money(i.amount)} from Delhivery by Friday".` };
     const by = i.by && i.by > now ? i.by : null;
     const d = await this.issues.raise(
-      { type: 'CREDIT_NOTE_PENDING', title: `${money(i.amount)} credit pending from ${courier.name}`, courierCode: courier.code, body: `${courier.name} owes us ${money(i.amount)}. ${i.note}`.slice(0, 2000), promiseAt: by ?? undefined },
+      { type: 'CREDIT_NOTE_PENDING', title: `${money(i.amount)} credit pending from ${courier.name}`, courierCode: courier.code, amount: i.amount, body: `${courier.name} owes us ${money(i.amount)}. ${i.note}`.slice(0, 2000), promiseAt: by ?? undefined },
       { id: actor.id, name: AGENT_NAME, role: actor.role },
       now,
     );

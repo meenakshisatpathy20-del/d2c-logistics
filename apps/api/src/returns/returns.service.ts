@@ -1,3 +1,4 @@
+import { checkReturnWeight, SHORT_SHARE, TOO_HEAVY } from './return-weight.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { AlertsService, fullLink } from '../alerts/alerts.service.js';
@@ -18,7 +19,7 @@ export type ReturnReason = keyof typeof RETURN_REASONS;
 export const returnDays = () => Number(process.env.RETURN_DAYS ?? 7);
 
 export const DecideSchema = z.object({ reason: z.string().trim().min(3).max(200) });
-export const ReceivedSchema = z.object({ condition: z.enum(['OK', 'DAMAGED', 'WRONG_ITEM', 'MISSING']), note: z.string().trim().max(300).optional() });
+export const ReceivedSchema = z.object({ condition: z.enum(['OK', 'DAMAGED', 'WRONG_ITEM', 'MISSING']), note: z.string().trim().max(300).optional(), weightGrams: z.number().int().positive().max(100_000).optional() });
 export const RefundedSchema = z.object({ reference: z.string().trim().min(4).max(80) });
 
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
@@ -133,9 +134,9 @@ export class ReturnsService {
   }
 
   /** A person approves: the return pickup is booked with the courier that delivered it (or the next that serves the pin). */
-  async approve(id: string, actor: string, now = new Date()) {
+  async approve(id: string, actor: string, now = new Date(), skip: string[] = []) {
     const r = await this.load(id);
-    if (r.status !== 'REQUESTED') throw new BadRequestException(`This return is already ${r.status.toLowerCase().replace('_', ' ')}.`);
+    if (r.status !== (skip.length ? 'PICKUP_BOOKED' : 'REQUESTED')) throw new BadRequestException(`This return is already ${r.status.toLowerCase().replace('_', ' ')}.`);
     const o = r.shipment.order;
     const wh = o.rtoWarehouse ?? o.pickupWarehouse;
     const req = {
@@ -153,12 +154,17 @@ export class ReturnsService {
       pickupLocation: wh.name,
       orderValue: Number(o.orderValue),
     };
-    const order = [r.shipment.courierCode, ...this.couriers.compareRates(req).filter((q) => q.serviceable && q.courierCode !== r.shipment.courierCode).map((q) => q.courierCode)];
+    const order = [r.shipment.courierCode, ...this.couriers.compareRates(req).filter((q) => q.serviceable && q.courierCode !== r.shipment.courierCode).map((q) => q.courierCode)].filter((c) => !skip.includes(c));
     const errors: string[] = [];
     for (const code of order) {
       try {
         const booked = await this.couriers.get(code).bookReturn(req, now);
         const updated = await this.prisma.returnRequest.update({ where: { id: r.id }, data: { status: 'PICKUP_BOOKED', courierCode: code, reverseAwb: booked.awb, decidedBy: actor, decidedAt: now } });
+        if (skip.length) {
+          await this.prisma.redFlag.updateMany({ where: { shipmentId: r.shipmentId, type: 'RETURN_REQUESTED', resolvedAt: null }, data: { waitingOn: 'COURIER', waitingSince: now, note: `${this.couriers.get(skip[skip.length - 1]).name} refused the pickup (${actor}); rebooked with ${this.couriers.get(code).name}, ${booked.awb}` } });
+          await this.customerSms(o, 'CUSTOMER_RETURN_REBOOKED', `D2C: The return pickup for order ${o.orderNumber} is now with ${this.couriers.get(code).name} (AWB ${booked.awb}), as the earlier courier could not take it. Keep it packed. Track: ${fullLink('/track')}`, now);
+          return updated;
+        }
         await this.prisma.redFlag.updateMany({
           where: { shipmentId: r.shipmentId, type: 'RETURN_REQUESTED', resolvedAt: null },
           data: { waitingOn: 'COURIER', waitingSince: now, action: 'Wait for the return pickup', note: `Approved by ${actor}; return pickup ${booked.awb} with ${this.couriers.get(code).name}` },
@@ -186,10 +192,16 @@ export class ReturnsService {
    * finance (the full order value); a damaged, wrong or missing item stays
    * with us to decide with the customer.
    */
-  async received(id: string, condition: 'OK' | 'DAMAGED' | 'WRONG_ITEM' | 'MISSING', note: string | undefined, actor: string, now = new Date()) {
+  async received(id: string, condition: 'OK' | 'DAMAGED' | 'WRONG_ITEM' | 'MISSING', note: string | undefined, actor: string, now = new Date(), weightGrams?: number) {
     const r = await this.load(id);
     if (!['PICKUP_BOOKED', 'PICKED_UP'].includes(r.status)) throw new BadRequestException('This return has not been picked up yet.');
     const o = r.shipment.order;
+    // Weighed on arrival: a box far lighter than the order means the customer (or the courier) kept the item. No refund until decided.
+    if (weightGrams && condition === 'OK' && weightGrams < o.weightGrams * SHORT_SHARE) {
+      condition = 'MISSING';
+      note = `Weighed ${weightGrams} g, the order shipped at ${o.weightGrams} g${note ? `. ${note}` : ''}`;
+      await checkReturnWeight(this.prisma, (await this.brands.ownerFor('OPS'))?.id, { brandId: o.brandId, orderId: o.id, orderNumber: o.orderNumber, shipmentId: r.shipmentId, awb: r.reverseAwb ?? r.shipment.awb, courierCode: r.courierCode ?? r.shipment.courierCode, courierName: this.couriers.get(r.courierCode ?? r.shipment.courierCode).name, leftAtG: o.weightGrams, weighedG: weightGrams, value: Number(o.orderValue), what: 'Customer return', now });
+    }
     const amount = condition === 'OK' ? Number(o.orderValue) : 0;
     const updated = await this.prisma.returnRequest.update({ where: { id }, data: { status: 'RECEIVED', condition, receivedAt: now, refundAmount: amount, note: note ? `${r.note ?? ''} · Warehouse: ${note}`.slice(0, 500) : r.note } });
     await this.closeFlag(r.shipmentId, condition === 'OK' ? 'Received in good condition' : `Received: ${condition.toLowerCase().replace('_', ' ')}`, now);
@@ -248,7 +260,7 @@ export class ReturnsService {
       if (picked && r.status === 'PICKUP_BOOKED') {
         await this.pickedUp(r, picked.occurredAt, now);
         moved++;
-      }
+      } else if (r.status === 'PICKUP_BOOKED' && (await this.refusedTooHeavy(r, scans, now))) moved++;
     }
     return moved;
   }
@@ -264,7 +276,26 @@ export class ReturnsService {
     for (const r of returns) {
       const picked = scans.find((s) => s.awb === r.reverseAwb && ReturnsService.MOVED.includes(s.status));
       if (picked && r.status === 'PICKUP_BOOKED') await this.pickedUp(r, picked.occurredAt, now);
+      else if (r.status === 'PICKUP_BOOKED') await this.refusedTooHeavy(r, scans.filter((s) => s.awb === r.reverseAwb).map((s) => ({ ...s, remark: (s as { remark?: string }).remark ?? '' })), now);
     }
     return new Set(returns.map((r) => r.reverseAwb!));
+  }
+
+  /**
+   * The executive came but would not take the parcel: "too heavy", "bulky",
+   * "no vehicle". Instead of the customer waiting for a call back, the return
+   * is rebooked with the next courier that serves the pin code.
+   */
+  private async refusedTooHeavy(r: { id: string; courierCode: string | null; reverseAwb: string | null }, scans: Array<{ remark: string }>, now: Date) {
+    const said = scans.find((s) => TOO_HEAVY.test(s.remark ?? ''));
+    if (!said || !r.courierCode) return false;
+    const before = r.courierCode;
+    try {
+      await this.approve(r.id, `"${said.remark.slice(0, 80)}"`, now, [before]);
+    } catch {
+      return false;
+    }
+    await this.prisma.auditLog.create({ data: { brandId: (await this.load(r.id)).brandId, action: 'RETURN_REBOOKED', entityType: 'ReturnRequest', entityId: r.id, after: { from: before, oldAwb: r.reverseAwb, reason: said.remark.slice(0, 200) }, createdAt: now } });
+    return true;
   }
 }

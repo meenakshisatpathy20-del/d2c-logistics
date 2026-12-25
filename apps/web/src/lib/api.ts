@@ -23,6 +23,8 @@ export type RateQuote = {
   rateSource?: "SLAB" | "FORMULA";
   slab?: string;
   slabMissing?: string;
+  /** The most the courier pays on a lost or damaged parcel (its claim limit). */
+  liabilityCap?: number;
   pickupPctSource?: "earned" | "contract";
   deliveredPct?: number | null;
   laneParcels?: number;
@@ -113,6 +115,8 @@ export type BookOrderInput = {
   heightCm: number;
   courierCode?: string;
   slot?: { day: "today" | "next"; startHour: number };
+  /** GST e-way bill, for orders of ₹50,000 or more. */
+  ewayBill?: string;
 };
 
 export type BookedShipment = {
@@ -316,7 +320,7 @@ export type OrderDetail = {
   items: { name: string; qty: number; price: number }[];
   customer: { name: string; phone: string; altPhone: string | null; address: string; city: string; state: string; pincode: string; digipin: string | null; language: string };
   payment: { mode: "COD" | "PREPAID"; orderValue: number; collect: number; advance: number; advanceStatus: string | null; check: string | null; checkNote: string | null };
-  parcel: { weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number };
+  parcel: { weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number; ewayBill?: string | null };
   pickupFrom: { code: string; name: string; city: string; pincode: string };
   returnTo: { name: string; city: string } | null;
   rtoRisk: { score: number; level: "LOW" | "MEDIUM" | "HIGH"; reasons: string[] };
@@ -350,7 +354,7 @@ export type OrderDetail = {
   history: { action: string; by: string; at: string; after: unknown }[];
 };
 export const getOrder = (id: string) => request<OrderDetail>(`/api/orders/${encodeURIComponent(id)}`);
-export const editOrder = (id: string, patch: Partial<{ customerName: string; customerPhone: string; addressLine: string; city: string; state: string; pincode: string; weightGrams: number }>) =>
+export const editOrder = (id: string, patch: Partial<{ customerName: string; customerPhone: string; addressLine: string; city: string; state: string; pincode: string; weightGrams: number; ewayBill: string }>) =>
   request<OrderDetail>(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
 /** We want the parcel back: the courier is asked to return it; a later "delivered" becomes a claim. */
 export const askReturn = (shipmentId: string, reason: string) =>
@@ -559,6 +563,10 @@ export type IssueRow = {
   resolvedAt: string | null;
   outcome: string | null;
   faultParty: string | null;
+  /** The courier's claim window: after this date the money cannot be claimed. */
+  claimBy?: string | null;
+  claimDaysLeft?: number | null;
+  amount?: number | null;
   /** What the delay is costing: order value held up, COD not collected, days past the promised date. */
   cost: { parcels: number; value: number; cod: number; daysLate: number } | null;
   /** The same parcel's other open cases, shown inside this row (one row per parcel). */
@@ -574,6 +582,7 @@ export type IssuesPage = {
 export type IssueEventView = { id: string; kind: string; by: string; party: string; body: string; via: string | null; promiseAt: string | null; photoId?: string | null; at: string };
 export type IssueDetail = IssueRow & {
   open: boolean;
+  canReopen?: boolean;
   action: string | null;
   outcomes: string[];
   people: { party: string; name: string; role: string; company: string; phone: string | null; lastActive: string | null }[];
@@ -609,7 +618,8 @@ export type IssueAction =
   | { kind: "reassign"; ownerId: string }
   | { kind: "postpone"; reason: string }
   | { kind: "switch_courier"; reason: string }
-  | { kind: "resolve"; outcome: string; faultParty: string; note?: string };
+  | { kind: "resolve"; outcome: string; faultParty: string; note?: string }
+  | { kind: "reopen"; reason: string };
 export const actOnIssue = (id: string, a: IssueAction) => request<IssueDetail>(`/api/issues/${id}/act`, { method: "POST", body: JSON.stringify(a) });
 export type IssueType = { key: string; label: string; group: IssueGroup; scope: "pickup" | "order" | "courier" };
 export const getIssueTypes = () => request<IssueType[]>("/api/issues/types");
@@ -935,7 +945,8 @@ export type ReturnRow = {
 export const getReturns = (status = "REQUESTED") => request<{ counts: Record<string, number>; rows: ReturnRow[] }>(`/api/returns?status=${status}`);
 export const approveReturn = (id: string) => request(`/api/returns/${id}/approve`, { method: "POST" });
 export const rejectReturn = (id: string, reason: string) => request(`/api/returns/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
-export const returnReceived = (id: string, condition: string, note?: string) => request(`/api/returns/${id}/received`, { method: "POST", body: JSON.stringify({ condition, note }) });
+export const returnReceived = (id: string, condition: string, note?: string, weightGrams?: number) =>
+  request(`/api/returns/${id}/received`, { method: "POST", body: JSON.stringify({ condition, note, weightGrams }) });
 export const returnRefunded = (id: string, reference: string) => request(`/api/returns/${id}/refunded`, { method: "POST", body: JSON.stringify({ reference }) });
 
 // ---------- Weight disputes ----------
@@ -972,5 +983,18 @@ export const payBrandCod = (id: string, amount: number, method: "BANK" | "WALLET
 export type RtoRow = { id: string; awb: string; courier: string; orderNumber: string; value: number; product: string | null; status: "BACK" | "ON_THE_WAY"; since: string | null };
 export type RtoChecked = { id: string; awb: string; courier: string; orderNumber: string; value: number; condition: string; note: string | null; at: string };
 export const getRto = () => request<{ rows: RtoRow[]; checked: RtoChecked[] }>("/api/rto");
-export const checkInRto = (id: string, condition: "OK" | "DAMAGED" | "WRONG_ITEM" | "MISSING", note?: string) =>
-  request<{ ok: boolean; claim: boolean }>(`/api/rto/${id}/check-in`, { method: "POST", body: JSON.stringify({ condition, note: note || undefined }) });
+export const checkInRto = (id: string, condition: "OK" | "DAMAGED" | "WRONG_ITEM" | "MISSING", note?: string, weightGrams?: number) =>
+  request<{ ok: boolean; claim: boolean; short?: boolean }>(`/api/rto/${id}/check-in`, { method: "POST", body: JSON.stringify({ condition, note: note || undefined, weightGrams }) });
+
+/** Courier invoices checked line by line against our own bookings before anything is paid. */
+export type InvoiceLine = { awb: string; kind: string; billed: number; expected: number | null; status: "OK" | "HELD" | "CREDIT"; reason: string | null };
+export type CourierInvoice = { id: string; courier: string; courierCode: string; number: string; billed: number; approved: number; held: number; credits: number; checkedBy: string; createdAt: string; lines?: InvoiceLine[] | number };
+export const getInvoices = () => request<CourierInvoice[]>("/api/invoices");
+export const getInvoice = (id: string) => request<CourierInvoice & { lines: InvoiceLine[] }>(`/api/invoices/${id}`);
+export const checkInvoice = (courierCode: string, number: string, csv: string) =>
+  request<CourierInvoice & { lines: InvoiceLine[] }>(`/api/invoices/${courierCode}`, { method: "POST", body: JSON.stringify({ number, csv }) });
+
+/** Each courier's login, tested every morning before the day's bookings. */
+export type CourierConnection = { code: string; name: string; active: boolean; checkedAt: string | null; ok: boolean | null; note: string | null };
+export const getConnections = () => request<CourierConnection[]>("/api/couriers-connection");
+export const checkConnections = () => request<{ code: string; name: string; ok: boolean; note: string }[]>("/api/couriers-connection/check", { method: "POST" });

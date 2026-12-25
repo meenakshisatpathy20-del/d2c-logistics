@@ -78,6 +78,10 @@ export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party
   RETURN_PROBLEM: { label: 'Return came back damaged, wrong or missing', group: 'RETURNS', turn: 'OURS' },
   RTO_NOT_RECEIVED: { label: 'Courier says returned, not checked in at our warehouse in 2 days', group: 'RETURNS', turn: 'OURS' },
   RTO_DAMAGED: { label: 'Returned parcel came back damaged, wrong or empty: claim from the courier', group: 'RETURNS', turn: 'COURIER' },
+  RETURN_SHORT: { label: 'Returned parcel is much lighter than it left: empty box or swapped item, claim it', group: 'RETURNS', turn: 'COURIER' },
+  INVOICE_MISMATCH: { label: 'Courier invoice lines held: billed more than booked, cancelled or disputed', group: 'MONEY', turn: 'COURIER' },
+  EWAY_BILL_MISSING: { label: 'Order of ₹50,000 or more needs an e-way bill before it ships', group: 'BOOKING', turn: 'OURS' },
+  COURIER_DOWN: { label: "Courier's connection failed the morning check: bookings go to the next courier", group: 'BOOKING', turn: 'COURIER' },
   PICKED_NOT_SCANNED: { label: 'Handed to the pickup executive, no pickup scan after 3 hours', group: 'PICKUPS', turn: 'COURIER' },
   SCANNED_NOT_PICKED: { label: 'Courier scanned it as picked up, but the parcel is still at the vendor', group: 'PICKUPS', turn: 'COURIER' },
 };

@@ -267,7 +267,7 @@ Each item lists the problem, the evidence, what we build, and who gains. Letters
 |---|---|
 | 22 Dec | A phone/address to courier · B RTO tracked · C fake-attempt proof · D 36-hour timer · E COD confirmation · T Hindi customer messages, map pin and DIGIPIN |
 | 23 Dec | F number masking (demo) · G stuck-lane switch · H "ready since" · I embargo fallback · J slab rate cards · K one-step courier change · S wallet never blocks |
-| 24 Dec | L claim deadlines and credit notes · M e-way bill guard · N invoice check · O no deduction before a decision · P connection check and email fallback · Q return weight check, heavy pickup rebooked · W cases close only with an outcome |
+| 24 Dec (done) | L claim deadlines and credit notes · M e-way bill guard · N invoice check · O no deduction before a decision · P connection check and email fallback · Q return weight check, heavy pickup rebooked · W cases close only with an outcome |
 | 25 Dec | X same service per brand · full walkthrough of every role in the real app · fixes · Azure restart · final demo |
 
 Each day is tested end to end, pushed, and written up in the README.
@@ -289,8 +289,8 @@ Added to the plan:
 | 23 Dec (done) | Issues list still shows a parcel's different cases (new address, nobody came) as separate rows | One row per AWB with its open cases inside (goes with K) |
 | 23 Dec (done) | A risky COD order can be shipped from the order page while the customer is still being asked | "Ship" warns: the customer has not confirmed yet; ship anyway needs a reason |
 | 23 Dec (done) | A failed delivery shows "waiting on us" while the customer has the one-tap question | Shows "waiting on customer" until they answer or 12 h pass (goes with H) |
-| 24 Dec | The agent addresses the WhatsApp name as written ("@Ekart" for "Ekart Ravi") | Match the sender to the courier's contact list and use the person's name (goes with P) |
-| 24 Dec | Customer help page and return reasons are English only | Hindi for both |
+| 24 Dec (done) | The agent addresses the WhatsApp name as written ("@Ekart" for "Ekart Ravi") | Match the sender to the courier's contact list and use the person's name (goes with P) |
+| 24 Dec (done) | Customer help page and return reasons are English only | Hindi for both |
 | 25 Dec | 18–22 Dec work is not on the live site yet | Azure restart, then the demo on the live link |
 
 ## Sources

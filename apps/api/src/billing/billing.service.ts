@@ -123,7 +123,7 @@ export class BillingService {
     const b = await this.brand(brandId);
     if (!b.billing || extra <= 0) return;
     if (await this.prisma.walletEntry.findFirst({ where: { shipmentId: shipment.id, kind: 'WEIGHT_EXTRA' } })) return;
-    await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'WEIGHT_EXTRA', -money(extra), { shipmentId: shipment.id, note: `Courier weight charge on ${shipment.awb} (disputed with photo proof; credited back if won)`, now }));
+    await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'WEIGHT_EXTRA', -money(extra), { shipmentId: shipment.id, note: `Courier weight charge on ${shipment.awb}, after the dispute was decided`, now }));
   }
 
   /** A weight dispute won (or the charge reversed): the brand gets the weight charge back, once. */

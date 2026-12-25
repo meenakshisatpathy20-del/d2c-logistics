@@ -1,3 +1,5 @@
+import { claimClock } from '../couriers/claims.js';
+import { CUSTOMER_PROMISE_H, customerRef } from '../issues/customer-ref.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { BrandService } from '../common/brand.service.js';
@@ -39,6 +41,33 @@ export class WatchdogService {
     private readonly alerts: AlertsService,
   ) {}
 
+  /**
+   * Every customer request was promised an update within 48 hours. If it is
+   * still open with nothing sent to the customer, they get an honest "still on
+   * it" message and the case goes red for its owner's manager.
+   */
+  async customerPromise(brandId: string, now: Date) {
+    const cutoff = new Date(now.getTime() - CUSTOMER_PROMISE_H * 3_600_000);
+    const late = await this.prisma.redFlag.findMany({
+      where: { brandId, resolvedAt: null, createdAt: { lte: cutoff }, events: { some: { actorParty: 'CUSTOMER', via: 'TRACKING_PAGE' } }, NOT: { events: { some: { kind: 'CUSTOMER_UPDATE' } } } },
+      include: { order: true },
+      take: 100,
+    });
+    for (const f of late) {
+      if (!f.order) continue;
+      const ref = customerRef(f.id);
+      const hi = f.order.language === 'hi';
+      await this.alerts.send({
+        brandId, channel: 'SMS', to: `+91 ${f.order.customerPhone}`, kind: 'CUSTOMER_CASE_UPDATE', title: `Update on ${ref}`,
+        body: hi ? `D2C: Aapki shikayat ${ref} par hum abhi bhi kaam kar rahe hain. Senior team ko de diya hai; jaldi update denge.` : `D2C: We are still working on your request ${ref} (order ${f.order.orderNumber}). It is now with a senior team member; we will update you soon.`,
+        dedupeKey: `case-48h:${f.id}`, now,
+      });
+      await this.prisma.redFlag.update({ where: { id: f.id }, data: { severity: 'CRITICAL', escalationLevel: { increment: 1 }, escalatedAt: now } });
+      await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'CUSTOMER_UPDATE', actorName: 'Watchdog', actorParty: 'SYSTEM', body: `48 hours without an answer to the customer: sent "still working on it" and raised to the manager.`, via: 'SMS', createdAt: now } });
+    }
+    return late.length;
+  }
+
   async run(now: Date = new Date()) {
     const brandId = await this.brands.currentBrandId();
     const counts = {
@@ -52,6 +81,8 @@ export class WatchdogService {
       attempts: await this.attempts(brandId, now),
       ndr36: await this.ndrNoAction(brandId, now),
       notScanned: await this.handedNotScanned(brandId, now),
+      claims: await claimClock(this.prisma, brandId, now),
+      customer48: await this.customerPromise(brandId, now),
     };
     if (Object.values(counts).some(Boolean)) this.log.log(counts);
     return counts;

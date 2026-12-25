@@ -92,6 +92,18 @@ export function IssueRoom({ id }: { id: string }) {
           <span className={clsx("size-2.5 rounded-full", !issue.open ? "bg-brand-green" : issue.severity === "critical" ? "bg-flag-red" : "bg-brand-amber")} />
           <h1 className="font-display text-[24px] font-bold tracking-tight text-navy">{issue.title}</h1>
           {issue.open ? <IssueChips r={issue} /> : <Badge tone="green">Solved: {issue.outcome}</Badge>}
+          {!issue.open && issue.canReopen ? (
+            <button
+              disabled={busy}
+              onClick={() => {
+                const reason = window.prompt("What is still wrong? It goes back to its owner with your reason.");
+                if (reason && reason.trim().length >= 5) void run({ kind: "reopen", reason: reason.trim() }, "Reopened and sent back to its owner.");
+              }}
+              className="ml-auto rounded-lg border border-line px-3 py-1.5 text-[13px] font-semibold text-ink hover:bg-page disabled:opacity-50"
+            >
+              Not fixed? Reopen
+            </button>
+          ) : null}
         </div>
         <p className="mt-1 text-[14px] text-muted">
           {issue.about ? (
