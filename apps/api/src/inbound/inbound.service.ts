@@ -13,6 +13,8 @@ import { BookOrderSchema, type BookOrder } from '../shipments/booking.schema.js'
 import { ShipmentsService } from '../shipments/shipments.service.js';
 import { TrackingService } from '../tracking/tracking.service.js';
 import { ReturnsService } from '../returns/returns.service.js';
+import { ConsigneeService, type DetailsChange } from '../shipments/consignee.service.js';
+import { PaymentsService } from '../payments/payments.service.js';
 
 /** An order as the store sends it. Loose on purpose: what is missing is flagged, never dropped. */
 export const InboundOrderSchema = z.object({
@@ -36,6 +38,8 @@ export const InboundOrderSchema = z.object({
   warehouseCode: z.string().trim().optional(),
   productBrand: z.string().trim().max(60).optional(),
   ewayBill: z.string().trim().regex(/^\d{12}$/).optional(),
+  /** The store cancelled it (an update to an order we already have). */
+  cancelled: z.boolean().optional(),
   items: z
     .array(
       z.object({
@@ -78,6 +82,29 @@ export function scanStatus(raw: string): ScanStatus | null {
   if (/^(NDR|UNDELIVERED|DELIVERY_FAILED|FAILED_DELIVERY|NOT_DELIVERED|FAILED_ATTEMPT)$/.test(s)) return 'NDR';
   if (/^(PICKED_UP|PICKUP_DONE|PICKUP_COMPLETED|MANIFESTED_PICKED)$/.test(s)) return 'PICKED_UP';
   if (/^(IN_TRANSIT|INTRANSIT|REACHED_HUB|AT_HUB|SHIPPED|CONNECTED|REACHED_AT_DESTINATION_HUB|IN_SCAN)$/.test(s)) return 'IN_TRANSIT';
+  return scanStatusFromText(raw);
+}
+
+/**
+ * Couriers rarely send a clean code: Blue Dart, Ekart and Xpressbees send
+ * text such as "Undelivered - Customer not available" or "Shipment Delivered".
+ * Read the meaning, in this order: a return, then a failed attempt (it also
+ * says "delivered"), then delivered, out for delivery, picked up, in transit.
+ * Anything we cannot read is left out, never guessed.
+ */
+export function scanStatusFromText(raw: string): ScanStatus | null {
+  const t = ` ${raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+  const has = (...w: string[]) => w.some((x) => t.includes(` ${x} `));
+  const rto = has('rto', 'return to origin', 'returned to origin', 'return to shipper', 'returned to shipper', 'return to seller', 'returned to seller');
+  if (rto) return has('delivered to origin', 'delivered to shipper', 'delivered to seller', 'received at origin', 'rto delivered', 'rto completed', 'returned to origin', 'returned to shipper', 'returned to seller') ? 'RTO_DELIVERED' : 'RTO_INITIATED';
+  if (
+    has('undelivered', 'not delivered', 'delivery failed', 'failed delivery', 'delivery attempted', 'attempted', 'attempt failed', 'ndr', 'refused', 'rejected', 'not available', 'door locked', 'premises closed', 'address incomplete', 'incomplete address', 'wrong address', 'customer not reachable', 'not reachable', 'unreachable', 'cod not ready', 'future delivery', 'reschedule', 'rescheduled')
+  )
+    return 'NDR';
+  if (has('out for delivery', 'ofd', 'dispatched for delivery', 'with delivery boy', 'out for dlv')) return 'OUT_FOR_DELIVERY';
+  if (has('delivered', 'dlvd')) return 'DELIVERED';
+  if (has('picked up', 'pickup done', 'pickup completed', 'picked', 'shipment picked', 'pickup successful')) return 'PICKED_UP';
+  if (has('in transit', 'intransit', 'reached', 'arrived', 'hub', 'departed', 'shipped', 'connected', 'in scan', 'bagged', 'forwarded')) return 'IN_TRANSIT';
   return null;
 }
 
@@ -103,7 +130,91 @@ export class InboundService {
     private readonly tracking: TrackingService,
     private readonly alerts: AlertsService,
     private readonly returns: ReturnsService,
+    private readonly consignee: ConsigneeService,
+    private readonly payments: PaymentsService,
   ) {}
+
+  /**
+   * The store sent an order we already have: the customer changed something
+   * after it was placed. Velocity ignored these ("changes after the order is
+   * fetched are not synced"), so a paid order went out with a COD label and
+   * the executive refused to deliver. Here a new phone or address goes to the
+   * order and on to the courier; a switch to prepaid is checked against the
+   * money in our account first and then changes the booking; a cancellation,
+   * a new pincode or a new amount goes to a person, never done by itself.
+   */
+  private async storeUpdate(existing: { id: string; brandId: string; orderNumber: string; status: string; paymentMode: string; customerPhone: string; addressLine: string; pincode: string; orderValue: unknown }, o: InboundOrder, now: Date) {
+    const did: string[] = [];
+    const ask: string[] = [];
+    const phone = digits10(o.customerPhone);
+    const change: DetailsChange = {};
+    if (phone.length === 10 && phone !== existing.customerPhone) change.phone = phone;
+    if (o.addressLine.trim() && o.addressLine.trim() !== existing.addressLine.split(', near ')[0]) change.addressLine = o.addressLine.trim();
+    if (o.pincode !== existing.pincode) ask.push(`pincode changed from ${existing.pincode} to ${o.pincode}: the parcel needs a new booking`);
+    if (Math.abs(o.orderValue - Number(existing.orderValue)) >= 1) ask.push(`order value changed from ₹${Number(existing.orderValue)} to ₹${o.orderValue}`);
+    if (o.cancelled && existing.status !== 'CANCELLED') ask.push('the store cancelled this order: stop the parcel or cancel it here');
+    if (Object.keys(change).length && existing.status !== 'CANCELLED') {
+      try {
+        const r = await this.consignee.change(existing.id, change, { name: 'Store update', party: 'OURS' }, now);
+        did.push(`${change.phone ? 'new phone' : ''}${change.phone && change.addressLine ? ' and ' : ''}${change.addressLine ? 'new address' : ''} saved${r.byApi ? ' and sent to the courier' : r.told ? '; the courier is asked to update the booking' : ''}`);
+      } catch (e) {
+        ask.push(`the customer's new ${change.phone ? 'phone' : 'address'} could not be applied: ${(e as Error).message}`);
+      }
+    }
+    if (o.paymentMode === 'PREPAID' && existing.paymentMode === 'COD') {
+      const r = await this.payments.recheck(existing.brandId, existing.orderNumber, now, 'store says paid online');
+      if (/prepaid/i.test(r.did)) did.push(r.did);
+      else ask.push('the store says this order is now paid online, but the money is not in our account yet: it stays cash on delivery until it is');
+    }
+    if (ask.length) {
+      const owner = await this.brands.ownerFor('OPS');
+      await this.prisma.redFlag.create({
+        data: {
+          brandId: existing.brandId, orderId: existing.id, type: 'STORE_CHANGE', severity: o.cancelled ? 'CRITICAL' : 'WARNING',
+          title: `#${existing.orderNumber}: changed in the store after it reached us`,
+          message: `The store sent a change: ${ask.join('; ')}.`,
+          action: 'Check the change and decide', ownerId: owner?.id, waitingOn: 'OURS', waitingSince: now,
+          dueAt: new Date(now.getTime() + 4 * 3600_000), createdAt: now,
+        },
+      });
+    }
+    const result = did.length || ask.length ? `Updated from the store: ${[...did, ...ask.map((x) => `for the team: ${x}`)].join('; ')}` : 'Already received';
+    return { orderId: existing.id, orderNumber: o.orderNumber, result };
+  }
+
+  /**
+   * WooCommerce's order webhook (order.created and order.updated), mapped to
+   * our order. Ours is a WooCommerce store: an update that turns COD into
+   * paid, or changes the phone or address, now reaches the courier.
+   */
+  fromWoo(body: unknown): InboundOrder {
+    const b = body as {
+      id?: number; number?: string; status?: string; total?: string; payment_method?: string; date_paid?: string | null;
+      billing?: Record<string, string>; shipping?: Record<string, string>;
+      line_items?: Array<{ name?: string; sku?: string; quantity?: number; price?: number | string }>;
+    };
+    const sh = b.shipping ?? {};
+    const bi = b.billing ?? {};
+    const a = sh.address_1 ? sh : bi;
+    // COD until the store marks it paid: WooCommerce sets date_paid when the payment completes.
+    const cod = b.payment_method === 'cod' && !b.date_paid;
+    const r = InboundOrderSchema.safeParse({
+      orderNumber: String(b.number ?? b.id ?? ''),
+      customerName: [a.first_name, a.last_name].filter(Boolean).join(' '),
+      customerPhone: sh.phone || bi.phone || '',
+      customerEmail: bi.email || undefined,
+      addressLine: [a.address_1, a.address_2].filter(Boolean).join(', '),
+      city: a.city ?? '',
+      state: a.state ?? '',
+      pincode: (a.postcode ?? '').replace(/\s/g, ''),
+      paymentMode: cod ? 'COD' : 'PREPAID',
+      cancelled: b.status === 'cancelled' || b.status === 'refunded' ? true : undefined,
+      orderValue: Number(b.total ?? 0),
+      items: (b.line_items ?? []).map((l) => ({ name: l.name ?? 'Item', sku: l.sku || undefined, qty: l.quantity ?? 1, price: Number(l.price ?? 0) })),
+    });
+    if (!r.success) throw new BadRequestException(r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
+    return r.data;
+  }
 
   /** Shopify's orders/create payload, mapped to our order. */
   fromShopify(body: unknown): InboundOrder {
@@ -141,6 +252,7 @@ export class InboundService {
       state: a.province ?? '',
       pincode: (a.zip ?? '').replace(/\s/g, ''),
       paymentMode: cod ? 'COD' : 'PREPAID',
+      cancelled: b.cancelled_at ? true : undefined,
       orderValue: total,
       codAdvance: cod && paidOnline > 0 && paidOnline < total ? paidOnline : undefined,
       weightGrams: grams > 0 ? Math.min(50_000, Math.round(grams)) : undefined,
@@ -166,12 +278,7 @@ export class InboundService {
     const existing = await this.prisma.order.findUnique({
       where: { brandId_orderNumber: { brandId, orderNumber: o.orderNumber } },
     });
-    if (existing)
-      return {
-        orderId: existing.id,
-        orderNumber: o.orderNumber,
-        result: 'Already received',
-      };
+    if (existing) return this.storeUpdate(existing, o, now);
     const elsewhere = await this.prisma.bookedElsewhere.findFirst({ where: { brandId, orderNumber: { in: sameOrder(o.orderNumber) } } });
     if (elsewhere) return { orderId: null, orderNumber: o.orderNumber, result: `Already booked on ${elsewhere.platform}; not taken in again` };
 
@@ -517,10 +624,45 @@ export class InboundService {
           occurredAt: s.at,
         });
     }
-    if (unknown.length) this.log.warn({ courierCode, unknown });
+    if (unknown.length) {
+      this.log.warn({ courierCode, unknown });
+      await this.unreadScans(courierCode, unknown, now);
+    }
     const reverse = await this.returns.pushed(courierCode, ok, now);
     const forward = ok.filter((s) => !reverse.has(s.awb));
     const r = forward.length ? await this.tracking.push(courierCode, forward, now) : { received: 0, outcomes: [] };
     return { ...r, returnPickups: ok.length - forward.length, unknown };
   }
+
+  /**
+   * A scan we cannot read must not vanish into a log: at a hundred orders a
+   * day a parcel would sit on its old status unseen. One open case per
+   * courier gathers them, for ops to read and to teach the wording.
+   */
+  private async unreadScans(courierCode: string, unknown: string[], now: Date) {
+    const brandId = await this.brands.currentBrandId();
+    const body = `Scans we could not read: ${unknown.slice(0, 20).join('; ')}${unknown.length > 20 ? ` and ${unknown.length - 20} more` : ''}`;
+    const open = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'SCAN_UNREAD', courierCode, resolvedAt: null } });
+    if (open) {
+      await this.prisma.issueEvent.create({ data: { flagId: open.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body, createdAt: now } });
+      return;
+    }
+    const courier = await this.prisma.courier.findUnique({ where: { code: courierCode } });
+    const owner = await this.brands.ownerFor('OPS');
+    await this.prisma.redFlag.create({
+      data: {
+        brandId,
+        courierCode,
+        type: 'SCAN_UNREAD',
+        severity: 'WARNING',
+        title: `${courier?.name ?? courierCode} sent tracking updates we could not read`,
+        message: `${body}. These parcels keep their last status until the courier sends a clear one; check them on the courier's site.`,
+        action: 'Check these parcels with the courier',
+        dueAt: new Date(now.getTime() + 24 * 3600_000),
+        ownerId: owner?.id,
+        createdAt: now,
+      },
+    });
+  }
 }
+

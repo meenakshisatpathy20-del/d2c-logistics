@@ -27,6 +27,9 @@ type Tracked = Prisma.ShipmentGetPayload<{ include: { courier: true; order: { in
  * keeps red flags in step: raised with an owner when something goes wrong,
  * resolved by itself when the parcel moves again.
  */
+/** Cases about a parcel not yet collected: a pickup scan answers all of them. */
+const PICKUP_CASES = ['PICKUP_PENDING', 'PICKUP_CLAIM', 'PICKUP_MISSED', 'PICKUP_UNCONFIRMED', 'PICKUP_FAR_DROP', 'PARCELS_WAITING', 'PICKED_NOT_SCANNED'];
+
 @Injectable()
 export class TrackingService {
   private readonly log = new Logger(TrackingService.name);
@@ -105,6 +108,8 @@ export class TrackingService {
         }
         s.events.push({ id: 'new', shipmentId: s.id, status: 'PICKED_UP', location: pickup.location, remark: pickup.remark, occurredAt: pickup.occurredAt, receivedAt: now } as (typeof s.events)[number]);
         s.events.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+        await this.resolve(s.id, PICKUP_CASES, now, 'Picked up: the courier scan shows it');
+        if (s.pickupId) await this.pickupAnswered(s.pickupId, now);
       }
       // Compared with the last courier scan (our own booking entries carry our clock, not the courier's).
       const last = [...s.events].reverse().find((e) => !['BOOKED', 'PICKUP_SCHEDULED'].includes(e.status));
@@ -192,6 +197,11 @@ export class TrackingService {
       }
       // A new scan clears a "no scan" flag.
       await this.resolve(s.id, ['NO_SCAN_48H', 'NOT_AT_HUB'], now, status === 'DELIVERED' ? 'Delivered' : 'Moving again');
+      // The parcel has left the vendor: its pickup case is answered by the scan, not by the chat, and the chasing stops.
+      if (!['BOOKED', 'PICKUP_SCHEDULED'].includes(status)) {
+        await this.resolve(s.id, PICKUP_CASES, now, 'Picked up: the courier scan shows it');
+        if (s.pickupId) await this.pickupAnswered(s.pickupId, now);
+      }
     }
 
     if (status === 'NDR') {
@@ -309,6 +319,27 @@ export class TrackingService {
       await this.prisma.redFlag.update({ where: { id: earlier.id }, data: { ...data, resolvedAt: null } });
     } else {
       await this.prisma.redFlag.create({ data: { ...data, brandId, shipmentId, type, severity, createdAt: f.now } });
+    }
+  }
+
+  /**
+   * A case on a whole pickup closes when its last parcel is scanned as picked
+   * up; until then it says which parcels are still at the vendor, so the
+   * chaser asks only for those.
+   */
+  private async pickupAnswered(pickupId: string, now: Date) {
+    const open = await this.prisma.redFlag.findMany({ where: { pickupId, shipmentId: null, resolvedAt: null, type: { in: PICKUP_CASES } } });
+    if (!open.length) return;
+    const waiting = await this.prisma.shipment.findMany({ where: { pickupId, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } }, select: { awb: true } });
+    for (const f of open) {
+      if (!waiting.length) {
+        await this.prisma.redFlag.update({ where: { id: f.id }, data: { resolvedAt: now, outcome: 'Picked up: every parcel has a courier scan', waitingOn: null } });
+        await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'RESOLVED', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: 'Every parcel in this pickup now has a pickup scan.', createdAt: now } });
+      } else {
+        const body = `Still at the vendor: ${waiting.slice(0, 15).map((w) => w.awb).join(', ')}${waiting.length > 15 ? ` and ${waiting.length - 15} more` : ''}.`;
+        const last = await this.prisma.issueEvent.findFirst({ where: { flagId: f.id, kind: 'SYSTEM' }, orderBy: { createdAt: 'desc' } });
+        if (last?.body !== body) await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body, createdAt: now } });
+      }
     }
   }
 

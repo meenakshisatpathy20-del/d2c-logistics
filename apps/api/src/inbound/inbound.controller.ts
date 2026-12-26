@@ -57,6 +57,19 @@ export class InboundController {
     return brandContext.run({ brandId }, () => this.inbound.receive(this.inbound.fromShopify(body)));
   }
 
+  /** WooCommerce order.created / order.updated, signed with WOOCOMMERCE_WEBHOOK_SECRET (X-WC-Webhook-Signature). */
+  @Public()
+  @Post('orders/woocommerce')
+  @HttpCode(200)
+  async woocommerce(@Body() body: unknown, @Req() req: { rawBody?: Buffer }, @Headers('x-wc-webhook-signature') sig?: string) {
+    const secret = process.env.WOOCOMMERCE_WEBHOOK_SECRET;
+    // WooCommerce pings the URL once when the webhook is saved, with a form body and no signature.
+    if (body && typeof body === 'object' && 'webhook_id' in body && !('id' in body)) return { ok: true };
+    if (!secret || !req.rawBody) throw new UnauthorizedException();
+    if (!same(sig, createHmac('sha256', secret).update(req.rawBody).digest('base64'))) throw new UnauthorizedException();
+    return this.inbound.receive(this.inbound.fromWoo(body));
+  }
+
   /** Switch-over: orders already booked on Velocity/Shiprocket, never to be booked again here. */
   @Roles(...SHIPPERS)
   @Post('switch-over/booked-elsewhere')
