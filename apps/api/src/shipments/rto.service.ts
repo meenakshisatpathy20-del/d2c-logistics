@@ -2,10 +2,13 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { checkReturnWeight } from '../returns/return-weight.js';
 
 export const RtoCheckSchema = z.object({
   condition: z.enum(['OK', 'DAMAGED', 'WRONG_ITEM', 'MISSING']),
   note: z.string().trim().max(300).optional(),
+  /** Weighed on our scale at check-in. */
+  weightGrams: z.number().int().positive().max(100_000).optional(),
 });
 
 const SAID: Record<string, string> = { OK: 'back in stock, all fine', DAMAGED: 'came back damaged', WRONG_ITEM: 'came back with the wrong item', MISSING: 'the box came back empty or the parcel is not here' };
@@ -66,6 +69,7 @@ export class RtoService {
         rtoReceivedAt: now,
         rtoCondition: input.condition,
         rtoNote: input.note ?? null,
+        returnWeightG: input.weightGrams ?? null,
         // Checked in before the courier's own "returned" scan: it is back all the same.
         ...(s.status === 'RTO_INITIATED' ? { status: 'RTO_DELIVERED', events: { create: { status: 'RTO_DELIVERED', location: 'Our warehouse', remark: `Checked in by ${actor.name}`, occurredAt: now, receivedAt: now } } } : {}),
       },
@@ -92,7 +96,11 @@ export class RtoService {
         },
       });
     }
+    // Box far lighter than it left: the item is missing, even if it looked fine from outside.
+    const short = input.condition === 'OK' && input.weightGrams
+      ? await checkReturnWeight(this.prisma, (await this.brands.ownerFor('OPS'))?.id, { brandId, orderId: s.orderId, orderNumber: s.order.orderNumber, shipmentId: id, awb: s.awb, courierCode: s.courierCode, courierName: s.courier.name, leftAtG: s.courierWeightG ?? s.order.weightGrams, weighedG: input.weightGrams, value: Number(s.order.orderValue), what: 'Return', now })
+      : null;
     await this.prisma.auditLog.create({ data: { brandId, actorId: actor.id, action: 'RTO_CHECKED_IN', entityType: 'Shipment', entityId: id, after: { condition: input.condition, note: input.note ?? null }, createdAt: now } });
-    return { ok: true, condition: input.condition, claim: input.condition !== 'OK' };
+    return { ok: true, condition: input.condition, claim: input.condition !== 'OK' || !!short, short: !!short };
   }
 }

@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import {
+  Undo2,
   ArrowLeft,
   Ban,
   Camera,
@@ -15,14 +16,15 @@ import {
   Printer,
   Send,
   ShieldAlert,
+  Shuffle,
   Truck,
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass, type Tone } from "@/components/ui/primitives";
-import { actOnFlag, announceShipmentsChanged, cancelOrder, editOrder, getOrder, type OrderDetail } from "@/lib/api";
+import { actOnFlag, announceShipmentsChanged, API_URL, askReturn, cancelOrder, changeCourier, editOrder, fetchRates, getOrder, type OrderDetail, type RateQuote } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { shipOrders } from "@/lib/ship-orders";
 import { useLive } from "@/lib/use-live";
@@ -60,6 +62,13 @@ const HISTORY: Record<string, string> = {
   PACKED_UNDONE: "Vendor undid packed",
 };
 
+/** A history row in words; a courier change says where to and why. */
+function historyText(h: { action: string; after: unknown }) {
+  const a = (h.after ?? {}) as { courier?: string; awb?: string; reason?: string; shipped?: string };
+  if (h.action === "COURIER_CHANGED") return `Moved to ${a.courier ?? "another courier"}${a.awb ? ` (AWB ${a.awb})` : ""}${a.reason ? `: ${a.reason}` : ""}`;
+  return HISTORY[h.action] ?? h.action.replaceAll("_", " ").toLowerCase();
+}
+
 export const ESCALATED = ["", "Overdue · escalated to the manager", "Overdue · escalated to the courier's account manager", "Overdue · escalated to the founder"];
 
 const when = (iso: string) =>
@@ -70,9 +79,12 @@ export function OrderDetailView({ id }: { id: string }) {
   const { data: o, error, refresh } = useLive(load, 30_000);
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [returning, setReturning] = useState(false);
   const [shipping, setShipping] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const { canShip } = useShell();
+  const [why, setWhy] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
 
   if (error && !o) {
     return (
@@ -94,13 +106,21 @@ export function OrderDetailView({ id }: { id: string }) {
 
   const live = o.shipments.find((s) => s.status !== "CANCELLED") ?? null;
   const st = STATUS[o.status] ?? { label: o.status, tone: "grey" as const };
-  const openFlags = [...(o.orderFlags ?? []), ...o.shipments.flatMap((s) => s.flags.filter((f) => f.open))];
+  const openFlags = [...new Map([...(o.orderFlags ?? []), ...o.shipments.flatMap((s) => s.flags.filter((f) => f.open))].map((f) => [f.id, f])).values()];
+
+  // A risky COD order whose customer has not answered yet: ship only with a reason.
+  const codAsk = openFlags.find((f) => f.type === "COD_CONFIRM");
 
   async function ship() {
+    if (codAsk && !why) {
+      setWhy("");
+      return;
+    }
     setShipping(true);
     setNotice(null);
     try {
-      const r = await shipOrders([o!.id]);
+      const r = await shipOrders([o!.id], undefined, why || undefined);
+      if (!r.failed) setWhy(null);
       setNotice(r.failed ? { ok: false, text: r.results[0]?.error ?? "Could not book" } : { ok: true, text: `Booked with ${r.results[0]?.courier}, AWB ${r.results[0]?.awb}` });
       await refresh();
     } catch (e) {
@@ -136,9 +156,23 @@ export function OrderDetailView({ id }: { id: string }) {
             <span className="inline-flex h-10 items-center gap-2 rounded-full bg-flag-red-soft px-4 text-sm font-semibold text-flag-red" title={o.payment.checkNote ?? undefined}>
               Payment held: ships by itself once the money is in
             </span>
+          ) : canShip && !live && o.status !== "CANCELLED" && codAsk && why !== null ? (
+            <div className="w-full max-w-sm rounded-xl border border-brand-amber/40 bg-brand-amber-soft/60 p-3 text-[13px]">
+              <p className="font-semibold text-ink">{codAsk.waitingOn === "CUSTOMER" ? "The customer has not confirmed this cash-on-delivery order yet" : "The customer says they did not place this order"}</p>
+              <p className="mt-0.5 text-ink-2">{codAsk.waitingOn === "CUSTOMER" ? "It was flagged as a likely refusal and the customer was asked to confirm or pay online. It ships by itself once they confirm." : "Check with them before shipping; most such orders come back unpaid."}</p>
+              <input className="mt-2 h-9 w-full rounded-lg border border-line bg-white px-2.5 text-[13px]" placeholder="Reason to ship anyway (e.g. customer confirmed on a call)" value={why} onChange={(e) => setWhy(e.target.value)} aria-label="Reason to ship anyway" />
+              <div className="mt-2 flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => setWhy(null)}>
+                  Wait for the customer
+                </Button>
+                <Button onClick={ship} disabled={shipping || why.trim().length < 5}>
+                  {shipping ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Ship anyway
+                </Button>
+              </div>
+            </div>
           ) : canShip && !live && o.status !== "CANCELLED" ? (
             <Button onClick={ship} disabled={shipping}>
-              {shipping ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Ship with best courier
+              {shipping ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} {codAsk ? "Ship (customer not confirmed)" : "Ship with best courier"}
             </Button>
           ) : null}
           {live && ["BOOKED", "PICKUP_SCHEDULED"].includes(live.status) ? (
@@ -167,6 +201,16 @@ export function OrderDetailView({ id }: { id: string }) {
               <Pencil size={15} /> Edit
             </Button>
           ) : null}
+          {canShip && live && ["BOOKED", "PICKUP_SCHEDULED"].includes(live.status) ? (
+            <Button variant="secondary" onClick={() => setSwitching((v) => !v)}>
+              <Shuffle size={15} /> Change courier
+            </Button>
+          ) : null}
+          {canShip && o.canAskReturn ? (
+            <Button variant="secondary" onClick={() => setReturning((v) => !v)}>
+              <Undo2 size={15} /> Ask courier to return it
+            </Button>
+          ) : null}
           {canShip && o.canCancel ? (
             <Button variant="secondary" onClick={() => setCancelling((v) => !v)} className="text-flag-red">
               <Ban size={15} /> Cancel
@@ -181,6 +225,19 @@ export function OrderDetailView({ id }: { id: string }) {
         </p>
       ) : null}
       {cancelling ? <CancelBox order={o} onDone={() => (setCancelling(false), refresh())} /> : null}
+      {switching && live ? (
+        <SwitchBox
+          order={o}
+          shipmentId={live.id}
+          current={live.courierCode}
+          onDone={(text) => {
+            setSwitching(false);
+            if (text) setNotice({ ok: true, text });
+            void refresh();
+          }}
+        />
+      ) : null}
+      {returning && o.liveShipmentId ? <ReturnBox shipmentId={o.liveShipmentId} cod={o.payment.mode === "COD"} onDone={() => (setReturning(false), refresh())} /> : null}
       {editing ? <EditBox order={o} onDone={() => (setEditing(false), refresh())} /> : null}
 
       <div className="grid gap-6 xl:grid-cols-[1fr_360px] [&>*]:min-w-0">
@@ -313,7 +370,7 @@ export function OrderDetailView({ id }: { id: string }) {
               <ul className="divide-y divide-line">
                 {o.history.map((h, i) => (
                   <li key={i} className="flex items-center justify-between gap-3 px-5 py-2.5 text-[13px]">
-                    <span className="text-ink-2">{HISTORY[h.action] ?? h.action.replaceAll("_", " ").toLowerCase()}</span>
+                    <span className="text-ink-2">{historyText(h)}</span>
                     <span className="shrink-0 text-xs text-muted">
                       {h.by} · {when(h.at)}
                     </span>
@@ -329,12 +386,14 @@ export function OrderDetailView({ id }: { id: string }) {
             <SectionTitle icon={<MapPin size={16} className="text-brand-green" />} title="Customer" />
             <div className="space-y-1 px-5 py-4 text-[13.5px]">
               <p className="font-semibold text-ink">{o.customer.name}</p>
-              <p className="text-ink-2">+91 {o.customer.phone}</p>
+              <p className="text-ink-2">+91 {o.customer.phone}{o.customer.altPhone ? ` · also ${o.customer.altPhone}` : ""}</p>
               <p className="text-muted">
                 {o.customer.address}
                 {o.customer.city ? `, ${o.customer.city}` : ""}
                 {o.customer.state ? `, ${o.customer.state}` : ""} · <span className="font-medium text-ink-2">{o.customer.pincode}</span>
               </p>
+              {o.customer.digipin ? <p className="text-[12.5px] text-muted">Map pin from the customer · DIGIPIN <b className="text-ink-2">{o.customer.digipin}</b></p> : null}
+              {o.customer.language === "hi" ? <p className="text-[12.5px] text-muted">Messages go to this customer in Hindi</p> : null}
             </div>
           </Card>
 
@@ -395,6 +454,7 @@ export function OrderDetailView({ id }: { id: string }) {
             <dl className="space-y-2 px-5 py-4 text-[13px]">
               <Row label="Weight" value={`${o.parcel.weightGrams / 1000} kg`} />
               <Row label="Size" value={`${o.parcel.lengthCm} × ${o.parcel.breadthCm} × ${o.parcel.heightCm} cm`} />
+              {o.parcel.ewayBill ? <Row label="E-way bill" value={o.parcel.ewayBill} /> : null}
               <Row label="Pickup from" value={`${o.pickupFrom.name}, ${o.pickupFrom.city}`} />
               <Row label="Returns to" value={o.returnTo ? `${o.returnTo.name}, ${o.returnTo.city}` : "Pickup address"} />
             </dl>
@@ -456,6 +516,7 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
     city: order.customer.city,
     state: order.customer.state,
     pincode: order.customer.pincode,
+    ewayBill: order.parcel.ewayBill ?? "",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -466,7 +527,7 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
     setError(null);
     const patch: Record<string, string> = {};
     for (const [k, v] of Object.entries(f)) {
-      const before = { customerName: order.customer.name, customerPhone: order.customer.phone, addressLine: order.customer.address, city: order.customer.city, state: order.customer.state, pincode: order.customer.pincode }[k];
+      const before = { customerName: order.customer.name, customerPhone: order.customer.phone, addressLine: order.customer.address, city: order.customer.city, state: order.customer.state, pincode: order.customer.pincode, ewayBill: order.parcel.ewayBill ?? "" }[k];
       if (v.trim() !== before) patch[k] = v.trim();
     }
     try {
@@ -483,11 +544,15 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
     <Card className="mb-6 p-5">
       <h2 className="text-[15px] font-semibold text-ink">Edit delivery details</h2>
       <p className="mt-0.5 text-[13px] text-muted">
-        {order.canEditPincode ? "Not booked yet, so everything can change." : "Booked: the pin code is fixed by the courier rate. To change it, cancel the shipment and book again."}
+        {order.canEditPincode
+          ? "Not booked yet, so everything can change."
+          : order.canEditAll
+            ? "Booked: the pin code is fixed by the courier rate. A new phone or address is sent to the courier, and the label is reprinted."
+            : "With the courier: only the phone and address can change. We send them to the courier (by API, or in its WhatsApp group until it confirms)."}
       </p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Customer name">
-          <input className={inputClass} value={f.customerName} onChange={set("customerName")} />
+          <input className={inputClass} value={f.customerName} disabled={!order.canEditAll} onChange={set("customerName")} />
         </Field>
         <Field label="Mobile">
           <input className={inputClass} value={f.customerPhone} inputMode="numeric" maxLength={10} onChange={set("customerPhone")} />
@@ -501,11 +566,16 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
           </Field>
         </div>
         <Field label="City">
-          <input className={inputClass} value={f.city} onChange={set("city")} />
+          <input className={inputClass} value={f.city} disabled={!order.canEditAll} onChange={set("city")} />
         </Field>
         <Field label="State">
-          <input className={inputClass} value={f.state} onChange={set("state")} />
+          <input className={inputClass} value={f.state} disabled={!order.canEditAll} onChange={set("state")} />
         </Field>
+        {order.canEditPincode ? (
+          <Field label="E-way bill (₹50,000 or more)">
+            <input className={inputClass} value={f.ewayBill} inputMode="numeric" maxLength={12} placeholder="12 digits" onChange={set("ewayBill")} />
+          </Field>
+        ) : null}
       </div>
       {error ? <p className="mt-3 text-[13px] font-medium text-flag-red">{error}</p> : null}
       <div className="mt-4 flex justify-end gap-2">
@@ -514,6 +584,124 @@ function EditBox({ order, onDone }: { order: OrderDetail; onDone: () => void }) 
         </Button>
         <Button onClick={save} disabled={busy}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : null} Save changes
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Move a parcel to another courier before pickup, in one step: the new booking is
+ * made first, then the old one is cancelled; the money difference is settled and
+ * a new label is ready. Couriers missing pickups here or not delivering to this pin are marked.
+ */
+function SwitchBox({ order, shipmentId, current, onDone }: { order: OrderDetail; shipmentId: string; current: string; onDone: (text?: string) => void }) {
+  const [quotes, setQuotes] = useState<RateQuote[] | null>(null);
+  const [pick, setPick] = useState<string>("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    fetchRates(
+      {
+        originPincode: order.pickupFrom.pincode,
+        destinationPincode: order.customer.pincode,
+        weightGrams: order.parcel.weightGrams,
+        lengthCm: order.parcel.lengthCm,
+        breadthCm: order.parcel.breadthCm,
+        heightCm: order.parcel.heightCm,
+        paymentMode: order.payment.mode,
+        codAmount: order.payment.mode === "COD" ? order.payment.orderValue - (order.payment.advance || 0) : 0,
+        warehouseCode: order.pickupFrom.code,
+      },
+      ac.signal,
+    ).then(
+      (q) => setQuotes(q.filter((x) => x.courierCode !== current)),
+      (e: Error) => e.name !== "AbortError" && setError(e.message),
+    );
+    return () => ac.abort();
+  }, [order, current]);
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await changeCourier(shipmentId, pick || undefined, reason.trim());
+      announceShipmentsChanged();
+      window.open(`${API_URL}${r.labelUrl}`, "_blank", "noopener");
+      onDone(`Moved from ${r.from} to ${r.to}: new AWB ${r.awb}, pickup ${r.slot}. The old booking (${r.oldAwb}) is cancelled; print the new label.`);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="mb-6 p-5">
+      <h2 className="text-[15px] font-semibold text-ink">Move to another courier</h2>
+      <p className="mt-0.5 text-[13px] text-muted">Before pickup only. The new booking is made first, then the old one is cancelled; any price difference is settled and the new label opens.</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <Field label="Courier">
+          <select className={inputClass} value={pick} onChange={(e) => setPick(e.target.value)} disabled={!quotes}>
+            <option value="">Best available</option>
+            {(quotes ?? []).map((q) => (
+              <option key={q.courierCode} value={q.courierCode} disabled={!q.serviceable || q.switchedOff}>
+                {q.courierName} · {formatINR(q.total)} · {q.etaDays} days
+                {q.embargoed ? " · not delivering here" : !q.serviceable ? " · does not deliver here" : q.stuck ? " · missing pickups here" : q.recommended ? " · recommended" : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Why">
+          <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. missed this vendor twice" />
+        </Field>
+      </div>
+      {error ? <p className="mt-3 text-[13px] font-medium text-flag-red">{error}</p> : null}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={() => onDone()}>
+          Close
+        </Button>
+        <Button onClick={confirm} disabled={busy || reason.trim().length < 3}>
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Shuffle size={15} />} Move the parcel
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function ReturnBox({ shipmentId, cod, onDone }: { shipmentId: string; cod: boolean; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      await askReturn(shipmentId, reason.trim());
+      announceShipmentsChanged();
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="mb-6 p-5">
+      <h2 className="text-[15px] font-semibold text-ink">Ask the courier to bring it back (RTO)</h2>
+      <p className="mt-0.5 text-[13px] text-muted">
+        The courier is told not to deliver{cod ? " and not to collect cash" : ""}, and we watch for the return scan. If it is delivered anyway, a claim on the courier opens by itself.
+      </p>
+      <div className="mt-4">
+        <Field label="Why">
+          <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. customer refunded, fake order" autoFocus />
+        </Field>
+      </div>
+      {error ? <p className="mt-3 text-[13px] font-medium text-flag-red">{error}</p> : null}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onDone}>
+          Close
+        </Button>
+        <Button onClick={confirm} disabled={busy || reason.trim().length < 3}>
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Undo2 size={15} />} Ask for the return
         </Button>
       </div>
     </Card>

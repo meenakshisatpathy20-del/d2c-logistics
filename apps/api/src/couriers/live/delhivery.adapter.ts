@@ -65,6 +65,16 @@ export class DelhiveryAdapter implements CourierAdapter {
     return { ...this.card.quote(req), mode: this.mode };
   }
 
+  /** A serviceability lookup for one pin code: proves the token works before the day's bookings. */
+  async ping() {
+    try {
+      await this.call<unknown>('/c/api/pin-codes/json/?filter_codes=110001');
+      return { ok: true, note: 'API login works' };
+    } catch (e) {
+      return { ok: false, note: (e as Error).message.slice(0, 200) };
+    }
+  }
+
   private async call<T>(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<T> {
     const res = await fetch(`${this.base}${path}`, {
       ...init,
@@ -89,6 +99,7 @@ export class DelhiveryAdapter implements CourierAdapter {
     const q = this.quote(reverse ? { ...req, paymentMode: 'PREPAID', codAmount: 0 } : req);
     if (!q.serviceable) throw new Error(`Delhivery does not deliver to pin code ${req.destinationPincode}`);
     const shipment = {
+      ...(req.ewayBill ? { ewbn: req.ewayBill } : {}),
       name: c.name,
       add: c.address,
       pin: c.pincode,
@@ -148,6 +159,31 @@ export class DelhiveryAdapter implements CourierAdapter {
       out.push({ status, location: d.ScannedLocation ?? '', remark: d.Instructions ?? d.Scan ?? '', occurredAt: at });
     }
     return out.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+  }
+
+  /** Delhivery's edit API also changes the consignee's phone and address on a live booking. */
+  async updateConsignee(awb: string, c: { phone?: string; address?: string }): Promise<{ updated: boolean }> {
+    const r = await this.call<{ status?: boolean | string }>('/api/p/edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waybill: awb, ...(c.phone ? { phone: c.phone } : {}), ...(c.address ? { add: c.address } : {}) }),
+    });
+    return { updated: r.status === true || r.status === 'true' };
+  }
+
+  /** Delhivery turns a cancellation of a shipped parcel into a return to origin. */
+  async requestRto(awb: string): Promise<{ requested: boolean }> {
+    return { requested: (await this.cancel(awb)).cancelled };
+  }
+
+  /** Delhivery's edit API changes the payment type of a booking that is not yet delivered. */
+  async toPrepaid(awb: string): Promise<{ updated: boolean }> {
+    const r = await this.call<{ status?: boolean | string; remark?: string }>('/api/p/edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waybill: awb, pt: 'Pre-paid', cod: 0 }),
+    });
+    return { updated: r.status === true || r.status === 'true' };
   }
 
   async cancel(awb: string): Promise<{ cancelled: boolean }> {

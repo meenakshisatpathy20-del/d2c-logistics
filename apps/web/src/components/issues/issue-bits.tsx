@@ -28,9 +28,15 @@ export function WaitingOn({ party, person, minutes, compact = false }: { party: 
   );
 }
 
-export function IssueChips({ r }: { r: Pick<IssueRow, "reminders" | "promiseAt" | "promisesBroken" | "overdue" | "escalationLevel"> }) {
+export function IssueChips({ r }: { r: Pick<IssueRow, "reminders" | "promiseAt" | "promisesBroken" | "overdue" | "escalationLevel"> & Partial<Pick<IssueRow, "claimBy" | "claimDaysLeft">> }) {
+  const claimDays = r.claimDaysLeft ?? null;
   return (
     <span className="flex flex-wrap gap-1.5">
+      {r.claimBy && claimDays !== null ? (
+        <Chip tone={claimDays <= 2 ? "red" : "amber"} icon={<TriangleAlert size={11} />}>
+          {claimDays < 0 ? "Claim window closed" : `Claim by ${new Date(r.claimBy).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" })}`}
+        </Chip>
+      ) : null}
       {r.promiseAt ? (
         <Chip tone="blue" icon={<Handshake size={11} />}>
           Promised {new Date(r.promiseAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", day: "numeric", month: "short" })}
@@ -100,5 +106,26 @@ export function IssueLine({ r }: { r: IssueRow }) {
         </div>
       </div>
     </Link>
+  );
+}
+
+/** A row in the inbox: the parcel's lead case, with its other open cases listed inside it. */
+export function ParcelLine({ r }: { r: IssueRow }) {
+  if (!r.alsoOpen?.length) return <IssueLine r={r} />;
+  return (
+    <div>
+      <IssueLine r={r} />
+      <ul className="-mt-1 space-y-1 pb-3 pl-9 pr-4">
+        {r.alsoOpen.map((o) => (
+          <li key={o.id}>
+            <Link href={`/issues/${o.id}`} className="flex flex-wrap items-baseline gap-x-2 rounded-md border border-line bg-page/50 px-2.5 py-1.5 text-[12.5px] hover:bg-page">
+              <span className="text-muted">Same parcel:</span>
+              <span className="font-medium text-ink">{o.title}</span>
+              <span className="text-muted">· waiting on {o.waitingOnLabel.toLowerCase()}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

@@ -35,7 +35,7 @@ export async function previewShipments(orderIds: string[]): Promise<ShipPreviewR
  * Books orders that are already saved (New tab) with the recommended courier
  * and the earliest pickup slot, using the details already on each order.
  */
-export async function shipOrders(orderIds: string[], loaded?: OrderDetail[]): Promise<BulkResult> {
+export async function shipOrders(orderIds: string[], loaded?: OrderDetail[], shipAnyway?: string): Promise<BulkResult> {
   const orders = loaded ?? (await Promise.all(orderIds.map(getOrder)));
   const rows = orders.map((o) => ({
     orderNumber: o.orderNumber,
@@ -55,6 +55,7 @@ export async function shipOrders(orderIds: string[], loaded?: OrderDetail[]): Pr
     lengthCm: o.parcel.lengthCm,
     breadthCm: o.parcel.breadthCm,
     heightCm: o.parcel.heightCm,
+    ...(shipAnyway ? { shipAnyway } : {}),
   }));
   const result = await bulkBook(`ship-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, rows);
   announceShipmentsChanged();

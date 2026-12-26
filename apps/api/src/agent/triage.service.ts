@@ -8,8 +8,8 @@ import { IssuesService } from '../issues/issues.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AGENT_NAME } from './agent.service.js';
 import { llmTriage } from './llm.js';
-import { RoomService } from './room.service.js';
-import { type ChatLine, chatRefs, cleanName, looksLikeAwb, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
+import { CONFIRMED, NOT_AVAILABLE, RoomService } from './room.service.js';
+import { type ChatLine, chatRefs, cleanName, looksLikeAwb, numberedParts, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
 import { timeLabel } from './when.js';
 
 const HOUR = 3600_000;
@@ -154,6 +154,16 @@ export class TriageService {
         if (r0.refs.length) context = { refs: r0.refs, at: l.sentAt };
         continue;
       }
+      // "1 - Ramesh 4 pm, 2 - done" answers the last numbered list item by item, not every parcel on it at once.
+      if (courier && l.party !== 'OURS' && !chatRefs(l.body).length) {
+        const done = await this.numberedReply(brandId, courier, l, hash, source, now);
+        if (done) {
+          done.flagIds.forEach((id) => updated.add(id));
+          promises += done.promises;
+          items.push(done.item);
+          continue;
+        }
+      }
       let r: Reading = read(l.body, l.sentAt);
       let readBy = 'RULES';
       if (r.kind === 'INFO' && l.body.length >= 12 && aiReads++ < MAX_AI_READS) {
@@ -184,7 +194,23 @@ export class TriageService {
         for (const ref of refs) if (!known.has(ref) && looksLikeAwb(ref)) unmatched.push(ref);
         // One case per pickup for pickup problems (a list of 8 AWBs at one vendor is one chase), else per parcel.
         const done = new Set<string>();
-        for (const s of ships) {
+        // "Pickup kal hoga" with no AWB is not about the last parcel talked of if that one is already picked up.
+        const pickupTalk = !own && !!r.type && groupOf(r.type) === 'PICKUPS';
+        const usable = pickupTalk ? ships.filter((s) => ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)) : ships;
+        if (pickupTalk && !usable.length && courier && party !== 'OURS') {
+          const pending = await this.prisma.redFlag.findMany({ where: { brandId, courierCode: courier.code, resolvedAt: null, pickupId: { not: null } }, include: { pickup: { include: { warehouse: true } } }, take: 2 });
+          if (pending.length === 1) {
+            await this.issues.logChat(pending[0].id, { party, who: l.sender, body: l.body, kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
+            flagIds.push(pending[0].id);
+            updated.add(pending[0].id);
+            href = `/issues/${pending[0].id}`;
+            did.push(`Updated ${pending[0].title} (the only pickup open with ${courier.name})`);
+          } else {
+            did.push('Pickup message with no AWB, and the last parcel talked of is already picked up: asked which pickup');
+            await this.room.post(brandId, courier.code, 'TRIAGE', `@${l.sender.split(' ')[0]}, which pickup is this about? Please send the AWB or the vendor name.`, { toGroup: true, reason: 'No AWB in the message and no single open pickup to match it to.', confidence: 'HIGH', at: new Date(now.getTime() + 1) });
+          }
+        }
+        for (const s of usable) {
           const type = r.type && RAISED[r.type] ? r.type : typeForStatus(s.status);
           const key = groupOf(type) === 'PICKUPS' && s.pickupId ? `p:${s.pickupId}` : `s:${s.id}`;
           if (done.has(key)) continue;
@@ -281,6 +307,69 @@ export class TriageService {
   }
 
   /** The AWBs last talked about in this courier's chat, so a later "done" or "tomorrow" knows what it is about. */
+  /** A reply by item number to the last grouped message in this group: each answer lands on its own case. */
+  private async numberedReply(brandId: string, courier: { code: string; name: string }, l: Line, hash: string, source: string, now: Date) {
+    const list = await this.prisma.chatMessage.findFirst({
+      where: { brandId, courierCode: courier.code, party: 'AGENT', toGroup: true, agent: { in: ['CHASER', 'CLOCK'] }, body: { contains: ' 1. ' }, sentAt: { lte: l.sentAt, gte: new Date(l.sentAt.getTime() - 24 * HOUR) } },
+      orderBy: { sentAt: 'desc' },
+      select: { flagIds: true, body: true },
+    });
+    // Only the latest numbered message counts: after a pickup list, "1 - ..." is about that list, not an older one.
+    if (!list || list.flagIds.length < 2 || !/problems need you:|still waiting on you:/.test(list.body)) return null;
+    const parts = numberedParts(l.body, Math.min(list.flagIds.length, 10));
+    if (!parts.length) return null;
+    const flags = await this.prisma.redFlag.findMany({ where: { id: { in: list.flagIds } }, select: { id: true, title: true, resolvedAt: true, shipment: { select: { awb: true } } } });
+    const byId = new Map(flags.map((f) => [f.id, f]));
+    const party = l.party === 'UNKNOWN' ? 'COURIER' : l.party;
+    const name = cleanName(l.sender).split(' ')[0] || l.sender;
+    const flagIds: string[] = [];
+    const refs: string[] = [];
+    const said: string[] = [];
+    let promises = 0;
+    let first: Date | null = null;
+    for (const p of parts) {
+      const f = byId.get(list.flagIds[p.n - 1]);
+      if (!f) continue;
+      const awb = f.shipment?.awb ?? null;
+      let r = read(p.text, l.sentAt);
+      if (r.kind === 'INFO') r = { ...r, kind: 'REPLY' };
+      const promiseAt = r.promiseAt && r.promiseAt > now ? r.promiseAt : null;
+      const label = awb ? `AWB ${awb}` : f.title;
+      if (f.resolvedAt || !(await this.issues.logChat(f.id, { party, who: l.sender, body: `${p.n}. ${p.text}`, kind: r.kind, promiseAt, at: l.sentAt }, now))) {
+        said.push(`${p.n}. ${label}: already closed.`);
+        continue;
+      }
+      flagIds.push(f.id);
+      if (awb) refs.push(awb);
+      if (promiseAt) {
+        promises++;
+        if (!first || promiseAt < first) first = promiseAt;
+        said.push(`${p.n}. ${label}: by ${timeLabel(promiseAt, now)}.`);
+      } else if (r.kind === 'DONE') said.push(`${p.n}. ${label}: closes when the scan shows it.`);
+      else said.push(`${p.n}. ${label}: still needs a time.`);
+    }
+    const open = list.flagIds.slice(0, 10).map((id, i) => ({ n: i + 1, f: byId.get(id) })).filter((x) => x.f && !x.f.resolvedAt && !parts.some((p) => p.n === x.n));
+    const kind = promises ? 'PROMISE' : 'REPLY';
+    await this.prisma.chatMessage.create({
+      data: { brandId, source, courierCode: courier.code, sender: l.sender, party: l.party, sentAt: l.sentAt, body: l.body.slice(0, 4000), refs, kind, issueType: null, promiseAt: first, flagIds, unmatched: [], readBy: 'RULES', hash, photoId: l.photoId ?? null, createdAt: now },
+    });
+    if ((source === 'WEBHOOK' || source === 'PANEL') && flagIds.length) {
+      const rest = open.length ? ` Still waiting on ${open.map((x) => x.n).join(', ')}: please reply with a name and a time.` : '';
+      await this.room
+        .post(brandId, courier.code, 'CHASER', `Noted @${name}: ${said.join(' ')}${rest}`, {
+          toGroup: true,
+          reason: `Read by rules: a numbered answer to the last list, item by item. Each time is held on its own parcel; items with no answer keep their reminders.`,
+          confidence: 'HIGH',
+          flagIds,
+          refs,
+          at: new Date(l.sentAt.getTime() + 1),
+        })
+        .catch((e) => this.log.warn(`Room: ${(e as Error).message}`));
+    }
+    const item: TriageItem = { at: l.sentAt, sender: l.sender, party: l.party, text: l.body.slice(0, 280), kind, did: [`Answered ${plural(flagIds.length, 'item')} on the list by number${promises ? `, ${plural(promises, 'promise')} logged` : ''}`], tone: flagIds.length ? 'green' : 'grey', href: flagIds[0] ? `/issues/${flagIds[0]}` : undefined };
+    return { flagIds, promises, item };
+  }
+
   private async lastContext(brandId: string, courierCode: string | null, before: Date) {
     const recent = await this.prisma.chatMessage.findMany({
       where: { brandId, courierCode, sentAt: { lte: before, gte: new Date(before.getTime() - 24 * HOUR) }, NOT: { refs: { isEmpty: true } } },
@@ -298,10 +387,10 @@ export class TriageService {
   /** Files a message on the parcel's case: the open one if there is one, else a new one. */
   private async fileOnShipment(brandId: string, s: Ship, type: string, l: Line, r: Reading, party: Exclude<Party, 'UNKNOWN'>, me: Actor, now: Date) {
     const pickupCase = groupOf(type) === 'PICKUPS' && s.pickupId;
-    const open = await this.prisma.redFlag.findFirst({
-      where: { brandId, resolvedAt: null, OR: [{ shipmentId: s.id }, ...(pickupCase ? [{ pickupId: s.pickupId }] : [])] },
-      orderBy: { createdAt: 'asc' },
-    });
+    // The parcel's own case first: a reply naming this AWB is about it, not another parcel on the same pickup.
+    const open =
+      pickCase(await this.prisma.redFlag.findMany({ where: { brandId, resolvedAt: null, shipmentId: s.id }, orderBy: { createdAt: 'asc' } }), l.body, type) ??
+      (pickupCase ? await this.prisma.redFlag.findFirst({ where: { brandId, resolvedAt: null, pickupId: s.pickupId }, orderBy: { createdAt: 'asc' } }) : null);
     if (open) {
       await this.issues.logChat(open.id, { party, who: l.sender, body: l.body, kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
       if (r.kind === 'CLAIM' && open.pickupId) await this.issues.hoursCheck(open.id, open.pickupId, l.sentAt);
@@ -330,6 +419,7 @@ export class TriageService {
     const list = awbs.length ? ` AWBs: ${awbs.join(', ')}.` : '';
     if (open) {
       await this.issues.logChat(open.id, { party, who: l.sender, body: `${l.body}${list}`.slice(0, 2000), kind: r.kind, promiseAt: r.promiseAt, at: l.sentAt }, now);
+      if (r.amount && !open.amount) await this.prisma.redFlag.update({ where: { id: open.id }, data: { amount: r.amount } });
       if (awbs.length) {
         // The case title always names every AWB on it, so the courier sees which parcels without opening it.
         const known = [...new Set([...(/AWBs?: ([\d,\s A-Z-]+)/.exec(open.message)?.[1] ?? '').split(/[,\s]+/).filter((x) => x.length >= 8), ...awbs])];
@@ -345,6 +435,7 @@ export class TriageService {
         body: `From the ${courier.name} WhatsApp group, ${l.sender}: ${l.body}${list}`.slice(0, 2000),
         courierCode: courier.code,
         waitingOn: party === 'OURS' ? 'COURIER' : 'OURS',
+        ...(r.amount && ['CREDIT_NOTE_PENDING', 'OVERCHARGED', 'CLAIM_NOT_PAID'].includes(type) ? { amount: r.amount } : {}),
       },
       me,
       now,
@@ -373,4 +464,23 @@ export class TriageService {
       rows: rows.map((m) => ({ id: m.id, at: m.sentAt, sender: m.sender, party: m.party, courierCode: m.courierCode, body: m.body, kind: m.kind, refs: m.refs, unmatched: m.unmatched, flagIds: m.flagIds, promiseAt: m.promiseAt, readBy: m.readBy })),
     };
   }
+}
+
+/**
+ * A parcel can have several open cases (a new address, a failed delivery, the
+ * customer's "nobody came"): a courier message goes to the one it is about.
+ */
+export function pickCase<T extends { type: string; waitingOn: string | null }>(open: T[], body: string, type: string): T | null {
+  if (!open.length) return null;
+  // In order of priority: the customer's own word first.
+  const by = (types: string[]) => types.map((t) => open.find((f) => f.type === t)).find(Boolean);
+  if (NOT_AVAILABLE.test(body)) {
+    const f = by(['FAKE_ATTEMPT', 'RTO_REQUESTED', 'NDR', 'NDR_36H', 'REATTEMPT_REQUESTED']);
+    if (f) return f;
+  }
+  if (CONFIRMED.test(body)) {
+    const f = by(/address|phone|number/i.test(body) ? ['DETAILS_CHANGED'] : /prepaid|cod|cash/i.test(body) ? ['COD_TO_PREPAID'] : /rto|return/i.test(body) ? ['RTO_REQUESTED'] : ['DETAILS_CHANGED', 'COD_TO_PREPAID', 'RTO_REQUESTED']);
+    if (f) return f;
+  }
+  return open.find((f) => f.type === type) ?? open.find((f) => groupOf(f.type) === groupOf(type)) ?? open.find((f) => f.waitingOn === 'COURIER') ?? open[0];
 }

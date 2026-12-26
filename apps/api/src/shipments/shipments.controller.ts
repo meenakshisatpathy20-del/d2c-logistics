@@ -9,6 +9,10 @@ import { CancelSchema, EditOrderSchema, OrdersQuerySchema, OrdersService } from 
 import { ShipmentsService } from './shipments.service.js';
 import { WeightService } from './weight.service.js';
 import { RtoCheckSchema, RtoService } from './rto.service.js';
+import { ConsigneeService } from './consignee.service.js';
+import { z } from 'zod';
+
+const RtoRequestSchema = z.object({ reason: z.string().trim().min(3, 'Say why it should come back').max(200) });
 
 function parse<T>(schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: { issues: { message: string; path: PropertyKey[] }[] } } }, body: unknown): T {
   const r = schema.safeParse(body);
@@ -25,7 +29,15 @@ export class ShipmentsController {
     private readonly flags: FlagsService,
     private readonly weight: WeightService,
     private readonly rto: RtoService,
+    private readonly consignee: ConsigneeService,
   ) {}
+
+  /** We want this parcel back: the courier is asked to return it, and a later "delivered" becomes a claim. */
+  @Roles(...SHIPPERS)
+  @Post('shipments/:id/rto-request')
+  rtoRequest(@Param('id') id: string, @Body() body: unknown, @Req() req: { user?: SessionUser }) {
+    return this.consignee.requestRto(id, parse(RtoRequestSchema, body).reason, { id: req.user?.id, name: req.user?.name ?? 'Our team' });
+  }
 
   // ---------- Returned parcels (RTO) ----------
 

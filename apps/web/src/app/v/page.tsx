@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { Camera, CalendarClock, Check, CheckCircle2, FileText, Loader2, LogOut, Printer, Truck } from "lucide-react";
+import { Camera, CalendarClock, Check, CheckCircle2, FileText, HandHelping, Loader2, LogOut, Printer, Truck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/ui/logo";
 import { Badge, DemoBadge, type Tone } from "@/components/ui/primitives";
@@ -10,10 +10,12 @@ import {
   getMe,
   getVendorIssues,
   getVendorToday,
+  handOverPickup,
   logout,
   markPacked,
   photoUrl,
   postponePickup,
+  reportStillHere,
   type UpcomingPickup,
   uploadPackingPhoto,
   type VendorIssue,
@@ -184,6 +186,12 @@ function PickupCard({ p, onChanged }: { p: UpcomingPickup; onChanged: () => void
         </div>
         {p.executive && p.status === "CONFIRMED" ? <p className="mt-2 text-[13.5px] text-ink-2">Executive: {p.executive}</p> : null}
         {p.postponeReason ? <p className="mt-2 text-[13px] text-muted">Reason: {p.postponeReason}</p> : null}
+        {p.handedOverAt ? (
+          <p className="mt-2 rounded-xl bg-brand-green-soft px-3 py-2 text-[13.5px] text-[#0e6e05]">
+            Handed {p.handedCount} parcel{p.handedCount === 1 ? "" : "s"} to {p.handedTo} at{" "}
+            {new Date(p.handedOverAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}. If the courier shows no pickup scan, we chase them with this.
+          </p>
+        ) : null}
 
         <div className="mt-3 grid grid-cols-2 gap-2">
           <a
@@ -207,9 +215,11 @@ function PickupCard({ p, onChanged }: { p: UpcomingPickup; onChanged: () => void
 
       <ul className="mt-4 divide-y divide-line border-t border-line">
         {p.parcels.map((x) => (
-          <ParcelRow key={x.id} x={x} editable={open} onChanged={onChanged} />
+          <ParcelRow key={x.id} x={x} editable={open && !x.scanned} onChanged={onChanged} />
         ))}
       </ul>
+
+      {p.canHandOver ? <HandOver p={p} onChanged={onChanged} /> : null}
 
       {open ? (
         <div className="space-y-2 border-t border-line p-4">
@@ -266,10 +276,89 @@ function PickupCard({ p, onChanged }: { p: UpcomingPickup; onChanged: () => void
   );
 }
 
+/** Record the handover: how many parcels went, and to whom. It is our proof if no pickup scan follows. */
+function HandOver({ p, onChanged }: { p: UpcomingPickup; onChanged: () => void }) {
+  const waiting = p.parcels.filter((x) => !x.scanned).length;
+  const [openForm, setOpenForm] = useState(false);
+  const [count, setCount] = useState(String(waiting));
+  const [name, setName] = useState(p.executive ?? "");
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const n = Number(count);
+  const valid = Number.isInteger(n) && n >= 1 && n <= waiting && name.trim().length >= 2 && (!phone || /^[6-9]\d{9}$/.test(phone));
+
+  if (!openForm)
+    return (
+      <div className="border-t border-line px-4 pt-4">
+        <button
+          onClick={() => setOpenForm(true)}
+          className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-brand-blue text-[14px] font-semibold text-brand-blue"
+        >
+          <HandHelping size={16} /> Handed to the pickup executive
+        </button>
+      </div>
+    );
+  return (
+    <form
+      className="space-y-2 border-t border-line px-4 pt-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError(null);
+        try {
+          await handOverPickup(p.id, { count: n, name: name.trim(), ...(phone ? { phone } : {}) });
+          onChanged();
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <p className="text-[14px] font-semibold text-ink">Who took the parcels?</p>
+      <div className="flex gap-2">
+        <label className="w-24 shrink-0 text-[12.5px] text-muted">
+          Parcels
+          <input
+            value={count}
+            onChange={(e) => setCount(e.target.value.replace(/\D/g, ""))}
+            inputMode="numeric"
+            className="mt-1 h-11 w-full rounded-xl border border-line px-3 text-[15px] text-ink focus:border-brand-blue focus:outline-none"
+          />
+        </label>
+        <label className="min-w-0 flex-1 text-[12.5px] text-muted">
+          Executive&apos;s name
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="mt-1 h-11 w-full rounded-xl border border-line px-3 text-[15px] text-ink focus:border-brand-blue focus:outline-none"
+          />
+        </label>
+      </div>
+      <label className="block text-[12.5px] text-muted">
+        Executive&apos;s phone (optional)
+        <input
+          value={phone}
+          onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+          inputMode="tel"
+          placeholder="10-digit mobile"
+          className="mt-1 h-11 w-full rounded-xl border border-line px-3 text-[15px] text-ink focus:border-brand-blue focus:outline-none"
+        />
+      </label>
+      <button disabled={busy || !valid} className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-navy text-[14px] font-semibold text-white disabled:opacity-50">
+        {busy ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />} Save handover
+      </button>
+      {error ? <p className="text-center text-[13px] font-medium text-flag-red">{error}</p> : null}
+    </form>
+  );
+}
+
 function ParcelRow({ x, editable, onChanged }: { x: UpcomingPickup["parcels"][number]; editable: boolean; onChanged: () => void }) {
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reported, setReported] = useState(false);
   const cod = x.payment.startsWith("COD");
 
   async function addPhoto(f: File) {
@@ -319,6 +408,30 @@ function ParcelRow({ x, editable, onChanged }: { x: UpcomingPickup["parcels"][nu
             <span className={cod ? "font-semibold text-brand-orange-dark" : ""}>{cod ? `COD ${formatINR(Number(x.payment.slice(4)))}` : "Prepaid"}</span>
           </p>
           <p className="mt-0.5 font-mono text-[11.5px] text-faint">AWB {x.awb}</p>
+          {x.scanned ? (
+            reported ? (
+              <p className="mt-1.5 text-[12.5px] font-medium text-[#0e6e05]">Reported. D2C operations will make the courier collect it.</p>
+            ) : (
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await reportStillHere(x.id);
+                    setReported(true);
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="mt-1.5 rounded-lg border border-line px-2.5 py-1 text-[12.5px] font-medium text-ink-2"
+              >
+                Courier scanned it, but it is still with us
+              </button>
+            )
+          ) : null}
         </div>
         {editable ? (
           <>

@@ -1,12 +1,13 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, Check, MapPin, MessageCircle, PackageCheck, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, Clock, CreditCard, Crosshair, Languages, MapPin, MessageCircle, PackageCheck, PackageX, Phone, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useCallback, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Logo } from "@/components/ui/logo";
 import { API_URL } from "@/lib/api";
+import { PortalBar } from "@/components/ui/portal-bar";
 
 type View = {
   orderNumber: string;
@@ -31,8 +32,28 @@ type View = {
   returnDays: number;
   returnReasons: Record<string, string>;
   return: { status: string; reverseAwb: string | null; refundAmount: number | null; rejectReason: string | null } | null;
+  language: "en" | "hi";
+  altPhone: string | null;
+  digipin: string | null;
+  pinned: boolean;
+  codCheck: boolean;
+  nobodyCameOpen: boolean;
 };
-type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION" | "CONFIRM_ADDRESS" | "RETURN";
+type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION" | "CONFIRM_ADDRESS" | "RETURN" | "LATE" | "DAMAGED" | "PAY_ONLINE" | "PHONE" | "CONFIRM_COD" | "NOT_MY_ORDER";
+type MyOrder = {
+  id: string;
+  orderNumber: string;
+  shop: string;
+  placedAt: string;
+  status: string;
+  expectedDelivery: string | null;
+  courier: string | null;
+  items: string;
+  payOnDelivery: number;
+  returnStatus: string | null;
+  openRequests: number;
+};
+type Challenge = { challenge: string; sentTo: string; demoCode?: string };
 
 const RETURN_STATUS: Record<string, string> = {
   REQUESTED: "Asked: our team is checking it",
@@ -64,6 +85,31 @@ const HEADLINE: Record<string, string> = {
   RTO_DELIVERED: "Returned to us",
   CANCELLED: "Cancelled",
 };
+/** Return reasons in Hindi; the API keeps the English ones for our team. */
+const REASON_HI: Record<string, string> = {
+  WRONG_SIZE: "साइज़ या फिटिंग सही नहीं",
+  DAMAGED: "टूटा हुआ आया",
+  WRONG_ITEM: "गलत सामान भेजा",
+  NOT_AS_SHOWN: "वेबसाइट पर जैसा दिखाया वैसा नहीं",
+  CHANGED_MIND: "मन बदल गया",
+};
+
+const HEADLINE_HI: Record<string, string> = {
+  NOT_SHIPPED: "आपका ऑर्डर तैयार हो रहा है",
+  BOOKED: "आपका ऑर्डर पैक हो गया है",
+  PICKUP_SCHEDULED: "आपका ऑर्डर पैक हो गया है",
+  PICKED_UP: "आपका ऑर्डर कूरियर के पास है",
+  IN_TRANSIT: "आपका ऑर्डर रास्ते में है",
+  OUT_FOR_DELIVERY: "आज पहुँचेगा",
+  NDR: "डिलीवरी नहीं हो पाई",
+  DELIVERED: "डिलीवर हो गया",
+  RTO_INITIATED: "हमें वापस भेजा जा रहा है",
+  RTO_DELIVERED: "हमें वापस मिल गया",
+  CANCELLED: "रद्द",
+};
+/** The order a customer opened from the one-tap link after a failed delivery. */
+export const HANDOFF = "track-view-token";
+const KEEP = "track-open-order";
 const fmt = (d: string) => new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const day = (d: string) => new Date(d).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
 
@@ -81,16 +127,36 @@ const input = "h-12 w-full rounded-2xl border border-line bg-white px-4 text-[16
 
 export function TrackView() {
   const params = useSearchParams();
+  const [mode, setMode] = useState<"phone" | "order">(params.get("o") ? "order" : "phone");
   const [ref, setRef] = useState(params.get("o") ?? "");
   const [phone, setPhone] = useState("");
-  const [challenge, setChallenge] = useState<{ challenge: string; sentTo: string; demoCode?: string } | null>(null);
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [code, setCode] = useState("");
+  const [phoneToken, setPhoneToken] = useState<string | null>(null);
+  const [orders, setOrders] = useState<MyOrder[] | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const load = useCallback(async (t: string) => setView(await call<View>("order", { token: t })), []);
+  // Arrived from the "did the courier come?" page: open that order straight away, no second code.
+  useEffect(() => {
+    // Or a refresh of this tab: the order stays open (the pass lasts only as long as the tab and its expiry).
+    const t = sessionStorage.getItem(HANDOFF) ?? sessionStorage.getItem(KEEP);
+    if (!t) return;
+    sessionStorage.removeItem(HANDOFF);
+    call<View>("order", { token: t }).then(
+      (v) => {
+        setView(v);
+        setToken(t);
+      },
+      () => sessionStorage.removeItem(KEEP),
+    );
+  }, []);
+  useEffect(() => {
+    if (token) sessionStorage.setItem(KEEP, token);
+  }, [token]);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -105,72 +171,175 @@ export function TrackView() {
   };
   const find = (e: FormEvent) => {
     e.preventDefault();
-    run(async () => setChallenge(await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })));
+    run(async () =>
+      setChallenge(mode === "phone" ? await call("phone/start", { method: "POST", body: JSON.stringify({ phone }) }) : await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })),
+    );
   };
   const verify = (e: FormEvent) => {
     e.preventDefault();
     run(async () => {
+      if (mode === "phone") {
+        const r = await call<{ token: string }>("phone/verify", { method: "POST", body: JSON.stringify({ challenge: challenge!.challenge, code }) });
+        setPhoneToken(r.token);
+        setOrders(await call<MyOrder[]>("orders", { token: r.token }));
+        return;
+      }
       const r = await call<{ token: string }>("verify", { method: "POST", body: JSON.stringify({ challenge: challenge!.challenge, code }) });
       setToken(r.token);
       await load(r.token);
     });
   };
+  const openOrder = (id: string) =>
+    run(async () => {
+      const r = await call<{ token: string }>(`orders/${id}/open`, { method: "POST", token: phoneToken! });
+      setToken(r.token);
+      await load(r.token);
+      window.scrollTo({ top: 0 });
+    });
+  const backToOrders = () =>
+    run(async () => {
+      setView(null);
+      setToken(null);
+      sessionStorage.removeItem(KEEP);
+      setOrders(await call<MyOrder[]>("orders", { token: phoneToken! }));
+    });
+  const switchMode = (m: "phone" | "order") => {
+    setMode(m);
+    setChallenge(null);
+    setCode("");
+    setErr(null);
+  };
 
   return (
     <div className="min-h-screen bg-page pb-16">
-      <header className="mx-auto flex max-w-xl items-center justify-between px-5 pb-2 pt-6">
+      <PortalBar side="customer" />
+      <header className="mx-auto flex max-w-xl items-center justify-between px-5 pb-2 pt-5">
         <Logo compact />
-        <span className="text-[12px] font-semibold text-muted">Track your order · ऑर्डर ट्रैक करें</span>
+        <a href="/track/help" className="text-[13px] font-semibold text-brand-orange-dark underline-offset-2 hover:underline">
+          Help
+        </a>
       </header>
       <main className="mx-auto max-w-xl px-5">
         <AnimatePresence mode="wait">
-          {!view ? (
-            <motion.div key="find" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-6 rounded-[28px] bg-brand-orange p-6 text-white shadow-[0_20px_50px_rgba(31,79,209,0.25)]">
+          {view ? (
+            <motion.div key="view" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+              {phoneToken ? (
+                <button onClick={backToOrders} disabled={busy} className="mt-4 flex items-center gap-1.5 text-[14px] font-semibold text-ink-2">
+                  <ArrowLeft size={16} /> All my orders
+                </button>
+              ) : null}
+              <OrderCard v={view} />
+              <Actions v={view} token={token!} onDone={() => load(token!)} />
+            </motion.div>
+          ) : orders ? (
+            <motion.div key="orders" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mt-5">
+              <h1 className="font-display text-[26px] font-bold leading-tight text-navy">Your orders</h1>
+              <p className="mt-1 text-[14px] text-muted">Every order on your mobile number. Tap one to track it or get help.</p>
+              <ul className="mt-4 space-y-2.5">
+                {orders.map((o) => (
+                  <li key={o.id}>
+                    <button onClick={() => openOrder(o.id)} disabled={busy} className="w-full rounded-2xl border border-line bg-white px-4 py-3.5 text-left transition hover:border-brand-orange disabled:opacity-60">
+                      <span className="flex items-start justify-between gap-3">
+                        <span className="min-w-0">
+                          <span className="block text-[15px] font-bold text-ink">Order {o.orderNumber}</span>
+                          <span className="block text-[12.5px] text-muted">
+                            {o.shop} · {day(o.placedAt)}
+                          </span>
+                        </span>
+                        <span className={clsx("shrink-0 rounded-full px-2.5 py-1 text-[12px] font-bold", tone(o.status))}>{SHORT[o.status] ?? o.status.replace(/_/g, " ").toLowerCase()}</span>
+                      </span>
+                      <span className="mt-1.5 block truncate text-[13.5px] text-ink-2">{o.items}</span>
+                      <span className="mt-1 block text-[12.5px] text-muted">
+                        {o.status === "DELIVERED" ? "Delivered" : o.expectedDelivery && !o.status.startsWith("RTO") && o.status !== "CANCELLED" ? `Expected by ${day(o.expectedDelivery)}` : "We will update you soon"}
+                        {o.payOnDelivery > 0 ? ` · Pay ₹${o.payOnDelivery.toLocaleString("en-IN")} on delivery` : ""}
+                        {o.returnStatus ? ` · Return: ${(RETURN_STATUS[o.returnStatus] ?? o.returnStatus).split(":")[0]}` : ""}
+                        {o.openRequests ? ` · ${o.openRequests} request${o.openRequests > 1 ? "s" : ""} with our team` : ""}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {err ? <p className="mt-3 text-[13px] font-semibold text-flag-red">{err}</p> : null}
+            </motion.div>
+          ) : (
+            <motion.div key="find" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-5 rounded-[28px] bg-brand-orange p-6 text-white shadow-[0_20px_50px_rgba(31,79,209,0.25)]">
               <h1 className="font-display text-[28px] font-bold leading-tight">Where is my order?</h1>
               <p className="mt-1 text-[15px] text-white/85">No call needed. Track it, pick a delivery day or tell us if something is wrong.</p>
+              <div role="tablist" className="mt-5 grid grid-cols-2 gap-1 rounded-2xl bg-white/15 p-1 text-[13.5px] font-semibold">
+                {(
+                  [
+                    ["phone", "All my orders"],
+                    ["order", "One order number"],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button key={m} role="tab" aria-selected={mode === m} onClick={() => switchMode(m)} className={clsx("h-10 rounded-xl", mode === m ? "bg-white text-navy" : "text-white/90")}>
+                    {label}
+                  </button>
+                ))}
+              </div>
               {!challenge ? (
-                <form onSubmit={find} className="mt-5 space-y-3">
-                  <input className={input} value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Order number or AWB" aria-label="Order number or AWB" required />
-                  <input className={input} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Mobile number on the order" inputMode="tel" aria-label="Mobile number" required />
-                  <button disabled={busy} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Finding…" : "Find my order"}</button>
+                <form onSubmit={find} className="mt-3 space-y-3">
+                  {mode === "order" ? <input className={input} value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Order number or AWB" aria-label="Order number or AWB" required /> : null}
+                  <input className={input} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your mobile number" inputMode="tel" aria-label="Mobile number" required />
+                  <button disabled={busy} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Finding…" : mode === "phone" ? "Send me a code" : "Find my order"}</button>
                 </form>
               ) : (
-                <form onSubmit={verify} className="mt-5 space-y-3">
+                <form onSubmit={verify} className="mt-3 space-y-3">
                   <p className="text-[14px] text-white/85">We sent a 6-digit code to {challenge.sentTo}.</p>
                   {challenge.demoCode ? <p className="rounded-xl bg-white/15 px-3 py-2 text-[13px]">Demo code: <b>{challenge.demoCode}</b></p> : null}
                   <input className={clsx(input, "tracking-[0.4em]")} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="••••••" inputMode="numeric" aria-label="6-digit code" required />
-                  <button disabled={busy || code.length !== 6} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Checking…" : "Show my order"}</button>
+                  <button disabled={busy || code.length !== 6} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Checking…" : mode === "phone" ? "Show my orders" : "Show my order"}</button>
                   <button type="button" onClick={() => setChallenge(null)} className="w-full text-[13px] font-semibold text-white/80 underline">Use another number</button>
                 </form>
               )}
               {err ? <p className="mt-3 rounded-xl bg-white/15 px-3 py-2 text-[13px] font-semibold">{err}</p> : null}
             </motion.div>
-          ) : (
-            <motion.div key="view" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-              <OrderCard v={view} />
-              <Actions v={view} token={token!} onDone={() => load(token!)} />
-            </motion.div>
           )}
         </AnimatePresence>
-        <p className="mt-8 text-center text-[12px] text-faint">D2C Ecommerce India · Logistics · Free tracking, no app needed</p>
+        <p className="mt-8 text-center text-[12px] text-faint">Track your order · ऑर्डर ट्रैक करें · Free, no app needed</p>
       </main>
     </div>
   );
 }
 
+const SHORT: Record<string, string> = {
+  NOT_SHIPPED: "Preparing",
+  BOOKED: "Packed",
+  PICKUP_SCHEDULED: "Packed",
+  PICKED_UP: "With courier",
+  IN_TRANSIT: "On the way",
+  OUT_FOR_DELIVERY: "Arriving today",
+  NDR: "Delivery missed",
+  DELIVERED: "Delivered",
+  RTO_INITIATED: "Coming back",
+  RTO_DELIVERED: "Returned",
+  CANCELLED: "Cancelled",
+};
+const tone = (status: string) =>
+  status === "DELIVERED" ? "bg-brand-green-soft text-[#0f7a3e]" : status === "NDR" || status.startsWith("RTO") || status === "CANCELLED" ? "bg-brand-pink/15 text-brand-pink" : "bg-brand-orange/10 text-brand-orange-dark";
+
 function OrderCard({ v }: { v: View }) {
   const rank = RANK[v.status] ?? 0;
+  const hi = v.language === "hi";
   const off = v.status.startsWith("RTO") || v.status === "CANCELLED";
   return (
     <section className="mt-5 overflow-hidden rounded-[28px] bg-white shadow-[0_12px_32px_rgba(17,17,20,0.08)]">
       <div className={clsx("px-6 pb-5 pt-6 text-white", v.delivered ? "bg-brand-green" : v.status === "NDR" || off ? "bg-brand-pink" : "bg-brand-orange")}>
         <p className="text-[13px] font-semibold text-white/80">Hi {v.customerName} · Order {v.orderNumber}</p>
-        <h1 className="mt-1 font-display text-[26px] font-bold leading-tight">{HEADLINE[v.status] ?? v.status}</h1>
+        <h1 className="mt-1 font-display text-[26px] font-bold leading-tight">{(v.language === "hi" ? HEADLINE_HI[v.status] : HEADLINE[v.status]) ?? v.status}</h1>
         <p className="mt-1 text-[14px] text-white/90">
-          {v.delivered && v.deliveredAt ? `Delivered on ${fmt(v.deliveredAt)}` : v.expectedDelivery && !off ? `Expected by ${day(v.expectedDelivery)}` : v.courier ? `With ${v.courier}` : "We will send you the tracking details soon"}
+          {v.delivered && v.deliveredAt
+            ? `${hi ? "डिलीवर हुआ" : "Delivered on"} ${fmt(v.deliveredAt)}`
+            : v.expectedDelivery && !off
+              ? `${hi ? "पहुँचने की तारीख" : "Expected by"} ${day(v.expectedDelivery)}`
+              : v.courier
+                ? `${hi ? "कूरियर" : "With"} ${v.courier}`
+                : hi
+                  ? "ट्रैकिंग की जानकारी जल्द भेजेंगे"
+                  : "We will send you the tracking details soon"}
         </p>
         {v.payOnDelivery > 0 && !v.delivered ? (
-          <p className="mt-3 inline-block rounded-full bg-white/20 px-3 py-1 text-[13px] font-semibold">Pay ₹{v.payOnDelivery.toLocaleString("en-IN")} on delivery, to the courier only</p>
+          <p className="mt-3 inline-block rounded-full bg-white/20 px-3 py-1 text-[13px] font-semibold">{hi ? `डिलीवरी पर ₹${v.payOnDelivery.toLocaleString("en-IN")} सिर्फ़ कूरियर को दें` : `Pay ₹${v.payOnDelivery.toLocaleString("en-IN")} on delivery, to the courier only`}</p>
         ) : null}
       </div>
       {!off ? (
@@ -192,13 +361,14 @@ function OrderCard({ v }: { v: View }) {
         </ol>
       ) : null}
       <div className="space-y-1 px-6 py-5 text-[14px] text-ink-2">
-        <p className="flex items-start gap-2"><MapPin size={16} className="mt-0.5 shrink-0 text-muted" /> {v.addressLine}, {v.city} {v.pincode}</p>
+        <p className="flex items-start gap-2"><MapPin size={16} className="mt-0.5 shrink-0 text-muted" /> {v.addressLine}, {v.city} {v.pincode}{v.digipin ? ` · DIGIPIN ${v.digipin}` : ""}</p>
+        {v.altPhone ? <p className="flex items-center gap-2"><Phone size={16} className="text-muted" /> {hi ? "दूसरा नंबर" : "Also call"} {v.altPhone}</p> : null}
         {v.courier ? <p className="flex items-center gap-2"><Truck size={16} className="text-muted" /> {v.courier}{v.awb ? ` · AWB ${v.awb}` : ""}</p> : null}
         <p className="flex items-center gap-2"><PackageCheck size={16} className="text-muted" /> {v.items.map((i) => `${i.name}${i.qty > 1 ? ` × ${i.qty}` : ""}`).join(", ")}</p>
       </div>
       {v.events.length ? (
         <details className="border-t border-line px-6 py-4">
-          <summary className="cursor-pointer text-[14px] font-semibold text-ink">Every update ({v.events.length})</summary>
+          <summary className="cursor-pointer text-[14px] font-semibold text-ink">{hi ? "सारे अपडेट" : "Every update"} ({v.events.length})</summary>
           <ul className="mt-3 space-y-2.5">
             {[...v.events].reverse().map((e, i) => (
               <li key={i} className="flex gap-3 text-[13.5px]">
@@ -227,17 +397,56 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [mobile, setMobile] = useState("");
+  const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const hi = v.language === "hi";
 
-  const options: { kind: Kind; label: string; icon: typeof CalendarDays; show: boolean }[] = [
-    { kind: "CONFIRM_ADDRESS", label: "Yes, this address is right", icon: MapPin, show: !!v.addressCheck },
-    { kind: "RESCHEDULE", label: "Pick another delivery day", icon: CalendarDays, show: v.canChange },
-    { kind: "ADDRESS", label: "Change the delivery address", icon: MapPin, show: v.canChange },
-    { kind: "REATTEMPT", label: "I still want it: deliver again", icon: RotateCcw, show: v.status === "NDR" || v.status === "RTO_INITIATED" },
-    { kind: "NOBODY_CAME", label: "Nobody came to deliver", icon: UserX, show: v.status === "NDR" || v.status.startsWith("RTO") },
-    { kind: "NOT_RECEIVED", label: "Shows delivered, I did not get it", icon: ShieldAlert, show: v.delivered },
-    { kind: "RETURN", label: `Return this order (within ${v.returnDays} days)`, icon: PackageCheck, show: v.canReturn },
-    { kind: "QUESTION", label: "Ask us something", icon: MessageCircle, show: true },
+  const options: { kind: Kind; label: string; hi: string; icon: typeof CalendarDays; show: boolean }[] = [
+    { kind: "CONFIRM_ADDRESS", label: "Yes, this address is right", hi: "हाँ, यह पता सही है", icon: MapPin, show: !!v.addressCheck },
+    { kind: "RESCHEDULE", label: "Pick another delivery day", hi: "डिलीवरी का दूसरा दिन चुनें", icon: CalendarDays, show: v.canChange },
+    { kind: "ADDRESS", label: "Change the address or drop a map pin", hi: "पता बदलें या नक्शे पर लोकेशन दें", icon: MapPin, show: v.canChange },
+    { kind: "PHONE", label: "Add another number for the delivery person", hi: "डिलीवरी के लिए दूसरा नंबर दें", icon: Phone, show: v.canChange },
+    { kind: "REATTEMPT", label: "I still want it: deliver again", hi: "मुझे अब भी चाहिए: फिर से डिलीवर करें", icon: RotateCcw, show: v.status === "NDR" || v.status === "RTO_INITIATED" },
+    { kind: "NOBODY_CAME", label: "Nobody came to deliver", hi: "कोई डिलीवरी करने नहीं आया", icon: UserX, show: (v.status === "NDR" || v.status.startsWith("RTO")) && !v.nobodyCameOpen },
+    { kind: "LATE", label: "My order is late", hi: "मेरा ऑर्डर लेट है", icon: Clock, show: !v.delivered && !v.status.startsWith("RTO") && v.status !== "CANCELLED" },
+    { kind: "PAY_ONLINE", label: "Pay online instead of cash", hi: "नकद की जगह ऑनलाइन पेमेंट करें", icon: CreditCard, show: v.payOnDelivery > 0 && !v.delivered && !v.status.startsWith("RTO") && v.status !== "CANCELLED" && !v.codCheck },
+    { kind: "NOT_RECEIVED", label: "Shows delivered, I did not get it", hi: "डिलीवर दिखा रहा है, पर मुझे नहीं मिला", icon: ShieldAlert, show: v.delivered },
+    { kind: "DAMAGED", label: "Arrived damaged, opened or items missing", hi: "टूटा, खुला या सामान कम आया", icon: PackageX, show: v.delivered },
+    { kind: "RETURN", label: `Return this order (within ${v.returnDays} days)`, hi: `ऑर्डर वापस करें (${v.returnDays} दिन में)`, icon: PackageCheck, show: v.canReturn },
+    { kind: "QUESTION", label: "Ask us something", hi: "हमसे कुछ पूछें", icon: MessageCircle, show: true },
   ];
+  const setLanguage = async (language: "en" | "hi") => {
+    await call("language", { method: "POST", token, body: JSON.stringify({ language }) }).catch(() => null);
+    onDone();
+  };
+  const locate = () => {
+    if (!navigator.geolocation) return setErr("Your phone did not share a location. Write a landmark instead.");
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        setPin({ lat: Math.round(p.coords.latitude * 1e6) / 1e6, lng: Math.round(p.coords.longitude * 1e6) / 1e6 });
+        setLocating(false);
+      },
+      () => {
+        setErr("Location is off. Allow it, or write a landmark instead.");
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
+  };
+  const quick = async (kind: Kind) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      setMsg((await call<{ message: string }>("request", { method: "POST", token, body: JSON.stringify({ kind }) })).message);
+      onDone();
+    } catch (x) {
+      setErr((x as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const [tomorrow] = useState(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
 
   const send = async (e: FormEvent) => {
@@ -245,10 +454,15 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
     setBusy(true);
     setErr(null);
     try {
-      const r = await call<{ message: string }>("request", { method: "POST", token, body: JSON.stringify({ kind: open, date: date || undefined, address: address || undefined, pincode: pincode || undefined, text: text || undefined, reason: open === "RETURN" ? reason : undefined }) });
+      const r = await call<{ message: string }>("request", {
+        method: "POST",
+        token,
+        body: JSON.stringify({ kind: open, date: date || undefined, address: address || undefined, pincode: pincode || undefined, text: text || undefined, reason: open === "RETURN" ? reason : undefined, phone: open === "PHONE" ? mobile : undefined, ...(open === "ADDRESS" && pin ? pin : {}) }),
+      });
       setMsg(r.message);
       setOpen(null);
       setText("");
+      setPin(null);
       onDone();
     } catch (x) {
       setErr((x as Error).message);
@@ -259,6 +473,25 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
 
   return (
     <section className="mt-4 space-y-2">
+      <div className="flex items-center justify-end gap-1 text-[13px] font-semibold">
+        <Languages size={15} className="text-muted" />
+        {(["en", "hi"] as const).map((l) => (
+          <button key={l} onClick={() => setLanguage(l)} aria-pressed={v.language === l} className={clsx("rounded-full px-3 py-1", v.language === l ? "bg-navy text-white" : "text-ink-2")}>
+            {l === "en" ? "English" : "हिंदी"}
+          </button>
+        ))}
+      </div>
+      {v.codCheck ? (
+        <div className="rounded-2xl border border-brand-amber bg-brand-amber-soft px-4 py-3 text-[14px] text-[#8a4b00]">
+          <p className="font-bold">{hi ? "कृपया अपना ऑर्डर कन्फ़र्म करें" : "Please confirm your order before we ship it"}</p>
+          <p className="mt-1">{hi ? `डिलीवरी पर ₹${v.payOnDelivery.toLocaleString("en-IN")} नकद देने होंगे.` : `You will pay ₹${v.payOnDelivery.toLocaleString("en-IN")} in cash on delivery.`}</p>
+          <div className="mt-3 grid gap-2">
+            <button disabled={busy} onClick={() => quick("CONFIRM_COD")} className="h-11 rounded-2xl bg-brand-orange font-bold text-white disabled:opacity-60">{hi ? "हाँ, मैंने ऑर्डर किया है, डिलीवरी पर पैसे दूँगा" : "Yes, it is my order: I will pay on delivery"}</button>
+            <button disabled={busy} onClick={() => quick("PAY_ONLINE")} className="h-11 rounded-2xl border border-brand-orange bg-white font-bold text-brand-orange-dark disabled:opacity-60">{hi ? "अभी ऑनलाइन पेमेंट करें" : "Pay online now instead"}</button>
+            <button disabled={busy} onClick={() => quick("NOT_MY_ORDER")} className="text-[13px] font-semibold underline">{hi ? "यह ऑर्डर मैंने नहीं किया" : "I did not place this order"}</button>
+          </div>
+        </div>
+      ) : null}
       {v.return ? (
         <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
           <p className="font-bold text-ink">Your return</p>
@@ -283,30 +516,37 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
         return (
           <div key={o.kind} className="overflow-hidden rounded-2xl border border-line bg-white">
             <button onClick={() => setOpen(open === o.kind ? null : o.kind)} aria-expanded={open === o.kind} className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-[15px] font-semibold text-ink">
-              <Icon size={18} className="text-brand-orange" /> {o.label}
+              <Icon size={18} className="text-brand-orange" /> {hi ? o.hi : o.label}
             </button>
             {open === o.kind ? (
               <form onSubmit={send} className="space-y-2 border-t border-line px-4 pb-4 pt-3">
                 {o.kind === "RESCHEDULE" || o.kind === "REATTEMPT" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required={o.kind === "RESCHEDULE"} aria-label="Delivery day" /> : null}
                 {o.kind === "RETURN" ? (
                   <select className={input} value={reason} onChange={(e) => setReason(e.target.value)} required aria-label="Why are you returning it?">
-                    <option value="">Why are you returning it?</option>
+                    <option value="">{hi ? "वापस क्यों कर रहे हैं?" : "Why are you returning it?"}</option>
                     {Object.entries(v.returnReasons).map(([k, label]) => (
                       <option key={k} value={k}>
-                        {label}
+                        {hi ? (REASON_HI[k] ?? label) : label}
                       </option>
                     ))}
                   </select>
                 ) : null}
                 {o.kind === "ADDRESS" ? (
                   <>
-                    <input className={input} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House, street, area, landmark" required aria-label="New address" />
-                    <input className={input} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Pincode" inputMode="numeric" required aria-label="Pincode" />
+                    <input className={input} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={hi ? "मकान नंबर, गली, इलाका" : "House number, street, area"} required={!pin} aria-label="New address" />
+                    <input className={input} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder={`Pincode (${v.pincode})`} inputMode="numeric" aria-label="Pincode" />
+                    <button type="button" onClick={locate} disabled={locating} className={clsx("flex h-11 w-full items-center justify-center gap-2 rounded-2xl border text-[14px] font-bold", pin ? "border-brand-green bg-brand-green-soft text-[#0f7a3e]" : "border-line bg-white text-ink")}>
+                      <Crosshair size={16} /> {pin ? (hi ? "लोकेशन मिल गई" : "Location pinned") : locating ? "…" : hi ? "मेरी अभी की लोकेशन दें" : "Use my current location"}
+                    </button>
+                    <p className="text-[12px] text-muted">{hi ? "लोकेशन से डिलीवरी वाले को आपका सही दरवाज़ा मिलेगा (DIGIPIN)." : "Your pin is turned into a DIGIPIN and sent to the courier, so the delivery person finds your door."}</p>
                   </>
                 ) : null}
-                <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : o.kind === "CONFIRM_ADDRESS" ? "Landmark, e.g. opposite SBI ATM (optional)" : "Anything we should know (optional)"} required={o.kind === "QUESTION"} aria-label="Message" />
+                {o.kind === "PHONE" ? (
+                  <input className={input} value={mobile} onChange={(e) => setMobile(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder={hi ? "10 अंकों का मोबाइल नंबर" : "10-digit mobile number"} inputMode="numeric" required aria-label="Another mobile number" />
+                ) : null}
+                <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : o.kind === "DAMAGED" ? "What was wrong? Our team will ask for photos" : o.kind === "CONFIRM_ADDRESS" || o.kind === "ADDRESS" ? (hi ? "पास की पहचान, जैसे SBI ATM के सामने (ज़रूरी नहीं)" : "Landmark, e.g. opposite SBI ATM (optional)") : "Anything we should know (optional)"} required={o.kind === "QUESTION" || o.kind === "DAMAGED"} aria-label="Message" />
                 {err ? <p className="text-[13px] font-semibold text-flag-red">{err}</p> : null}
-                <button disabled={busy} className="h-11 w-full rounded-2xl bg-brand-orange text-[15px] font-bold text-white disabled:opacity-60">{busy ? "Sending…" : "Send"}</button>
+                <button disabled={busy} className="h-11 w-full rounded-2xl bg-brand-orange text-[15px] font-bold text-white disabled:opacity-60">{busy ? "…" : hi ? "भेजें" : "Send"}</button>
               </form>
             ) : null}
           </div>
@@ -314,10 +554,10 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
       })}
       {v.requests.length ? (
         <div className="rounded-2xl bg-white px-4 py-3">
-          <p className="text-[13px] font-semibold text-ink">Your requests</p>
+          <p className="text-[13px] font-semibold text-ink">{hi ? "आपकी रिक्वेस्ट" : "Your requests"}</p>
           {v.requests.map((r, i) => (
             <p key={i} className="mt-1 text-[13px] text-muted">
-              {r.title} · {fmt(r.at)} · <b className={r.open ? "text-brand-orange" : "text-brand-green"}>{r.open ? "Our team is on it" : r.outcome ?? "Done"}</b>
+              {r.title} · {fmt(r.at)} · <b className={r.open ? "text-brand-orange" : "text-brand-green"}>{r.open ? (hi ? "हमारी टीम देख रही है" : "Our team is on it") : r.outcome ?? (hi ? "हो गया" : "Done")}</b>
             </p>
           ))}
         </div>

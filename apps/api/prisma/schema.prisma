@@ -21,7 +21,12 @@ model Brand {
   /// Brands that ship on our courier contracts pay from a prepaid wallet; our own brand pays couriers directly.
   billing       Boolean @default(false)
   walletBalance Decimal @default(0) @db.Decimal(12, 2)
+  /// Booking goes on even when the wallet is short, down to minus this much: packed orders never wait on a top-up.
+  graceCredit   Decimal @default(1000) @db.Decimal(12, 2)
+  /// Number masking: the delivery number printed on labels instead of the customer's phone (null = print the phone).
+  callRelay     String?
   platformFee   Decimal @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
+  aggregatorFee Decimal @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
 
   users      User[]
   warehouses Warehouse[]
@@ -138,6 +143,10 @@ model Courier {
   lastError     String?
   failures24h   Int       @default(0)
   simulateError String? // demo only: makes every booking with this courier fail with this message
+  // Morning connection check: the courier's login tested before the day's bookings.
+  lastCheckAt   DateTime?
+  lastCheckOk   Boolean?
+  lastCheckNote String?
   createdAt DateTime    @default(now())
 
   shipments Shipment[]
@@ -195,6 +204,11 @@ model Order {
   codAdvance    Decimal     @default(0) @db.Decimal(12, 2) // paid online at checkout; the courier collects codAmount
   advanceStatus String? // PAID, ADJUSTED, FORFEITED, REFUNDED
   codConfirmed  Boolean? // null = not asked yet
+  altPhone      String? // a second number the customer gave for delivery
+  addressLat    Float? // map pin dropped by the customer
+  addressLng    Float?
+  digipin       String? // India Post DIGIPIN for the pin, printed on the label and sent to the courier
+  language      String? // customer's language for messages: en (default) or hi
   weightGrams   Int
   lengthCm      Int
   breadthCm     Int
@@ -218,6 +232,8 @@ model Order {
   @@unique([brandId, orderNumber])
   @@index([brandId, status])
   @@index([customerPhone])
+  /// GST e-way bill number (12 digits), required for parcels worth ₹50,000 or more.
+  ewayBill          String?
 }
 
 enum ShipmentStatus {
@@ -262,6 +278,8 @@ model Shipment {
   rtoReceivedAt    DateTime?
   rtoCondition     String? // OK, DAMAGED, WRONG_ITEM, MISSING
   rtoNote          String?
+  /// Weighed at our warehouse when a returned parcel comes back: compared with the weight it left at.
+  returnWeightG    Int?
   idempotencyKey   String         @unique // a retried booking never creates a second shipment
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -274,6 +292,7 @@ model Shipment {
   @@index([brandId, status])
   @@index([orderId])
   @@index([pickupId])
+  calls            CallLog[]
 }
 
 model TrackingEvent {
@@ -321,6 +340,11 @@ model Pickup {
   movedToId      String? // set when the parcels moved to another pickup
   postponeReason String?
   missReason     String? // given by courier partner
+  // The vendor's record of handing the parcels to the courier's executive: the proof when the courier does not scan them.
+  handedOverAt   DateTime?
+  handedCount    Int?
+  handedToName   String?
+  handedToPhone  String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -416,6 +440,10 @@ model RedFlag {
   orderId    String? // for problems about an order before it has a shipment
   order      Order?       @relation(fields: [orderId], references: [id])
   courierCode String? // the courier an account-level issue is about
+  /// The last day to file this claim with the courier (lost, damaged, short, overcharged): after it, the money is gone.
+  claimBy     DateTime?
+  /// Money this case is about (a promised credit note, an overcharge), matched against courier invoices.
+  amount      Decimal?     @db.Decimal(12, 2)
   type       String // PICKUP_UNCONFIRMED, PICKUP_MISSED, NO_SCAN_48H, NDR, RTO, WEIGHT_DISPUTE, or a raised type
   severity   FlagSeverity
   title      String
@@ -789,4 +817,82 @@ model CodPayout {
   createdAt DateTime @default(now())
 
   @@index([brandId, createdAt])
+}
+
+/// A pin code a courier has stopped serving for now (floods, strikes, festivals, "ODA closed").
+/// Learned from the courier's own scans or added by our team; shared by every brand.
+model CourierEmbargo {
+  id          String   @id @default(cuid())
+  courierCode String
+  pincode     String
+  reason      String
+  source      String // SCAN, TEAM
+  until       DateTime
+  createdAt   DateTime @default(now())
+
+  @@unique([courierCode, pincode])
+  @@index([pincode])
+}
+
+/// A courier's contract price for one weight slab in one zone (freight, before the COD charge).
+/// A parcel is priced at the smallest slab it fits; heavier than the card covers is flagged.
+model RateSlab {
+  id          String   @id @default(cuid())
+  courierCode String
+  zone        String // LOCAL, REGIONAL, METRO, NATIONAL, SPECIAL
+  upToGrams   Int
+  price       Decimal  @db.Decimal(10, 2)
+  updatedAt   DateTime @updatedAt
+  updatedBy   String?
+
+  @@unique([courierCode, zone, upToGrams])
+}
+
+/// A call through the delivery number printed on the label (number masking): the executive
+/// dials it and the parcel's PIN, and is connected without ever seeing the customer's phone.
+/// The log is the proof for "customer not reachable".
+model CallLog {
+  id          String   @id @default(cuid())
+  shipmentId  String
+  at          DateTime @default(now())
+  durationSec Int      @default(0)
+  connected   Boolean  @default(false)
+  caller      String?
+  shipment    Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId, at])
+}
+
+/// A courier's invoice, checked line by line before anything is paid.
+model CourierInvoice {
+  id          String               @id @default(cuid())
+  brandId     String
+  courierCode String
+  number      String
+  billed      Decimal              @db.Decimal(12, 2)
+  approved    Decimal              @db.Decimal(12, 2)
+  held        Decimal              @db.Decimal(12, 2)
+  credits     Decimal              @default(0) @db.Decimal(12, 2)
+  status      String               @default("CHECKED") // CHECKED, PAID
+  checkedBy   String?
+  createdAt   DateTime             @default(now())
+  lines       CourierInvoiceLine[]
+
+  @@unique([brandId, courierCode, number])
+}
+
+model CourierInvoiceLine {
+  id         String         @id @default(cuid())
+  invoiceId  String
+  invoice    CourierInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  awb        String
+  kind       String // FREIGHT, RTO, WEIGHT, COD, CREDIT, OTHER
+  billed     Decimal        @db.Decimal(12, 2)
+  expected   Decimal?       @db.Decimal(12, 2)
+  status     String // OK, HELD, CREDIT
+  reason     String?
+  shipmentId String?
+
+  @@index([invoiceId])
+  @@index([awb, kind])
 }

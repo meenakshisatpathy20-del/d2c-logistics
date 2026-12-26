@@ -5,12 +5,21 @@ import { getPayments } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { useLive } from "@/lib/use-live";
 import { CodPayouts } from "./cod-payouts";
+import { CourierInvoices } from "./courier-invoices";
 import { PaymentGuardPanel } from "./payment-guard";
 import { WeightDisputes } from "./weight-disputes";
 import { WalletCard } from "./wallet-card";
 import { useShell } from "@/components/shell/app-shell";
 
 export function PaymentsView() {
+  const { me } = useShell();
+  if (me && !["ADMIN", "FINANCE", "OPS"].includes(me.role)) {
+    return <Card className="p-8 text-center text-[14px] text-muted">Money is for admin, finance and ops. Ask your admin if you need it.</Card>;
+  }
+  return <PaymentsBody />;
+}
+
+function PaymentsBody() {
   const { data } = useLive(getPayments, 60_000);
   const { me } = useShell();
   if (!data) return <Card className="h-48 animate-pulse" />;
@@ -38,6 +47,7 @@ export function PaymentsView() {
 
       <CodPayouts canImport={!!me && ["ADMIN", "FINANCE"].includes(me.role)} />
       <WeightDisputes canImport={!!me && ["ADMIN", "FINANCE", "OPS"].includes(me.role)} />
+      <CourierInvoices canCheck={!!me && ["ADMIN", "FINANCE"].includes(me.role)} />
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="text-[15px] font-semibold text-ink">Advance COD</h2>

@@ -1,9 +1,11 @@
+import { ewayMessage, needsEway } from '../common/eway.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
 import type { ScanStatus, TrackingScan } from '../couriers/courier.types.js';
 import { sameOrder } from '../common/order-number.js';
 import { checkAddress } from '../common/address-check.js';
+import { riskLevel, rtoRisk } from '../common/rto-risk.js';
 import { brandContext } from '../common/brand-context.js';
 import { AlertsService, fullLink } from '../alerts/alerts.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -33,6 +35,7 @@ export const InboundOrderSchema = z.object({
   weightGrams: z.number().int().positive().max(50_000).optional(),
   warehouseCode: z.string().trim().optional(),
   productBrand: z.string().trim().max(60).optional(),
+  ewayBill: z.string().trim().regex(/^\d{12}$/).optional(),
   items: z
     .array(
       z.object({
@@ -219,6 +222,7 @@ export class InboundService {
         breadthCm: 15,
         heightCm: 8,
         items: o.items,
+        ewayBill: o.ewayBill ?? null,
         createdAt: now,
       },
     });
@@ -248,11 +252,30 @@ export class InboundService {
         result: `Received; needs details: ${problems.join('; ')}`,
       };
     }
+    // Worth ₹50,000 or more with no e-way bill: held here, not detained on the highway.
+    if (needsEway(o.orderValue, o.ewayBill)) {
+      const owner = await this.brands.ownerFor('OPS');
+      await this.prisma.redFlag.create({
+        data: {
+          brandId, orderId: order.id, type: 'EWAY_BILL_MISSING', severity: 'WARNING', ownerId: owner?.id, waitingOn: 'OURS', waitingSince: now, createdAt: now,
+          title: `Order #${o.orderNumber}: e-way bill needed before it ships`,
+          message: `${ewayMessage(o.orderValue)} Generate it on the GST e-way bill portal and add the number on the order; it books once added.`,
+          action: 'Add the e-way bill number', dueAt: new Date(now.getTime() + 4 * 3_600_000),
+        },
+      });
+      return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; held: needs an e-way bill (₹${o.orderValue.toLocaleString('en-IN')})` };
+    }
     // An address the delivery boy may not find: ask the customer before we ship, not after it comes back.
     const addr = checkAddress(order);
     if (!addr.ok) {
       await this.askToConfirmAddress(order, addr.warnings, now);
       return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; asked the customer to confirm the address (${addr.warnings.join('; ')})` };
+    }
+    // A risky cash-on-delivery order: the customer confirms it (or pays online) before we pack, not after it comes back.
+    const risk = cod ? await this.codRisk(order, now) : null;
+    if (risk && riskLevel(risk.score) === 'HIGH' && risk.score >= Number(process.env.COD_CONFIRM_SCORE ?? 70) && process.env.COD_CONFIRM !== 'off') {
+      await this.askToConfirmCod(order, risk, now);
+      return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; risky COD (${risk.reasons.join('; ')}), customer asked to confirm or pay online` };
     }
     if (process.env.AUTO_BOOK === 'on') {
       const r = await this.book(order.id, now).catch((e: Error) => ({
@@ -269,6 +292,46 @@ export class InboundService {
       orderNumber: o.orderNumber,
       result: 'Received; waiting in New orders',
     };
+  }
+
+  /** Our own history decides the risk: refusals on this number, returns to this area, a first order, value and address. */
+  private async codRisk(order: { id: string; brandId: string; customerPhone: string; pincode: string; addressLine: string; orderValue: unknown; codAdvance: unknown }, now: Date) {
+    const since = new Date(now.getTime() - 180 * 24 * 3_600_000);
+    const [pastReturns, earlier, area] = await Promise.all([
+      this.prisma.shipment.count({ where: { brandId: order.brandId, status: { in: ['RTO_INITIATED', 'RTO_DELIVERED'] }, order: { customerPhone: order.customerPhone } } }),
+      this.prisma.order.count({ where: { brandId: order.brandId, customerPhone: order.customerPhone, id: { not: order.id } } }),
+      this.prisma.shipment.groupBy({ by: ['status'], where: { brandId: order.brandId, createdAt: { gte: since }, status: { in: ['DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED'] }, order: { pincode: { startsWith: order.pincode.slice(0, 3) } } }, _count: true }),
+    ]);
+    const ended = area.reduce((n, a) => n + a._count, 0);
+    const back = area.filter((a) => a.status !== 'DELIVERED').reduce((n, a) => n + a._count, 0);
+    return rtoRisk({ paymentMode: 'COD', orderValue: Number(order.orderValue), codAdvance: Number(order.codAdvance), pincode: order.pincode, addressLine: order.addressLine, pastReturns, areaReturnShare: ended >= 10 ? back / ended : null, newCustomer: earlier === 0 });
+  }
+
+  private async askToConfirmCod(order: { id: string; brandId: string; orderNumber: string; customerPhone: string; codAmount: unknown }, risk: { score: number; reasons: string[] }, now: Date) {
+    await this.prisma.order.update({ where: { id: order.id }, data: { rtoRisk: risk.score } });
+    const f = await this.prisma.redFlag.create({
+      data: {
+        brandId: order.brandId, orderId: order.id, type: 'COD_CONFIRM', severity: 'WARNING',
+        ownerId: (await this.brands.ownerFor('SUPPORT'))?.id,
+        waitingOn: 'CUSTOMER', waitingSince: now, createdAt: now,
+        title: `Order #${order.orderNumber}: risky cash on delivery, customer asked to confirm`,
+        message: `Risk ${risk.score}/100: ${risk.reasons.join('; ')}. The customer has an SMS to confirm the order or pay online; it books as soon as they confirm. No answer in 24 hours: call them.`,
+        action: 'Call the customer if there is no answer, then book or cancel',
+        dueAt: new Date(now.getTime() + 24 * 3_600_000),
+      },
+    });
+    await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: f.message, createdAt: now } });
+    const amount = `₹${Number(order.codAmount).toLocaleString('en-IN')}`;
+    await this.alerts.send({
+      brandId: order.brandId,
+      channel: 'SMS',
+      to: `+91 ${order.customerPhone}`,
+      kind: 'CUSTOMER_COD_CHECK',
+      title: 'Please confirm your cash-on-delivery order',
+      body: `D2C: Please confirm your order ${order.orderNumber} (${amount} cash on delivery) so we can ship it, or pay online and skip cash: ${fullLink('/track')}`,
+      dedupeKey: `cod-check:${order.id}`,
+      now,
+    });
   }
 
   private async askToConfirmAddress(order: { id: string; brandId: string; orderNumber: string; customerPhone: string }, warnings: string[], now: Date) {
@@ -313,7 +376,11 @@ export class InboundService {
         brandId,
         status: 'NEW',
         shipments: { none: {} },
-        redFlags: { some: { type: 'ADDRESS_UNCLEAR', outcome: 'Customer confirmed the address' }, none: { resolvedAt: null, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE'] } } },
+        // Held for an address check or a COD confirmation that the customer has now answered (or paid online).
+        redFlags: {
+          some: { type: { in: ['ADDRESS_UNCLEAR', 'COD_CONFIRM', 'EWAY_BILL_MISSING'] }, outcome: { in: ['Customer confirmed the address', 'Customer confirmed cash on delivery', 'Paid online: no cash to pay on delivery', 'E-way bill added'] } },
+          none: { resolvedAt: null, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE', 'COD_CONFIRM', 'EWAY_BILL_MISSING'] } },
+        },
       },
       take: 50,
     });
@@ -399,6 +466,7 @@ export class InboundService {
       heightCm: o.heightCm,
       idempotencyKey: `order:${o.id}`,
       courierCode,
+      ewayBill: o.ewayBill ?? undefined,
     });
     return this.shipments.book(input, now);
   }

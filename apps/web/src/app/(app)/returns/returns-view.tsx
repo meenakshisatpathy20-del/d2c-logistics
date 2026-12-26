@@ -55,6 +55,7 @@ function ReturnItem({ r, onDone }: { r: ReturnRow; onDone: () => void }) {
   const [form, setForm] = useState<null | "reject" | "received" | "refunded">(null);
   const [text, setText] = useState("");
   const [condition, setCondition] = useState("OK");
+  const [grams, setGrams] = useState("");
   const money = !!me && ["ADMIN", "FINANCE", "OPS"].includes(me.role);
 
   async function run(fn: () => Promise<unknown>) {
@@ -123,7 +124,7 @@ function ReturnItem({ r, onDone }: { r: ReturnRow; onDone: () => void }) {
           className="mt-3 flex flex-wrap items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void run(() => (form === "reject" ? rejectReturn(r.id, text) : form === "received" ? returnReceived(r.id, condition, text || undefined) : returnRefunded(r.id, text)));
+            void run(() => (form === "reject" ? rejectReturn(r.id, text) : form === "received" ? returnReceived(r.id, condition, text || undefined, grams ? Math.round(Number(grams) * 1000) : undefined) : returnRefunded(r.id, text)));
           }}
         >
           {form === "received" ? (
@@ -133,6 +134,9 @@ function ReturnItem({ r, onDone }: { r: ReturnRow; onDone: () => void }) {
               <option value="WRONG_ITEM">Wrong item came back</option>
               <option value="MISSING">Parcel empty or missing</option>
             </select>
+          ) : null}
+          {form === "received" ? (
+            <input value={grams} onChange={(e) => setGrams(e.target.value.replace(/[^\d.]/g, ""))} placeholder="Weight (kg)" inputMode="decimal" className="h-9 w-32 rounded-lg border border-line px-3" aria-label="Weight on our scale" />
           ) : null}
           <input
             value={text}

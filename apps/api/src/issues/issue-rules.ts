@@ -19,6 +19,7 @@ export const RAISED: Record<string, { label: string; group: Group; scope: Scope 
   PICKUP_CLAIM: { label: 'Courier says pickup was attempted (closed, not ready)', group: 'PICKUPS', scope: 'pickup' },
   PICKUP_PENDING: { label: 'Pickup pending', group: 'PICKUPS', scope: 'pickup' },
   MANIFEST_MISMATCH: { label: 'Fewer parcels picked up than on the manifest', group: 'PICKUPS', scope: 'pickup' },
+  PICKUP_FAR_DROP: { label: 'Pickup executive asks the seller to bring parcels to a far-off place', group: 'PICKUPS', scope: 'pickup' },
   DELAYED: { label: 'Delivery date passed', group: 'TRANSIT', scope: 'order' },
   MISROUTED: { label: 'Parcel sent to the wrong city or hub', group: 'TRANSIT', scope: 'order' },
   LOST: { label: 'Parcel lost', group: 'TRANSIT', scope: 'order' },
@@ -42,6 +43,7 @@ export const RAISED: Record<string, { label: string; group: Group; scope: Scope 
   BOOKING_FAILED: { label: 'Booking or label failing (e.g. authentication failed)', group: 'BOOKING', scope: 'courier' },
   REATTEMPT_REQUESTED: { label: 'Customer still wants it: stop the return and deliver again', group: 'DELIVERY', scope: 'order' },
   CUSTOMER_QUESTION: { label: 'Customer asked a question', group: 'OTHER', scope: 'order' },
+  PAY_ONLINE: { label: 'Customer wants to pay online instead of cash on delivery', group: 'OTHER', scope: 'order' },
   OTHER: { label: 'Other', group: 'OTHER', scope: 'courier' },
 };
 export const RAISED_TYPES = Object.fromEntries(Object.entries(RAISED).map(([k, v]) => [k, v.label])) as Record<string, string>;
@@ -53,6 +55,14 @@ export type RaisedType = keyof typeof RAISED;
  */
 export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party }> = {
   NOT_BOOKED: { label: 'Order not booked within 24 hours', group: 'BOOKING', turn: 'OURS' },
+  WALLET_LOW: { label: 'Wallet running low: recharge before bookings stop', group: 'MONEY', turn: 'OURS' },
+  COD_TO_PREPAID: { label: 'Customer paid online: the courier must not collect cash', group: 'DELIVERY', turn: 'COURIER' },
+  DETAILS_CHANGED: { label: 'Customer phone or address changed: the courier must update the booking', group: 'DELIVERY', turn: 'COURIER' },
+  RTO_REQUESTED: { label: 'We asked the courier to return the parcel: watch it comes back, not delivered', group: 'RETURNS', turn: 'COURIER' },
+  DELIVERED_AFTER_RTO: { label: 'Courier delivered a parcel we had asked to be returned: claim it', group: 'MONEY', turn: 'COURIER' },
+  NDR_36H: { label: 'Failed delivery with no action yet: most turn into returns after 36 hours', group: 'DELIVERY', turn: 'OURS' },
+  COD_CONFIRM: { label: 'Risky cash-on-delivery order: customer asked to confirm or pay online before packing', group: 'BOOKING', turn: 'CUSTOMER' },
+  PAID_TWICE: { label: 'Paid online and in cash: one must be refunded (a person decides)', group: 'MONEY', turn: 'OURS' },
   NOT_PACKED: { label: 'Parcels not packed 1 hour before pickup', group: 'PICKUPS', turn: 'VENDOR' },
   PARCELS_WAITING: { label: 'Parcels waiting at a vendor more than 1 working day', group: 'PICKUPS', turn: 'COURIER' },
   NOT_AT_HUB: { label: 'Picked up but not at the hub within 24 hours', group: 'TRANSIT', turn: 'COURIER' },
@@ -68,6 +78,12 @@ export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party
   RETURN_PROBLEM: { label: 'Return came back damaged, wrong or missing', group: 'RETURNS', turn: 'OURS' },
   RTO_NOT_RECEIVED: { label: 'Courier says returned, not checked in at our warehouse in 2 days', group: 'RETURNS', turn: 'OURS' },
   RTO_DAMAGED: { label: 'Returned parcel came back damaged, wrong or empty: claim from the courier', group: 'RETURNS', turn: 'COURIER' },
+  RETURN_SHORT: { label: 'Returned parcel is much lighter than it left: empty box or swapped item, claim it', group: 'RETURNS', turn: 'COURIER' },
+  INVOICE_MISMATCH: { label: 'Courier invoice lines held: billed more than booked, cancelled or disputed', group: 'MONEY', turn: 'COURIER' },
+  EWAY_BILL_MISSING: { label: 'Order of ₹50,000 or more needs an e-way bill before it ships', group: 'BOOKING', turn: 'OURS' },
+  COURIER_DOWN: { label: "Courier's connection failed the morning check: bookings go to the next courier", group: 'BOOKING', turn: 'COURIER' },
+  PICKED_NOT_SCANNED: { label: 'Handed to the pickup executive, no pickup scan after 3 hours', group: 'PICKUPS', turn: 'COURIER' },
+  SCANNED_NOT_PICKED: { label: 'Courier scanned it as picked up, but the parcel is still at the vendor', group: 'PICKUPS', turn: 'COURIER' },
 };
 
 /**
@@ -98,7 +114,7 @@ export const GROUP_TYPES = (g: Group) => Object.entries(GROUP).filter(([, v]) =>
 /** Whose turn it is when the issue opens. */
 export function firstTurn(type: string): Party {
   // Our team acts first where we hold the proof or must call the customer.
-  if (['NDR', 'RTO', 'WEIGHT_DISPUTE', 'OTHER', 'CUSTOMER_QUESTION'].includes(type)) return 'OURS';
+  if (['NDR', 'RTO', 'WEIGHT_DISPUTE', 'OTHER', 'CUSTOMER_QUESTION', 'PAY_ONLINE'].includes(type)) return 'OURS';
   return WATCHDOG[type]?.turn ?? PAYMENT[type]?.turn ?? 'COURIER';
 }
 

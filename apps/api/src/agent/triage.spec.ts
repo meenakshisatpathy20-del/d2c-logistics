@@ -1,4 +1,4 @@
-import { chatRefs, parseChat, read } from './triage.js';
+import { chatRefs, numberedParts, parseChat, read } from './triage.js';
 
 // Thu 27 Nov 2026, 3 pm IST
 const now = new Date('2026-11-27T09:30:00Z');
@@ -46,5 +46,24 @@ describe('Triage: reading a courier WhatsApp chat', () => {
     expect(read('is it not yet marked rto getting it update soon', now)).toMatchObject({ kind: 'PROMISE', promiseAt: null });
     expect(read('₹1,788 will be adjusted in next cycle', now)).toMatchObject({ kind: 'MONEY', type: 'CREDIT_NOTE_PENDING', amount: 1788 });
     expect(read('business with you is on hold until these AWBs are picked', now)).toMatchObject({ kind: 'BLOCKED', type: 'BOOKING_BLOCKED' });
+  });
+});
+
+describe('numberedParts: answers to a numbered list', () => {
+  it('splits a reply by item number', () => {
+    expect(numberedParts('1 - Ramesh 4 pm, 2 - delivered', 3)).toEqual([
+      { n: 1, text: 'Ramesh 4 pm' },
+      { n: 2, text: 'delivered' },
+    ]);
+    expect(numberedParts('1) kal 11 baje tak\n2) done\n3. Suresh aaj 6 baje', 3).map((p) => p.n)).toEqual([1, 2, 3]);
+  });
+  it('does not take times or other numbers for item numbers', () => {
+    expect(numberedParts('1. Ramesh 4.30 pm', 2)).toEqual([{ n: 1, text: 'Ramesh 4.30 pm' }]);
+    expect(numberedParts('will pick up by 4. done', 3)).toEqual([]);
+    expect(numberedParts('checking', 3)).toEqual([]);
+  });
+  it('refuses a number that is not on the list, or the same number twice', () => {
+    expect(numberedParts('1 - ok, 5 - done', 3)).toEqual([]);
+    expect(numberedParts('1 - ok, 1 - done', 3)).toEqual([]);
   });
 });

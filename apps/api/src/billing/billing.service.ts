@@ -7,6 +7,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 type Tx = Prisma.TransactionClient;
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const money = (n: number) => Math.round(n * 100) / 100;
+const DAY = 24 * 60 * 60 * 1000;
+/** Warn when the wallet covers fewer days of shipping than this. */
+const LOW_DAYS = 3;
 
 export const RechargeSchema = z.object({
   amount: z.number().positive().max(10_000_000),
@@ -35,16 +38,50 @@ export class BillingService {
   ) {}
 
   private async brand(brandId: string, tx: Tx | PrismaService = this.prisma) {
-    return tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, billing: true, walletBalance: true, platformFee: true } });
+    return tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { id: true, name: true, billing: true, walletBalance: true, platformFee: true, graceCredit: true } });
   }
 
-  /** Before calling the courier: is there money for this parcel? */
+  /**
+   * Before calling the courier: is there money for this parcel? A short wallet
+   * does not stop a packed order: it books on the brand's grace credit and a
+   * recharge case opens. Only past the grace credit does booking stop, with the
+   * exact amount needed.
+   */
   async canBook(brandId: string, freight: number) {
     const b = await this.brand(brandId);
-    if (!b.billing) return;
+    if (!b.billing) return { onGrace: false };
     const need = money(freight + Number(b.platformFee));
-    if (Number(b.walletBalance) < need) {
-      throw new BadRequestException(`Wallet balance ${rupees(Number(b.walletBalance))} is less than this parcel's ${rupees(need)} (freight ${rupees(freight)} + fee ${rupees(Number(b.platformFee))}). Recharge the wallet to book.`);
+    const balance = Number(b.walletBalance);
+    const grace = Number(b.graceCredit);
+    if (balance - need < -grace) {
+      const short = money(need - balance - grace);
+      throw new BadRequestException(
+        `Wallet balance ${rupees(balance)}${grace ? ` and the ${rupees(grace)} grace credit are` : ' is'} not enough for this parcel's ${rupees(need)} (freight ${rupees(freight)} + fee ${rupees(Number(b.platformFee))}). Add at least ${rupees(short)} to book; it counts as soon as the transfer's UTR is added.`,
+      );
+    }
+    return { onGrace: balance < need };
+  }
+
+  /**
+   * After a charge: warn a few days before the money runs out (from the last 7
+   * days' spend), and say so plainly when a booking went on grace credit. One
+   * open case per brand, updated as the balance moves.
+   */
+  private async lowBalance(tx: Tx, brandId: string, now: Date) {
+    const b = await this.brand(brandId, tx);
+    const balance = Number(b.walletBalance);
+    const week = await tx.walletEntry.aggregate({ where: { brandId, kind: { in: ['SHIPMENT', 'WEIGHT_EXTRA'] }, createdAt: { gte: new Date(now.getTime() - 7 * DAY) } }, _sum: { amount: true } });
+    const perDay = -Number(week._sum.amount ?? 0) / 7;
+    const daysLeft = perDay > 0 ? Math.max(0, balance) / perDay : Infinity;
+    const open = await tx.redFlag.findFirst({ where: { brandId, type: 'WALLET_LOW', resolvedAt: null } });
+    if (balance >= 0 && daysLeft >= LOW_DAYS) return;
+    const title = balance < 0 ? `Wallet at ${rupees(balance)}: shipping on grace credit` : `Wallet ${rupees(balance)}: about ${Math.max(1, Math.floor(daysLeft))} day${Math.floor(daysLeft) === 1 ? '' : 's'} of shipping left`;
+    const message = `${balance < 0 ? `Bookings are going on the ${rupees(Number(b.graceCredit))} grace credit (${rupees(money(Number(b.graceCredit) + balance))} of it left). ` : ''}At the last 7 days' pace (${rupees(money(perDay))} a day) recharge soon so packed orders keep shipping. A transfer counts as soon as its UTR is added.`;
+    const data = { title, message, severity: balance < 0 ? ('CRITICAL' as const) : ('WARNING' as const) };
+    if (open) await tx.redFlag.update({ where: { id: open.id }, data });
+    else {
+      const owner = await this.brands.ownerFor('FINANCE', brandId);
+      await tx.redFlag.create({ data: { brandId, type: 'WALLET_LOW', ...data, action: 'Recharge the wallet and add the UTR', ownerId: owner?.id, waitingOn: 'OURS', waitingSince: now, dueAt: new Date(now.getTime() + DAY), createdAt: now } });
     }
   }
 
@@ -61,6 +98,15 @@ export class BillingService {
     if (!b.billing) return;
     const total = money(shipment.chargedAmount + Number(b.platformFee));
     await this.entry(tx, brandId, 'SHIPMENT', -total, { shipmentId: shipment.id, note: `${courierName} ${shipment.awb}: freight ${rupees(shipment.chargedAmount)} + fee ${rupees(Number(b.platformFee))}`, now });
+    await this.lowBalance(tx, brandId, now);
+  }
+
+  /** A parcel moved to another courier before pickup: the brand pays (or gets back) the difference. */
+  async courierChanged(brandId: string, s: { id: string; oldAwb: string; newAwb: string }, oldCharge: number, newCharge: number, what: string, now: Date) {
+    const b = await this.brand(brandId);
+    const diff = money(newCharge - oldCharge);
+    if (!b.billing || !diff) return;
+    await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'COURIER_CHANGE', -diff, { shipmentId: s.id, note: `${what}: ${s.oldAwb} to ${s.newAwb}, freight ${rupees(oldCharge)} to ${rupees(newCharge)}`, now }));
   }
 
   /** In the cancel's own transaction: everything charged for the parcel comes back. */
@@ -77,7 +123,7 @@ export class BillingService {
     const b = await this.brand(brandId);
     if (!b.billing || extra <= 0) return;
     if (await this.prisma.walletEntry.findFirst({ where: { shipmentId: shipment.id, kind: 'WEIGHT_EXTRA' } })) return;
-    await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'WEIGHT_EXTRA', -money(extra), { shipmentId: shipment.id, note: `Courier weight charge on ${shipment.awb} (disputed with photo proof; credited back if won)`, now }));
+    await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'WEIGHT_EXTRA', -money(extra), { shipmentId: shipment.id, note: `Courier weight charge on ${shipment.awb}, after the dispute was decided`, now }));
   }
 
   /** A weight dispute won (or the charge reversed): the brand gets the weight charge back, once. */
@@ -98,7 +144,11 @@ export class BillingService {
     const b = await this.prisma.brand.findUnique({ where: { id: brandId } });
     if (!b) throw new NotFoundException('Brand not found');
     if (await this.prisma.walletEntry.findFirst({ where: { brandId, kind: 'RECHARGE', reference: input.reference } })) throw new BadRequestException('This reference is already added');
-    await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'RECHARGE', money(input.amount), { reference: input.reference, note: input.note, createdBy: actor.id, now }));
+    const e = await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'RECHARGE', money(input.amount), { reference: input.reference, note: input.note, createdBy: actor.id, now }));
+    // Back in credit: the low-balance case closes with the transfer as its outcome.
+    if (Number(e.balanceAfter) > 0) {
+      await this.prisma.redFlag.updateMany({ where: { brandId, type: 'WALLET_LOW', resolvedAt: null }, data: { resolvedAt: now, outcome: `Recharged ${rupees(money(input.amount))} (UTR ${input.reference})`, waitingOn: null } });
+    }
     return this.wallet(brandId);
   }
 
@@ -139,6 +189,7 @@ export class BillingService {
       brand: b.name,
       billing: b.billing,
       balance: Number(b.walletBalance),
+      graceCredit: Number(b.graceCredit),
       platformFee: Number(b.platformFee),
       entries: entries.map((e) => ({ id: e.id, kind: e.kind, amount: Number(e.amount), balanceAfter: Number(e.balanceAfter), note: e.note, reference: e.reference, at: e.createdAt })),
       cod: await this.cod(id),

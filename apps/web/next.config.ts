@@ -6,7 +6,10 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${process.env.API_INTERNAL_URL ?? "http://localhost:4000"}/api/:path*` }];
   },
-  /* config options here */
+  // A short link for customers to print on labels and send in messages.
+  async redirects() {
+    return [{ source: "/t", destination: "/track", permanent: false }];
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

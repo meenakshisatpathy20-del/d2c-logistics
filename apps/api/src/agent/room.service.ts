@@ -1,8 +1,9 @@
+import { callPin, callsBefore } from '../calls/calls.js';
 import { answerLine, courierQuestion } from './answers.js';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { BrandService } from '../common/brand.service.js';
-import { hoursLabel, slotLabel } from '../common/ist.js';
+import { hoursLabel, istAt, slotLabel } from '../common/ist.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { RAISED } from '../issues/issue-rules.js';
 import { PickupsService } from '../pickups/pickups.service.js';
@@ -45,10 +46,28 @@ export function needFor(type: string | null | undefined, awbs: string): string {
       return 'the UTR (bank reference) and the date of payment';
     case 'CREDIT_NOTE_PENDING':
       return 'the credit note number, or the statement line showing the adjustment';
+    case 'DETAILS_CHANGED':
+      return `a confirmation that the booking${on} shows the new phone and address`;
+    case 'COD_TO_PREPAID':
+      return `a confirmation that the booking${on} shows prepaid (do not collect cash)`;
+    case 'RTO_REQUESTED':
+      return `a confirmation that the parcel${on} is marked RTO and will not be delivered`;
+    case 'DELIVERED_AFTER_RTO':
+      return `the claim amount and the payment date${on}`;
+    case 'NDR':
+    case 'NDR_36H':
+      return `the reattempt date and the executive's name${on}`;
     default:
       return `the executive's name and a pickup time${on}`;
   }
 }
+
+/** A courier's "customer not available" kind of reason for not delivering. */
+export const NOT_AVAILABLE = /not (available|reachable|responding|picking)|unavailable|no response|cnr|door ?lock|refus|rto|out of station|call(s)? not (picked|answered)/i;
+/** "Updated", "changed", "ho gaya", "kar diya": the courier did what was asked. */
+/** "Material not ready", "maal ready nahi": the parcels were said not to be ready. */
+export const NOT_READY = /not ready|ready nahi|tayyar nahi|taiyar nahi|not packed|packed nahi/i;
+export const CONFIRMED = /\b(updated?|changed|edited|done|marked|ho gaya|ho gya|kar diya|kar diye|kr diya|confirmed?)\b/i;
 
 export type LineDone = {
   brandId: string;
@@ -71,6 +90,15 @@ export type LineDone = {
  * clock speaks up when a time passes. What an agent says in the group goes out
  * through the WhatsApp bridge; with no bridge it shows in the app only.
  */
+/** How the autopilot ends its first message for cases that need a confirmation, not a time. */
+const CLOSING: Record<string, string> = {
+  COD_TO_PREPAID: 'Please confirm here once the booking shows prepaid.',
+  DETAILS_CHANGED: 'Please confirm here once the booking is updated.',
+  RTO_REQUESTED: 'Please confirm here once it is marked RTO.',
+  DELIVERED_AFTER_RTO: 'Please confirm the claim amount and date here.',
+  FAKE_ATTEMPT: "Please reply here with the executive's name, the call log and the reattempt time.",
+};
+
 @Injectable()
 export class RoomService {
   private readonly log = new Logger(RoomService.name);
@@ -170,7 +198,26 @@ export class RoomService {
     return true;
   }
 
+  /**
+   * The person behind a WhatsApp sender: a number or a saved name like
+   * "Ekart Hub" is matched to the courier's contact list, so the agent says
+   * "@Ramesh", not "@+91" or "@Ekart".
+   */
+  async personName(brandId: string, courierCode: string, sender: string) {
+    const digits = sender.replace(/\D/g, '').slice(-10);
+    const contacts = await this.prisma.courierContact.findMany({ where: { brandId, courierCode, active: true }, select: { name: true, phone: true } });
+    const byPhone = digits.length === 10 ? contacts.find((c) => c.phone.replace(/\D/g, '').slice(-10) === digits) : undefined;
+    const clean = sender.replace(/\(.*?\)/g, '').trim().toLowerCase();
+    const byName = contacts.find((c) => clean.length >= 3 && (c.name.toLowerCase().startsWith(clean) || clean.startsWith(first(c.name).toLowerCase())));
+    const hit = byPhone ?? byName;
+    if (hit) return first(hit.name);
+    // Not on our list: a bare number or a company label gets no name rather than a wrong one.
+    const f = first(sender);
+    return /^\+?\d/.test(f) || /hub|team|ops|support|logistics|express|courier|delhivery|ekart|shadowfax|xpressbees|bluedart|amazon|blitz|pikndel/i.test(f) ? 'team' : f;
+  }
+
   async afterLine(d: LineDone) {
+    const said = await this.personName(d.brandId, d.courier.code, d.sender);
     const flag = d.flagIds[0]
       ? await this.prisma.redFlag.findUnique({ where: { id: d.flagIds[0] }, include: { pickup: { include: { warehouse: true } }, courierContact: true, shipment: { include: { order: { include: { pickupWarehouse: true } } } } } })
       : null;
@@ -190,7 +237,7 @@ export class RoomService {
       });
     }
     // A courier asking for a parcel's facts gets them from our data at once.
-    if (d.party !== 'OURS' && (await this.answerCourier(d, new Date(at.getTime() + 1)))) return;
+    if (d.party !== 'OURS' && d.reading.type !== 'PICKUP_FAR_DROP' && (await this.answerCourier({ ...d, sender: said }, new Date(at.getTime() + 1)))) return;
     if (!flag || d.party === 'OURS') {
       if (flag && d.party === 'OURS' && d.reading.kind === 'ASK') {
         const who = flag.courierContact?.name ?? d.courier.name;
@@ -198,8 +245,17 @@ export class RoomService {
       }
       return;
     }
-    const name = first(d.sender);
+    const name = said;
     const next = new Date(at.getTime() + 2);
+
+    // Asked to bring the parcels to a hub: the booking is a pickup from our warehouse, so the pickup is still due.
+    if (d.reading.type === 'PICKUP_FAR_DROP') {
+      const wh = flag.pickup?.warehouse ?? flag.shipment?.order.pickupWarehouse;
+      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now, promiseAt: null, promiseText: null } });
+      const say = `@${name}, these parcels are booked for pickup from ${wh ? `${wh.name}, ${wh.city}` : 'our warehouse'}. The executive must collect them there; we do not drop at a hub. Please send the executive's name and a time today.`;
+      await this.post(d.brandId, d.courier.code, 'CHASER', say, { toGroup: true, reason: 'A booked pickup is collected at the pickup address; asking the seller to travel to a hub is not part of the booking.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+      return;
+    }
 
     // Proof: an excuse is checked before anyone answers it.
     if (d.reading.kind === 'CLAIM') {
@@ -216,9 +272,19 @@ export class RoomService {
         await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, claim not accepted. ${why} Please check which AWB you mean.`, d.body), { toGroup: true, reason: `The courier's tracking scan is proof the parcel left the vendor. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
+      // The vendor's own "packed and ready" stamp beats "material not ready".
+      const ready = await this.readySince(flag);
+      if (ready && ready.at < d.sentAt && NOT_READY.test(d.body)) {
+        const why = `${wh.name} marked ${ready.parcels} parcel${ready.parcels > 1 ? 's' : ''} packed and ready at ${clock(ready.at)}${ready.photos ? `, with ${ready.photos} packing photo${ready.photos > 1 ? 's' : ''}` : ''}.`;
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Claim rejected (confidence high): ${why}`, createdAt: d.now } });
+        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now, promiseAt: null, promiseText: null } });
+        await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, claim not accepted. ${why} The pickup is still due: please send the executive's name and a time today.`, d.body), { toGroup: true, reason: `The vendor's ready stamp in the app is earlier than the claim. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
       const ph = d.photoId ? await this.prisma.chatPhoto.findUnique({ where: { id: d.photoId } }) : null;
       const seen = ph ? await llmPhoto(`data:${ph.mime};base64,${Buffer.from(ph.data).toString('base64')}`).catch((e) => (this.log.warn(`Photo read failed: ${(e as Error).message}`), null)) : null;
       const v = proofVerdict({ claimAt: d.sentAt, takenAt: ph?.takenAt ?? null, hasPhoto: !!ph, shows: (seen?.shows as Shows) ?? null, seen: seen?.seen ?? null, vendor: wh.name, hours: wh });
+      if (ready && ready.at < d.sentAt) v.reasons.push(`${wh.name} had marked the parcels packed and ready at ${clock(ready.at)}.`);
       const reason = `${v.reasons.join(' ')}${seen ? ' (photo read by AI)' : ph ? ' (photo not read by AI: hours and time decide)' : ''}`;
       let say: string;
       if (v.verdict === 'REJECTED') say = `@${name}, claim not accepted. ${v.reasons[0]} The pickup is still due: please send the executive's name and a time today.`;
@@ -271,6 +337,44 @@ export class RoomService {
       }
     }
 
+    // Proof: "customer not available" against the customer's own word that nobody came.
+    if (flag.type === 'FAKE_ATTEMPT' && NOT_AVAILABLE.test(d.body)) {
+      const said = await this.prisma.auditLog.findFirst({ where: { brandId: d.brandId, action: 'ATTEMPT_CHECKED', entityId: flag.shipmentId ?? '' }, orderBy: { createdAt: 'desc' } });
+      const note = (said?.after as { note?: string } | null)?.note;
+      const log = flag.shipmentId ? await callsBefore(this.prisma, flag.shipmentId, d.brandId, d.now, 48) : null;
+      const why = `The customer told us${said ? ` at ${clock(said.createdAt)}` : ''} that nobody came or called${note ? `: "${note}"` : ''}.${log && !log.answered ? ` Our delivery number shows ${log.calls ? `${log.calls} unanswered call${log.calls > 1 ? 's' : ''}` : 'no call'} for this parcel.` : ''}`;
+      await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Excuse not accepted (confidence high): ${why}`, createdAt: d.now } });
+      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+      const awb = flag.shipment?.awb ?? awbs;
+      await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted for AWB ${awb}. ${why} Please do not mark it RTO. Reattempt today and share the executive's name and the call log.`, d.body), { toGroup: true, reason: `The customer answered the one-tap check after the failed delivery. ${why} A return needs the call record.`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+      return;
+    }
+    // Proof: "customer not reachable" when the delivery number shows no call at all.
+    if (['NDR', 'NDR_36H'].includes(flag.type) && flag.shipmentId && NOT_AVAILABLE.test(d.body)) {
+      const log = await callsBefore(this.prisma, flag.shipmentId, d.brandId, d.now, 24);
+      if (log && !log.calls) {
+        const awb = flag.shipment?.awb ?? awbs;
+        const why = `Our delivery number shows no call to the customer for AWB ${awb} in the last 24 hours.`;
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Excuse not accepted (confidence high): ${why}`, createdAt: d.now } });
+        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+        await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted. ${why} Please call through ${log.relay}, PIN ${callPin(String(awb))} (on the label) and reattempt today. Do not mark it RTO.`, d.body), { toGroup: true, reason: `Every call to the customer goes through the delivery number, so its log is the proof. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
+    }
+    // "Updated" from the courier closes a request to change the booking (the RTO request waits for the scan).
+    if (['DETAILS_CHANGED', 'COD_TO_PREPAID', 'RTO_REQUESTED'].includes(flag.type) && CONFIRMED.test(d.body) && !/\?/.test(d.body)) {
+      const awb = flag.shipment?.awb ?? awbs;
+      if (flag.type === 'RTO_REQUESTED') {
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'REPLY', actorName: d.sender, actorParty: 'COURIER', body: d.body, createdAt: d.now } });
+        await this.post(d.brandId, d.courier.code, 'CHASER', `Thanks @${name}. AWB ${awb} closes when the return scan shows; please make sure it is not delivered and no cash is collected.`, { toGroup: true, reason: 'A return closes on the courier scan, not on a chat message.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
+      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome: `Confirmed by ${d.sender} in the ${d.courier.name} group`, waitingOn: null, waitingSince: null, faultParty: 'NONE' } });
+      await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'RESOLVED', actorName: d.sender, actorParty: 'COURIER', body: d.body, createdAt: d.now } });
+      await this.post(d.brandId, d.courier.code, 'CHASER', `Thanks @${name}, noted: AWB ${awb} is updated.`, { toGroup: true, reason: 'The courier confirmed the change on its booking.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+      return;
+    }
+
     // Chaser: what the courier's answer means for the clock.
     let say: string | null = null;
     let reason = '';
@@ -299,6 +403,16 @@ export class RoomService {
     await this.post(d.brandId, d.courier.code, 'CHASER', await this.voice(say, d.body), { toGroup: true, reason, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
   }
 
+  /** When the vendor marked this pickup's (or parcel's) waiting parcels packed and ready, with how many photos. */
+  private async readySince(flag: { pickupId: string | null; shipmentId: string | null }) {
+    const where = flag.pickupId ? { pickupId: flag.pickupId } : flag.shipmentId ? { id: flag.shipmentId } : null;
+    if (!where) return null;
+    const parcels = await this.prisma.shipment.findMany({ where: { ...where, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, packedAt: { not: null } }, select: { packedAt: true, _count: { select: { photos: true } } } });
+    if (!parcels.length) return null;
+    const at = new Date(Math.min(...parcels.map((p) => p.packedAt!.getTime())));
+    return { at, parcels: parcels.length, photos: parcels.reduce((n, p) => n + p._count.photos, 0) };
+  }
+
   /** The agent's words in the courier's own language when the AI is on; the plain text otherwise. */
   private async voice(plain: string, theirs: string) {
     return (await llmReply(plain, theirs).catch(() => null)) ?? plain;
@@ -324,7 +438,9 @@ export class RoomService {
       orderBy: { createdAt: 'asc' },
       take: 200,
     });
-    let n = 0;
+    // Work out, per event, which courier group it belongs to; skip what the group has already been told.
+    type Ev = (typeof events)[number];
+    const due: { e: Ev; code: string }[] = [];
     for (const e of events) {
       const f = e.flag;
       const room = await this.prisma.chatMessage.findFirst({ where: { brandId, flagIds: { has: e.flagId }, courierCode: { not: null } }, orderBy: { sentAt: 'desc' } });
@@ -332,25 +448,91 @@ export class RoomService {
       const code = room?.courierCode ?? (f.waitingOn === 'COURIER' ? (f.courierCode ?? f.shipment?.courierCode ?? f.pickup?.courierCode ?? f.courierContact?.courierCode) : null);
       if (!code) continue;
       if (e.kind === 'ASK' && room) continue;
-      const who = f.courierContact ? `@${first(f.courierContact.name)}` : 'Team';
-      const awb = f.shipment?.awb;
+      const said = await this.prisma.chatMessage.findFirst({ where: { brandId, flagIds: { has: e.flagId }, party: 'AGENT', toGroup: true, agent: { in: ['CHASER', 'CLOCK'] }, sentAt: { gte: e.createdAt } }, select: { id: true } });
+      if (said) continue;
+      due.push({ e, code });
+    }
+    // Several new problems or reminders for one courier in the same minute go out as one numbered message, not a flood.
+    const batches = new Map<string, { e: Ev; code: string }[]>();
+    for (const d of due) {
+      const k = d.e.kind === 'ASK' || d.e.kind === 'REMINDER' ? `${d.code}|${d.e.kind}` : `${d.code}|${d.e.id}`;
+      batches.set(k, [...(batches.get(k) ?? []), d]);
+    }
+    const about = (f: Ev['flag']) => `${f.title}${f.shipment?.awb && !f.title.includes(f.shipment.awb) ? ` (AWB ${f.shipment.awb})` : ''}`;
+    const sentence = (t: string) => `${t.trim()}${/[.!?]$/.test(t.trim()) ? '' : '.'}`;
+    let n = 0;
+    for (const list of batches.values()) {
+      const { e, code } = list[list.length - 1];
+      const flags = list.map((x) => x.e.flag);
+      const names = [...new Set(flags.map((f) => (f.courierContact ? `@${first(f.courierContact.name)}` : null)).filter(Boolean))];
+      const who = names.length ? names.join(' / ') : 'Team';
+      const awbs = [...new Set(flags.map((f) => f.shipment?.awb).filter((a): a is string => !!a))];
+      const items = (xs: typeof flags) => xs.slice(0, 10).map((f, i) => `${i + 1}. ${about(f)}`).join(' ') + (xs.length > 10 ? ` …and ${xs.length - 10} more.` : '');
+      const f = e.flag;
       const text =
         e.kind === 'ASK'
-          ? `${who}, ${f.title}${awb && !f.title.includes(awb) ? ` (AWB ${awb})` : ''}. ${f.message.trim()}${/[.!?]$/.test(f.message.trim()) ? '' : '.'} Please reply here with the executive's name and a time.`
+          ? list.length > 1
+            ? `${who}, ${list.length} problems need you: ${items(flags)} ${flags.every((x) => CLOSING[x.type] && x.type !== 'FAKE_ATTEMPT') ? 'Please confirm each one here.' : "Please reply here with the executive's name and a time for each AWB."}`
+            : `${who}, ${about(f)}. ${sentence(f.message)} ${CLOSING[f.type] ?? "Please reply here with the executive's name and a time."}`
           : e.kind === 'REMINDER'
-            ? `${who}, reminder: “${f.title}”. Please reply with the executive's name and a time.`
+            ? list.length > 1
+              ? `${who}, reminder: ${list.length} cases are still waiting on you: ${items(flags)} Please reply with the executive's name and a time.`
+              : `${who}, reminder: “${f.title}”. Please reply with the executive's name and a time.`
             : e.kind === 'PROMISE_BROKEN'
               ? `${who}, the promised time has passed on “${f.title}”. Reminders start again now.`
               : `${e.body}`;
       const agent: AgentName = e.kind === 'ASK' ? 'CHASER' : 'CLOCK';
       const reason =
         e.kind === 'ASK'
-          ? 'The platform found this problem itself and it is the courier\'s turn, so Chaser asked in their group without waiting for anyone on our team.'
+          ? `The platform found ${list.length > 1 ? 'these problems' : 'this problem'} itself and it is the courier's turn, so Chaser asked in their group without waiting for anyone on our team${list.length > 1 ? ', in one message so the group is not flooded' : ''}.`
           : `${e.kind === 'ESCALATED' ? 'Escalation' : e.kind === 'REMINDER' ? 'Reminder' : 'Broken promise'} from the watch clock, which checks every open case each minute.`;
-      const posted = await this.post(brandId, code, agent, text.replace(/\s+/g, ' ').trim(), { toGroup: true, reason, confidence: 'HIGH', flagIds: [e.flagId], refs: awb ? [awb] : [], at: e.createdAt, key: `evt:${e.id}` });
+      const posted = await this.post(brandId, code, agent, text.replace(/\s+/g, ' ').trim(), {
+        toGroup: true,
+        reason,
+        confidence: 'HIGH',
+        flagIds: list.map((x) => x.e.flagId),
+        refs: awbs,
+        at: e.createdAt,
+        key: `evt:${list.map((x) => x.e.id).join(',')}`,
+      });
       if (posted) n++;
     }
     return n;
+  }
+
+  /**
+   * The pending-pickup list in the courier's own WhatsApp group (9 am and 6 pm): every
+   * parcel still waiting at a vendor, by vendor, with the AWBs and how long it has waited.
+   * It replaces the CSV our team used to send by hand every morning.
+   */
+  async pickupList(brandId: string, courierCode: string, label: string, key: string, now = new Date()) {
+    const parcels = await this.prisma.shipment.findMany({
+      where: { brandId, courierCode, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, pickup: { slotStart: { lt: istAt(now, 24) }, status: { in: ['SCHEDULED', 'CONFIRMED', 'MISSED'] } } },
+      include: { order: { include: { pickupWarehouse: true } }, pickup: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!parcels.length) return null;
+    const byVendor = new Map<string, typeof parcels>();
+    for (const s of parcels) byVendor.set(s.order.pickupWarehouseId, [...(byVendor.get(s.order.pickupWarehouseId) ?? []), s]);
+    const days = (d: Date) => Math.floor((now.getTime() - d.getTime()) / (24 * HOUR));
+    const lines = [...byVendor.values()].slice(0, 10).map((list, i) => {
+      const w = list[0].order.pickupWarehouse;
+      const old = days(list[0].createdAt);
+      const awbs = list.slice(0, 15).map((s) => s.awb).join(', ') + (list.length > 15 ? ` and ${list.length - 15} more` : '');
+      return `${i + 1}. ${w.name}, ${w.city}: ${list.length} parcel${list.length > 1 ? 's' : ''}${old >= 1 ? `, waiting ${old} day${old > 1 ? 's' : ''}` : `, pickup ${slotLabel(list[0].pickup!.slotStart)}`}. AWBs: ${awbs}.`;
+    });
+    const contacts = await this.prisma.courierContact.findMany({ where: { brandId, courierCode, active: true, role: { in: ['PICKUP_LEAD', 'ACCOUNT_MANAGER'] } } });
+    const who = [...new Set(contacts.map((c) => `@${first(c.name)}`))].join(' / ') || 'Team';
+    const more = byVendor.size > 10 ? ` …and ${byVendor.size - 10} more vendors.` : '';
+    const text = `${who}, ${label} pending pickups, ${parcels.length} parcel${parcels.length > 1 ? 's' : ''}: ${lines.join(' ')}${more} Please reply with the executive's name and a time for each pickup.`;
+    return this.post(brandId, courierCode, 'CLOCK', text, {
+      toGroup: true,
+      reason: `The ${label} list: every parcel still waiting at a vendor for this courier, from our own bookings, so nobody has to send a sheet by hand.`,
+      confidence: 'HIGH',
+      refs: parcels.slice(0, 50).map((s) => s.awb),
+      at: now,
+      key: `list:${courierCode}:${key}`,
+    });
   }
 
   // ---------- Screens and the bridge ----------
@@ -403,6 +585,7 @@ export class RoomService {
         kind: m.kind,
         refs: m.refs,
         flagId: m.flagIds[0] ?? null,
+        flagIds: m.flagIds,
         toGroup: m.toGroup,
         outbox: m.outbox,
         reason: m.reason,

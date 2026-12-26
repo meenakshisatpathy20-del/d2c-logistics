@@ -57,6 +57,8 @@ export const IssueActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('reassign'), ownerId: z.string().min(5) }),
   z.object({ kind: z.literal('postpone'), reason: z.string().trim().min(3).max(200) }),
   z.object({ kind: z.literal('switch_courier'), reason: z.string().trim().min(3).max(200) }),
+  /** The person who raised it (or an admin) says it is not fixed after all. */
+  z.object({ kind: z.literal('reopen'), reason: z.string().trim().min(5, 'Say what is still wrong').max(500) }),
   z.object({
     kind: z.literal('resolve'),
     outcome: z.string().trim().min(2).max(120),
@@ -75,6 +77,8 @@ export const RaiseSchema = z.object({
   courierCode: z.string().trim().toUpperCase().optional(),
   waitingOn: partyEnum.optional(),
   promiseAt: when.optional(),
+  /** Money the case is about (a credit note promised, an overcharge): matched against courier invoices. */
+  amount: z.number().positive().max(10_000_000).optional(),
 });
 
 export const VendorReplySchema = z.object({
@@ -324,6 +328,8 @@ export class IssuesService {
    */
   private async stopWaiting(f: Flag, ignored: number, now: Date) {
     if (!f.pickupId || groupOf(f.type) !== 'PICKUPS') return;
+    // Already moved for another issue on this pickup: stop chasing a courier who no longer has the parcels.
+    if (f.pickup?.status === 'REASSIGNED') return this.alreadyMoved(f, ignored, now);
     if (!['SCHEDULED', 'CONFIRMED', 'MISSED'].includes(f.pickup?.status ?? '')) return;
     try {
       const r = await this.pickups.switchCourier(f.pickupId, `${ignored} reminders ignored`, { id: '', name: 'D2C Logistics' }, now);
@@ -348,14 +354,16 @@ export class IssuesService {
     } catch (e) {
       // Another issue on the same pickup may have just moved these parcels: then this one is no longer the courier's turn.
       const p = await this.prisma.pickup.findUnique({ where: { id: f.pickupId } });
-      const to = p?.movedToId ? await this.prisma.pickup.findUnique({ where: { id: p.movedToId }, include: { courier: true } }) : null;
-      if (p?.status === 'REASSIGNED') {
-        await this.prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'OURS', waitingSince: now, reminderCount: 0, lastReminderAt: null } });
-        await this.event(f.id, { kind: 'ACTION', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `${ignored} reminders ignored, so we stopped waiting: the parcels were already moved${to ? ` to ${to.courier.name}` : ''} for another issue on this pickup. Close this with who was at fault.`, at: now });
-        return;
-      }
+      if (p?.status === 'REASSIGNED') return this.alreadyMoved(f, ignored, now);
       await this.event(f.id, { kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `Could not move the parcels by itself: ${(e as Error).message}. Switch the courier from here.`, at: now });
     }
+  }
+
+  private async alreadyMoved(f: Flag, ignored: number, now: Date) {
+    const p = await this.prisma.pickup.findUnique({ where: { id: f.pickupId! } });
+    const to = p?.movedToId ? await this.prisma.pickup.findUnique({ where: { id: p.movedToId }, include: { courier: true } }) : null;
+    await this.prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'OURS', waitingSince: now, reminderCount: 0, lastReminderAt: null } });
+    await this.event(f.id, { kind: 'ACTION', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `${ignored} reminders ignored, so we stopped waiting: the parcels were already moved${to ? ` to ${to.courier.name}` : ''} for another issue on this pickup. Close this with who was at fault.`, at: now });
   }
 
   /** Ignored twice: the courier's manager hears about it; for a vendor, our owner and their manager do. */
@@ -432,8 +440,34 @@ export class IssuesService {
       page,
       pages: Math.max(1, Math.ceil(total / size)),
       counts: { groups, waiting: Object.fromEntries(byWaiting.map((w) => [w.waitingOn ?? 'OURS', w._count])) },
-      rows: await this.costs(rows, now).then((c) => rows.map((f) => this.row(f, now, c.get(f.id) ?? null))),
+      rows: await this.onePerParcel(q.status === 'closed' ? null : rows).then(async (fold) =>
+        this.costs(rows, now).then((c) => rows.filter((f) => !fold.hidden.has(f.id)).map((f) => ({ ...this.row(f, now, c.get(f.id) ?? null), alsoOpen: fold.also.get(f.id) ?? [] }))),
+      ),
     };
+  }
+
+  /**
+   * One row per parcel: a parcel's other open cases (a new address, "nobody came")
+   * sit inside its most urgent case, not as rows of their own.
+   */
+  private async onePerParcel(rows: Flag[] | null) {
+    const also = new Map<string, { id: string; title: string; waitingOnLabel: string }[]>();
+    const hidden = new Set<string>();
+    if (!rows) return { also, hidden };
+    const lead = new Map<string, string>();
+    for (const f of rows) {
+      if (!f.shipmentId) continue;
+      if (lead.has(f.shipmentId)) hidden.add(f.id);
+      else lead.set(f.shipmentId, f.id);
+    }
+    if (!lead.size) return { also, hidden };
+    const open = await this.prisma.redFlag.findMany({ where: { shipmentId: { in: [...lead.keys()] }, resolvedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, shipmentId: true, title: true, waitingOn: true, type: true } });
+    for (const o of open) {
+      const leadId = lead.get(o.shipmentId!)!;
+      if (o.id === leadId) continue;
+      also.set(leadId, [...(also.get(leadId) ?? []), { id: o.id, title: o.title, waitingOnLabel: PARTY_LABEL[(o.waitingOn as Party | null) ?? firstTurn(o.type)] }]);
+    }
+    return { also, hidden };
   }
 
   private row(f: Flag, now: Date, cost: Cost | null = null) {
@@ -470,6 +504,10 @@ export class IssuesService {
       resolvedAt: f.resolvedAt,
       outcome: f.outcome,
       faultParty: f.faultParty,
+      // The courier's claim window: after this date the money is gone.
+      claimBy: f.claimBy,
+      claimDaysLeft: f.claimBy ? Math.ceil((f.claimBy.getTime() - now.getTime()) / 86_400_000) : null,
+      amount: f.amount === null ? null : Number(f.amount),
       cost,
     };
   }
@@ -576,6 +614,8 @@ export class IssuesService {
     return {
       ...this.row(f, now, cost),
       open: !f.resolvedAt,
+      // Closed in the last 7 days: the raiser or a manager may reopen it.
+      canReopen: !!f.resolvedAt && now.getTime() - f.resolvedAt.getTime() <= 7 * 24 * 3_600_000,
       action: f.action,
       outcomes: OUTCOMES[groupOf(f.type)],
       people,
@@ -607,8 +647,9 @@ export class IssuesService {
   async act(id: string, a: IssueAction, actor: Actor, now = new Date()) {
     const brandId = await this.brands.currentBrandId();
     const f = await this.load(id, brandId);
-    if (f.resolvedAt) throw new BadRequestException('This issue is closed');
     const me = { actorId: actor.id, actorName: actor.name, actorParty: 'OURS', at: now };
+    if (a.kind === 'reopen') return this.reopen(f, a.reason, actor, now);
+    if (f.resolvedAt) throw new BadRequestException('This issue is closed');
     const turnTo = (party: Party, extra: Prisma.RedFlagUpdateInput = {}) =>
       this.prisma.redFlag.update({ where: { id }, data: { waitingOn: party, waitingSince: now, reminderCount: 0, lastReminderAt: null, ...extra } });
 
@@ -693,7 +734,12 @@ export class IssuesService {
           // actedAt = resolvedAt marks a hand-closed issue, so the rules do not reopen it for the same status.
           data: { resolvedAt: now, actedAt: now, outcome: a.outcome, faultParty: a.faultParty, note: `${a.outcome}${a.note ? `: ${a.note}` : ''} · ${actor.name}` },
         });
+        // The weight charge reaches the brand's wallet only now, and only if we lost or accepted it.
         if (f.type === 'WEIGHT_DISPUTE' && f.shipmentId && ['Dispute won', 'Charge reversed'].includes(a.outcome)) await this.billing.creditWeight(f.shipmentId, now);
+        if (f.type === 'WEIGHT_DISPUTE' && f.shipmentId && ['Dispute lost', 'Charge accepted'].includes(a.outcome)) {
+          const s = await this.prisma.shipment.findUniqueOrThrow({ where: { id: f.shipmentId }, select: { id: true, awb: true, brandId: true, weightExtra: true } });
+          if (Number(s.weightExtra ?? 0) > 0) await this.billing.chargeWeight(s.brandId, s, Number(s.weightExtra), now);
+        }
         await this.event(id, { ...me, kind: 'RESOLVED', body: `Solved: ${a.outcome}. At fault: ${a.faultParty === 'NONE' ? 'nobody' : PARTY_LABEL[a.faultParty].toLowerCase()}.${a.note ? ` ${a.note}` : ''}` });
         break;
       }
@@ -731,6 +777,27 @@ export class IssuesService {
   }
 
   /** Anyone on our team can raise a problem the rules did not catch, on an order, a pickup or a courier. */
+  /**
+   * Closed is not always fixed: the person who raised the case, a manager or
+   * an admin can reopen it within 7 days with what is still wrong. It goes
+   * back to its owner with the reason on the record, and the outcome is kept
+   * in the history so a case closed too early is visible.
+   */
+  private async reopen(f: { id: string; resolvedAt: Date | null; raisedById: string | null; outcome: string | null; ownerId: string | null; title: string; owner?: { managerId: string | null } | null }, reason: string, actor: Actor, now: Date) {
+    if (!f.resolvedAt) throw new BadRequestException('This issue is still open');
+    if (f.raisedById !== actor.id && actor.role !== 'ADMIN' && f.owner?.managerId !== actor.id) throw new BadRequestException('Only the person who raised this issue or a manager can reopen it');
+    if (now.getTime() - f.resolvedAt.getTime() > 7 * 24 * 3_600_000) throw new BadRequestException('Closed more than 7 days ago: raise a new issue instead');
+    await this.prisma.redFlag.update({
+      where: { id: f.id },
+      data: { resolvedAt: null, actedAt: null, outcome: null, faultParty: null, waitingOn: 'OURS', waitingSince: now, reminderCount: 0, lastReminderAt: null, escalationLevel: 0, escalatedAt: null, dueAt: new Date(now.getTime() + 4 * 3_600_000) },
+    });
+    await this.event(f.id, { kind: 'REOPENED', actorId: actor.id, actorName: actor.name, actorParty: 'OURS', body: `Reopened: ${reason} (was closed as "${f.outcome ?? 'resolved'}")`, at: now });
+    if (f.ownerId && f.ownerId !== actor.id) {
+      await this.alerts.send({ brandId: await this.brands.currentBrandId(), userId: f.ownerId, channel: 'APP', to: 'owner', kind: 'ISSUE_REOPENED', title: `Reopened: ${f.title}`, body: `${actor.name}: ${reason}`, link: `/issues/${f.id}`, dedupeKey: `reopen:${f.id}:${now.getTime()}`, now });
+    }
+    return this.detail(f.id, now);
+  }
+
   async raise(input: z.infer<typeof RaiseSchema>, actor: Actor, now = new Date()) {
     const brandId = await this.brands.currentBrandId();
     let shipmentId: string | null = null;
@@ -780,6 +847,7 @@ export class IssuesService {
         waitingSince: now,
         courierContactId: contact?.id ?? null,
         promiseAt: input.promiseAt ?? null,
+        amount: input.amount ?? null,
         dueAt: input.promiseAt ?? new Date(now.getTime() + 4 * HOUR),
         createdAt: now,
       },

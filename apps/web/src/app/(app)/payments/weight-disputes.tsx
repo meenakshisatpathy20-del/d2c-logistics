@@ -34,7 +34,7 @@ export function WeightDisputes({ canImport }: { canImport: boolean }) {
       <h2 className="text-[15px] font-semibold text-ink">Weight overcharges</h2>
       <p className="mt-1 max-w-2xl text-[13px] text-muted">
         Paste the courier&apos;s weight file. Every parcel billed above what we declared becomes a dispute with the box size and the vendor&apos;s photo of the packed
-        parcel on the scale, ready to send before the courier&apos;s window closes.
+        parcel on the scale, ready to send before the courier&apos;s window closes. Nothing is taken from the wallet until a person decides the dispute.
       </p>
       {data ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-3">

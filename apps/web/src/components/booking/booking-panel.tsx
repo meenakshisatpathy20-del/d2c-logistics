@@ -24,6 +24,9 @@ import { formatINR } from "@/lib/format";
 import { slotOptions } from "@/lib/pickup-slots";
 import { weightWarning } from "@/lib/weight-check";
 
+/** GST e-way bill limit (the API enforces the same). */
+const EWAY_LIMIT = 50_000;
+
 export function BookingPanel({
   open,
   onClose,
@@ -145,6 +148,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
   const [dims, setDims] = useState({ l: "", b: "", h: "" });
   const [payment, setPayment] = useState<"PREPAID" | "COD">("COD");
   const [orderValue, setOrderValue] = useState("");
+  const [ewayBill, setEwayBill] = useState("");
   // D2C Mall asks every COD customer for a small advance online; on by default.
   const [advancePaid, setAdvancePaid] = useState(true);
   const [quotes, setQuotes] = useState<RateQuote[] | null>(null);
@@ -179,6 +183,8 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
     weight: Number(weight) > 0 ? null : "Weight above 0",
     box: box.l > 0 && box.b > 0 && box.h > 0 ? null : "Length, breadth and height",
     value: value > 0 ? null : "Order value above 0",
+    // GST: ₹50,000 or more travels with an e-way bill.
+    eway: value < EWAY_LIMIT || /^\d{12}$/.test(ewayBill) ? null : "Orders of ₹50,000 or more need the 12-digit e-way bill",
   };
   const show = (k: keyof typeof problems) => (touched[k] ? problems[k] : null);
   const touch = (k: string) => setTouched((t) => ({ ...t, [k]: true }));
@@ -200,6 +206,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
             heightCm: Number(dims.h),
             paymentMode: payment,
             codAmount: collect,
+            warehouseCode: warehouse,
           },
           ctrl.signal,
         );
@@ -215,7 +222,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [origin, pincode, weight, dims, payment, collect, parcelReady]);
+  }, [origin, pincode, weight, dims, payment, collect, parcelReady, warehouse]);
 
   // Weight check: the usual weight of this product in our past orders.
   useEffect(() => {
@@ -268,6 +275,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
         lengthCm: box.l,
         breadthCm: box.b,
         heightCm: box.h,
+        ewayBill: ewayBill || undefined,
         // The recommended courier is not a hand pick: if its booking fails, the next one is used.
         courierCode: chosenQuote.recommended ? undefined : chosenQuote.courierCode,
         slot: chosenSlot.day === "auto" ? undefined : { day: chosenSlot.day, startHour: chosenSlot.start },
@@ -294,6 +302,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
     setWeight("");
     setDims({ l: "", b: "", h: "" });
     setOrderValue("");
+    setEwayBill("");
     setQuotes(null);
     setChosen(null);
     setTouched({});
@@ -456,6 +465,13 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                 className={inputClass}
               />
             </Field>
+            {value >= EWAY_LIMIT ? (
+              <div className="sm:col-span-2">
+                <Field label="E-way bill number" error={show("eway")} hint="GST rule: goods worth ₹50,000 or more travel with an e-way bill, or the parcel can be held on the highway.">
+                  <input value={ewayBill} onChange={(e) => setEwayBill(e.target.value.replace(/\D/g, "").slice(0, 12))} onBlur={() => touch("eway")} placeholder="12 digits" inputMode="numeric" className={inputClass} />
+                </Field>
+              </div>
+            ) : null}
             <div className="sm:col-span-2">
               <Field label="Box size (cm)" error={show("box")} hint="Courier charges the higher of actual weight and box size.">
                 <div className="grid grid-cols-3 gap-2">
@@ -560,7 +576,9 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                           {q === cheapest && !q.recommended ? <Badge tone="grey">Cheapest</Badge> : null}
                           {q.serviceable && q.etaDays === fastest && !q.recommended ? <Badge tone="blue">Fastest</Badge> : null}
                           {q.failingNow ? <Badge tone="red">Bookings failing</Badge> : null}
+                          {q.stuck ? <Badge tone="red">Missing pickups here</Badge> : null}
                         </span>
+                        {q.stuck ? <span className="block text-xs text-flag-red">{q.stuck}</span> : null}
                         <span className="text-xs text-muted">
                           {q.serviceable ? (
                             <>
@@ -579,6 +597,8 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                             </>
                           ) : q.switchedOff ? (
                             "Switched off by our team"
+                          ) : q.embargoed ? (
+                            q.embargoed
                           ) : (
                             "Doesn't deliver here"
                           )}
@@ -589,6 +609,11 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                   </li>
                 ))}
               </ul>
+              {chosenQuote?.liabilityCap && value > chosenQuote.liabilityCap ? (
+                <p className="mt-3 rounded-lg bg-brand-amber-soft px-3 py-2 text-[12.5px] text-ink">
+                  {chosenQuote.courierName} pays at most {formatINR(chosenQuote.liabilityCap)} if this parcel is lost or damaged. This order is {formatINR(value)}: insure parcels like this.
+                </p>
+              ) : null}
               <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-3 text-[13px] font-medium text-brand-blue hover:underline">
                 {showAll ? "Show top 3" : `Compare all ${quotes.length} couriers`}
               </button>

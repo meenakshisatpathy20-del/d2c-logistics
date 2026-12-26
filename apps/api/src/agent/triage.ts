@@ -102,7 +102,11 @@ export function read(body: string, now: Date): Reading {
   if (/\b(on hold|business .*hold|blocked|not booking|stop(ped)? booking|no new (pickups|bookings))\b/.test(t)) {
     return { kind: 'BLOCKED', type: 'BOOKING_BLOCKED', promiseAt: null, amount, refs };
   }
-  if (/\b(warehouse|shop|store|seller|vendor) (was |is )?(closed|shut)|\bclosed\b.*\b(warehouse|shop)|not ready|pickup attempted|attempted pickup|no one (was )?(there|available)|seller not available/.test(t)) {
+  // "DA is asking the seller to come to a far off location": the pickup is at our warehouse, not at their hub.
+  if (/\bfar[- ]?(off|away)\b|\bcome to (the |a |their )?(hub|branch|office|godown)\b|\b(drop|bring) (it|them|the (parcels?|boxes?|shipments?)) (at|to) (the |their |a )?(hub|branch|office|godown)\b|\bself[- ]?drop\b/.test(t)) {
+    return { kind: 'CLAIM', type: 'PICKUP_FAR_DROP', promiseAt: null, amount, refs };
+  }
+  if (/\b(warehouse|shop|store|seller|vendor) (was |is )?(closed|shut)|\bclosed\b.*\b(warehouse|shop)|not ready|pickup attempted|attempted pickup|no one (was )?(there|available)|seller not available|\b(warehouse|shop|godown|dukaan|shutter) (band|bandh)\b|\b(band|bandh) (tha|thi|hai|hain)\b|(maal|material|parcel|shipment)s? (ready|tayyar|taiyar) nahi|ready nahi|not packed|packed nahi/.test(t)) {
     return { kind: 'CLAIM', type: 'PICKUP_CLAIM', promiseAt, amount, refs };
   }
   const type = typeFor(t);
@@ -141,4 +145,23 @@ export function typeForStatus(status: string): string {
   if (status === 'NDR') return 'ADDRESS_CHANGE';
   if (status === 'DELIVERED') return 'NOT_RECEIVED';
   return 'DELAYED';
+}
+
+/**
+ * A reply to a numbered list, by item number: "1 - Ramesh 4 pm, 2 - delivered" or
+ * "1) kal tak\n2) done". Times like "4.30" are not item numbers. Empty when the message is not numbered.
+ */
+export function numberedParts(body: string, max: number): { n: number; text: string }[] {
+  const marks = [...body.matchAll(/(?:^|[\s,;])(?:#|no\.?\s*)?(\d{1,2})\s*[.)\-–:]\s*(?=[^\d\s.)\-–:])/gi)];
+  const parts: { n: number; text: string }[] = [];
+  for (let i = 0; i < marks.length; i++) {
+    const n = Number(marks[i][1]);
+    const start = marks[i].index! + marks[i][0].length;
+    const end = i + 1 < marks.length ? marks[i + 1].index! : body.length;
+    const text = body.slice(start, end).replace(/^[\s,;]+|[\s,;]+$/g, '');
+    if (n < 1 || n > max || !text || parts.some((p) => p.n === n)) return [];
+    parts.push({ n, text });
+  }
+  // "1" alone could be anything; a numbered answer starts at the start of the message.
+  return parts.length && /^\s*(?:#|no\.?\s*)?\d{1,2}\s*[.)\-–:]/i.test(body) ? parts : [];
 }

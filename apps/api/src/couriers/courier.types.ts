@@ -45,11 +45,28 @@ export interface RateQuote {
   effectiveCost?: number;
   /** Set by the comparison: the cheapest reliable courier for this parcel. */
   recommended: boolean;
+  /** Attempts customers in this area told us never happened (last 90 days). */
+  fakeAttempts?: number;
   /** Our team switched this courier off (account on hold, too many misses). */
   switchedOff?: boolean;
   /** Its last booking failed in the past 30 minutes (e.g. authentication): not recommended. */
   failingNow?: boolean;
+  /** The courier has stopped serving this pin code for now (embargo): not bookable, with why. */
+  embargoed?: string;
+  /** It missed pickups at this warehouse lately: shown, but not recommended, with why. */
+  stuck?: string;
+  /** SLAB = priced from the courier's rate card; FORMULA = the per-500 g rate (no card, or heavier than it covers). */
+  rateSource?: 'SLAB' | 'FORMULA';
+  /** The most the courier pays on a lost or damaged parcel without insurance (₹). */
+  liabilityCap?: number;
+  /** The slab used, e.g. "up to 1 kg". */
+  slab?: string;
+  /** The rate card has no slab for this weight: say so, so someone adds it before the courier bills its own price. */
+  slabMissing?: string;
 }
+
+/** What the database knows about this lane right now: embargoes and couriers stuck at the warehouse. */
+export type LaneBlocks = { embargoed: Record<string, string>; stuck: Record<string, string> };
 
 /** Who receives the parcel (forward) or gives it back (return). A live courier needs it; the demo does not. */
 export interface Consignee {
@@ -69,6 +86,8 @@ export interface BookingRequest extends RateRequest {
   pickupLocation?: string;
   orderValue?: number;
   productName?: string;
+  /** GST e-way bill for parcels worth ₹50,000 or more. */
+  ewayBill?: string;
 }
 
 export const BookingRequestSchema = RateRequestSchema.extend({
@@ -113,6 +132,14 @@ export interface CourierAdapter {
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
   cancel(awb: string): Promise<{ cancelled: boolean }>;
+  /** Tests the courier's login with a harmless call (the morning connection check). */
+  ping?(): Promise<{ ok: boolean; note: string }>;
+  /** The customer changed the phone or address after booking: change it on the courier's booking. */
+  updateConsignee?(awb: string, c: { phone?: string; address?: string }): Promise<{ updated: boolean }>;
+  /** We want the parcel back: ask the courier to stop delivery and return it (RTO). */
+  requestRto?(awb: string): Promise<{ requested: boolean }>;
+  /** The customer paid online: change the booking to prepaid so the executive collects no cash. */
+  toPrepaid?(awb: string): Promise<{ updated: boolean }>;
   /** Return pickup: the courier collects from the customer (consignee) and brings it to our warehouse. */
   bookReturn(req: BookingRequest, now?: Date): Promise<BookingResult>;
   /** Tells the courier to send an executive to the warehouse (live couriers only). */

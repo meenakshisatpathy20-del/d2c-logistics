@@ -1,5 +1,7 @@
 "use client";
 
+import { SHIPPER_ROLES, useShell } from "@/components/shell/app-shell";
+
 import { useState } from "react";
 import { Badge, Button, Card, inputClass } from "@/components/ui/primitives";
 import { checkInRto, getRto, type RtoRow } from "@/lib/api";
@@ -16,7 +18,7 @@ const SAID: Record<string, string> = { OK: "Back in stock", DAMAGED: "Damaged: c
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "");
 
 /** Parcels returned to us (RTO): a person checks each one in; the courier's scan alone does not put stock back. */
-export function RtoCheckIn() {
+function RtoCheckInCard() {
   const { data, refresh } = useLive(getRto, 60_000);
   if (!data) return <Card className="mt-6 h-32 animate-pulse" />;
   return (
@@ -55,6 +57,8 @@ export function RtoCheckIn() {
 function Row({ r, onDone }: { r: RtoRow; onDone: () => void }) {
   const [pick, setPick] = useState<(typeof FOUND)[number][0] | null>(null);
   const [note, setNote] = useState("");
+  const [grams, setGrams] = useState("");
+  const [short, setShort] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function save() {
@@ -62,8 +66,11 @@ function Row({ r, onDone }: { r: RtoRow; onDone: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await checkInRto(r.id, pick, note);
-      onDone();
+      const res = await checkInRto(r.id, pick, note, grams ? Math.round(Number(grams) * 1000) : undefined);
+      if (res.short) {
+        setShort(true);
+        setTimeout(onDone, 2500);
+      } else onDone();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -87,13 +94,22 @@ function Row({ r, onDone }: { r: RtoRow; onDone: () => void }) {
       </div>
       {pick ? (
         <div className="mt-2 flex flex-wrap gap-2">
+          <input value={grams} onChange={(e) => setGrams(e.target.value.replace(/[^\d.]/g, ""))} placeholder="Weight on our scale (kg)" inputMode="decimal" className={`${inputClass} w-48`} aria-label="Weight on our scale" />
           {pick !== "OK" ? <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was wrong (keep the box and a photo)" className={`${inputClass} min-w-64 flex-1`} /> : null}
           <Button size="sm" disabled={busy || (pick !== "OK" && note.trim().length < 3)} onClick={() => void save()}>
             {busy ? "Saving…" : "Check in"}
           </Button>
         </div>
       ) : null}
+      {short ? <p className="mt-2 rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">Far lighter than it left: a claim against the courier is open in Issues.</p> : null}
       {error ? <p className="mt-2 rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
     </li>
   );
+}
+
+/** Only for the roles that may use it; others do not see an empty card. */
+export function RtoCheckIn() {
+  const { me } = useShell();
+  if (!me || !SHIPPER_ROLES.includes(me.role)) return null;
+  return <RtoCheckInCard />;
 }

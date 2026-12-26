@@ -1,6 +1,9 @@
+import { callsBefore } from '../calls/calls.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { AlertsService } from '../alerts/alerts.service.js';
-import { type CustomerStep, sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { type CustomerStep, langOf, sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { EMBARGO_DAYS, EMBARGO_REMARK } from '../couriers/lane-guard.js';
+import { createToken } from '../auth/session.js';
 import { BrandService } from '../common/brand.service.js';
 import { settleAdvance } from '../common/cod-advance.js';
 import { CouriersService } from '../couriers/couriers.service.js';
@@ -146,6 +149,17 @@ export class TrackingService {
       });
       status = fresh.at(-1)!.status as Status;
       lastScanAt = fresh.at(-1)!.occurredAt;
+      // "Non-serviceable", "embargo" in the courier's own scan: learned for every brand, so the next parcel there books another courier.
+      const embargo = fresh.find((e) => e.remark && EMBARGO_REMARK.test(e.remark));
+      if (embargo) {
+        const until = new Date(embargo.occurredAt.getTime() + EMBARGO_DAYS * 24 * 3_600_000);
+        const reason = `${s.courier.name} scan on AWB ${s.awb}: "${embargo.remark!.slice(0, 120)}"`;
+        await this.prisma.courierEmbargo.upsert({
+          where: { courierCode_pincode: { courierCode: s.courierCode, pincode: s.order.pincode } },
+          update: { until, reason, source: 'SCAN' },
+          create: { courierCode: s.courierCode, pincode: s.order.pincode, until, reason, source: 'SCAN', createdAt: now },
+        });
+      }
       // Truth check: scans that contradict each other hold the order until someone has proof.
       conflict = statusConflict([...s.events, ...fresh], { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
       await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
@@ -171,6 +185,9 @@ export class TrackingService {
         await sendCustomerUpdate(this.alerts, {
           brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
           courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
+          lang: langOf(s.order),
+          attemptAt: step === 'NDR' ? lastScanAt : undefined,
+          path: step === 'NDR' ? `/track/attempt?t=${encodeURIComponent(createToken('attempt-check', { shipmentId: s.id, at: lastScanAt.toISOString() }, 72 * 60, now))}` : undefined,
         });
       }
       // A new scan clears a "no scan" flag.
@@ -178,11 +195,14 @@ export class TrackingService {
     }
 
     if (status === 'NDR') {
+      const calls = await callsBefore(this.prisma, s.id, brandId, lastScanAt);
       await this.raise(brandId, s.id, 'NDR', 'WARNING', 'SUPPORT', {
         title: 'Delivery failed',
-        message: `${s.courier.name} · ${fresh.at(-1)?.remark ?? 'customer not available'} · ${s.order.city}`,
+        message: `${s.courier.name} · ${fresh.at(-1)?.remark ?? 'customer not available'} · ${s.order.city}${calls ? ` · Call log: ${calls.text}` : ''}`,
         action: 'Confirm reattempt',
         dueAt: new Date(lastScanAt.getTime() + 24 * HOUR),
+        // The customer has the one-tap "did anyone come?" question: their turn first (12 h at most, then ours).
+        waitingOn: 'CUSTOMER',
         now,
       });
     } else {
@@ -196,6 +216,28 @@ export class TrackingService {
         dueAt: new Date(now.getTime() + 4 * HOUR),
         now,
       });
+    }
+    // A return we asked for: a return scan closes it; a delivery instead is a claim, never a quiet close.
+    if (fresh.length) {
+      const asked = await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'RTO_REQUESTED', resolvedAt: null } });
+      if (asked && status.startsWith('RTO')) {
+        await this.resolve(s.id, ['RTO_REQUESTED'], now, 'Courier started the return');
+      } else if (asked && status === 'DELIVERED') {
+        await this.resolve(s.id, ['RTO_REQUESTED'], now, 'Delivered instead of returned');
+        const value = Number(s.order.orderValue);
+        const cod = s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0;
+        const claim = await this.prisma.redFlag.create({
+          data: {
+            brandId, orderId: s.orderId, shipmentId: s.id, courierCode: s.courierCode, type: 'DELIVERED_AFTER_RTO', severity: 'CRITICAL',
+            title: `${s.awb}: delivered after we asked for it back`,
+            message: `We asked ${s.courier.name} on ${asked.createdAt.toLocaleDateString('en-IN')} to return AWB ${s.awb}, but it was delivered. ${cod > 0 ? `Remit the ₹${cod.toLocaleString('en-IN')} cash if it was collected, or pay` : 'Pay'} the order value ₹${value.toLocaleString('en-IN')} as a claim, with the delivery proof.`,
+            action: 'Claim the order value (or the COD) from the courier, with our return request as proof',
+            ownerId: (await this.brands.ownerFor('FINANCE'))?.id,
+            waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 48 * HOUR), createdAt: now,
+          },
+        });
+        await this.prisma.issueEvent.create({ data: { flagId: claim.id, kind: 'ASK', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: claim.message, createdAt: now } });
+      }
     }
     if (status === 'RTO_DELIVERED' || status === 'DELIVERED') {
       await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, conflict ? 'Held: the courier scans contradict each other' : status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');
@@ -238,7 +280,7 @@ export class TrackingService {
     type: string,
     severity: 'WARNING' | 'CRITICAL',
     role: 'OPS' | 'SUPPORT',
-    f: { title: string; message: string; action: string; dueAt: Date; now: Date },
+    f: { title: string; message: string; action: string; dueAt: Date; now: Date; waitingOn?: 'CUSTOMER' },
   ) {
     // "Not at hub" and "no scan" are one problem (the parcel went quiet): one issue per parcel, not two.
     const silentTypes = ['NO_SCAN_48H', 'NOT_AT_HUB'];
@@ -258,7 +300,7 @@ export class TrackingService {
       return;
     }
     const owner = await this.brands.ownerFor(role);
-    const data = { title: f.title, message: f.message, action: f.action, dueAt: f.dueAt, ownerId: owner?.id };
+    const data = { title: f.title, message: f.message, action: f.action, dueAt: f.dueAt, ownerId: owner?.id, ...(f.waitingOn ? { waitingOn: f.waitingOn, waitingSince: null } : {}) };
     // One flag per problem per shipment: a problem that comes back reopens its flag.
     const earlier = await this.prisma.redFlag.findFirst({ where: { type, shipmentId } });
     // Someone closed this problem by hand: it stays closed for the same status.

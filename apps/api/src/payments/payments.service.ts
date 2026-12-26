@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
+import { CouriersService } from '../couriers/couriers.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { OrdersService } from '../shipments/orders.service.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
-import { guardOn, type GuardResult, inr, isOurs, normalisePayee, parseStatement, type StatementRow } from './payment-guard.js';
+import { guardOn, type GuardResult, inr, verdict, isOurs, normalisePayee, parseStatement, type StatementRow } from './payment-guard.js';
 import { PaymentLedgerService } from './payment-ledger.service.js';
 import { readProof } from './proof-reader.js';
 
@@ -53,6 +54,7 @@ export class PaymentsService {
     private readonly ledger: PaymentLedgerService,
     private readonly shipments: ShipmentsService,
     private readonly orders: OrdersService,
+    private readonly couriers: CouriersService,
   ) {}
 
   // ---------- Money in and out ----------
@@ -219,6 +221,10 @@ export class PaymentsService {
     });
     if (!o) return { orderNumber, status: 'NO_ORDER', did: 'Kept in the ledger; it is checked when the order arrives', reason: '' };
     if (o.status === 'CANCELLED') return { orderNumber, status: 'NO_ORDER', did: 'Order is cancelled; nothing to do', reason: '' };
+    if (o.paymentMode === 'COD') {
+      const switched = await this.paidOnlineInstead(brandId, o, now);
+      if (switched) return switched;
+    }
     const r = await this.ledger.check(brandId, orderNumber, { paymentMode: o.paymentMode, orderValue: Number(o.orderValue), codAdvance: Number(o.codAdvance) });
     const was = o.paymentStatus;
     await this.ledger.stamp(o.id, r, now);
@@ -229,7 +235,7 @@ export class PaymentsService {
       const closed = await this.ledger.settle(brandId, o.id, r, now);
       if (!s && o.status === 'NEW' && guardOn() && (was === 'PENDING' || was === 'MISMATCH' || was === 'REFUNDED')) {
         // Still waiting for the customer to confirm the address: the money alone does not ship it.
-        const waiting = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE'] }, resolvedAt: null } });
+        const waiting = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: ['ADDRESS_UNCLEAR', 'ORDER_INCOMPLETE', 'COD_CONFIRM'] }, resolvedAt: null } });
         if (waiting) return { orderNumber, status: r.status, did: 'Paid; books once the customer confirms the address', reason: r.reason };
         // It was held only for the money: book it now, nobody has to remember.
         try {
@@ -263,6 +269,90 @@ export class PaymentsService {
     const id = await this.ledger.hold(brandId, o, r, now, { shipped: true });
     await this.ledger.tellTeam(brandId, `Urgent: #${o.orderNumber} is with ${s.courier.name} (${s.awb}) but ${r.reason} Ask for a return or collect the money.`, [{ label: `#${o.orderNumber} · ${s.courier.name}`, sub: s.awb, tone: 'red', href: `/issues/${id}` }], now);
     return { orderNumber, status: r.status, did: 'Shipped already: urgent issue raised', reason: r.reason };
+  }
+
+  // ---------- Cash on delivery paid online instead ----------
+
+  /**
+   * A COD order whose full value is now in our account online (the customer chose
+   * "pay online instead of cash", or paid a link): it becomes prepaid everywhere.
+   * The order and label say prepaid, the courier's booking is changed by API where
+   * the courier has one, and otherwise the courier is told in its group not to
+   * collect cash. Already delivered with cash, or coming back: finance decides the
+   * refund. Nothing is refunded by itself.
+   */
+  private async paidOnlineInstead(
+    brandId: string,
+    o: { id: string; orderNumber: string; orderValue: unknown; codAmount: unknown; codAdvance: unknown; shipments: { id: string; awb: string; status: string; courierCode: string; pickupId: string | null; courier: { name: string } }[] },
+    now: Date,
+  ): Promise<Outcome | null> {
+    const [payments, payees] = await Promise.all([this.prisma.payment.findMany({ where: { brandId, orderNumber: o.orderNumber } }), this.ledger.payees(brandId)]);
+    const full = verdict(
+      { paymentMode: 'PREPAID', orderValue: Number(o.orderValue), codAdvance: Number(o.codAdvance) },
+      payments.map((p) => ({ reference: p.reference, amount: Number(p.amount), refundedAmount: Number(p.refundedAmount), status: p.status, payee: p.payee })),
+      payees,
+    );
+    if (full.status !== 'VERIFIED') return null;
+    const cash = Number(o.codAmount);
+    const s = o.shipments[0];
+    const owner = async (role: 'FINANCE' | 'OPS') => (await this.brands.ownerFor(role))?.id;
+    const href = `/orders/${o.id}`;
+
+    // The customer has already paid the courier in cash, or the parcel is coming back: a person decides the refund.
+    if (s && ['DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED'].includes(s.status)) {
+      const open = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: 'PAID_TWICE', resolvedAt: null } });
+      if (!open) {
+        const delivered = s.status === 'DELIVERED';
+        await this.prisma.redFlag.create({
+          data: {
+            brandId, orderId: o.id, shipmentId: s.id, courierCode: s.courierCode, type: 'PAID_TWICE', severity: 'CRITICAL',
+            title: `#${o.orderNumber}: paid online${delivered ? ' and in cash' : ', parcel coming back'}`,
+            message: `${full.reason} ${delivered ? `The parcel was also delivered as cash on delivery (${inr(cash)} collected by ${s.courier.name}).` : `The parcel (${s.awb}) is returning to us.`}`,
+            action: delivered ? 'Check the courier remitted the cash, then refund the customer one payment' : 'Deliver again or refund the online payment',
+            ownerId: await owner('FINANCE'), waitingOn: 'OURS', waitingSince: now, dueAt: new Date(now.getTime() + 24 * 3600_000), createdAt: now,
+          },
+        });
+        await this.ledger.tellTeam(brandId, `#${o.orderNumber} was paid online (${full.reference}) after it was ${delivered ? 'delivered as COD' : 'sent back'}. Finance must decide the refund; nothing was refunded by itself.`, [{ label: `#${o.orderNumber}`, sub: 'Paid twice', tone: 'red', href }], now);
+      }
+      return { orderNumber: o.orderNumber, status: full.status, did: 'Paid online after delivery or return: finance decides the refund', reason: full.reason };
+    }
+
+    // Prepaid everywhere: the order, so the label, tracking page and COD expected from the courier all follow.
+    await this.prisma.order.update({ where: { id: o.id }, data: { paymentMode: 'PREPAID', codAmount: 0, paymentStatus: 'VERIFIED', paymentNote: `Paid online ${inr(full.received)} (${full.reference}) instead of ${inr(cash)} cash on delivery.`, paymentCheckedAt: now } });
+    let told = false;
+    let byApi = false;
+    if (s) {
+      try {
+        byApi = (await this.couriers.get(s.courierCode).toPrepaid?.(s.awb))?.updated ?? false;
+      } catch (e) {
+        this.log.warn(`Prepaid change for ${s.awb}: ${(e as Error).message}`);
+      }
+      if (!byApi) {
+        // No API for it: the courier hears in its group (the autopilot asks and chases) until it confirms.
+        const ask = await this.prisma.redFlag.create({
+          data: {
+            brandId, orderId: o.id, shipmentId: s.id, courierCode: s.courierCode, type: 'COD_TO_PREPAID', severity: 'CRITICAL',
+            title: `${s.awb}: now prepaid, do not collect ${inr(cash)}`,
+            message: `The customer paid ${inr(full.received)} online (${full.reference}). AWB ${s.awb} is now prepaid: the executive must not collect cash. Please update the booking and confirm.`,
+            action: 'Courier confirms the booking shows prepaid',
+            ownerId: await owner('OPS'), waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 4 * 3600_000), createdAt: now,
+          },
+        });
+        await this.prisma.issueEvent.create({ data: { flagId: ask.id, kind: 'ASK', actorName: 'Payment guard', actorParty: 'SYSTEM', body: ask.message, createdAt: now } });
+        told = true;
+      }
+    }
+    // The customer's "pay online" request is answered.
+    const asked = await this.prisma.redFlag.findMany({ where: { brandId, orderId: o.id, type: { in: ['PAY_ONLINE', 'COD_CONFIRM'] }, resolvedAt: null } });
+    for (const f of asked) {
+      await this.prisma.redFlag.update({ where: { id: f.id }, data: { resolvedAt: now, outcome: 'Paid online: no cash to pay on delivery', waitingOn: null, faultParty: 'NONE' } });
+      await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'RESOLVED', actorName: 'Payment guard', actorParty: 'SYSTEM', body: `${inr(full.received)} received online (${full.reference}). The order is now prepaid.`, createdAt: now } });
+    }
+    await this.prisma.auditLog.create({ data: { brandId, action: 'COD_TO_PREPAID', entityType: 'Order', entityId: o.id, before: { paymentMode: 'COD', codAmount: cash }, after: { paymentMode: 'PREPAID', reference: full.reference, courierUpdated: byApi }, createdAt: now } });
+    const reprint = s && PRE_PICKUP.includes(s.status) ? ' Reprint the label before pickup: it now says prepaid.' : '';
+    const courierLine = !s ? '' : byApi ? ` ${s.courier.name}'s booking was changed to prepaid.` : ` ${s.courier.name} has been asked in its group not to collect cash.`;
+    await this.ledger.tellTeam(brandId, `#${o.orderNumber} was paid online (${full.reference}), so it is now prepaid: no cash on delivery.${courierLine}${reprint}`, [{ label: `#${o.orderNumber}`, sub: s ? s.awb : 'Not booked yet', tone: 'green', href }], now);
+    return { orderNumber: o.orderNumber, status: full.status, did: `Switched to prepaid${s ? (byApi ? ', courier booking updated' : told ? ', courier told in its group' : '') : ''}`, reason: full.reason };
   }
 
   /** The order as it was saved when it was held, in the booking form's shape. */
