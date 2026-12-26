@@ -60,6 +60,15 @@ function checkHours(h: WorkingHours) {
  * Team, warehouses and vendor contacts, kept by our own admins. A warehouse's
  * contact mobile is also that vendor's sign-in for the vendor phone view.
  */
+/** A brand needs this many closed cases in 30 days before its speed is compared. */
+const MIN_CASES = 5;
+const median = (xs: number[]) => {
+  if (!xs.length) return null;
+  const v = [...xs].sort((a, b) => a - b);
+  const mid = v.length >> 1;
+  return Math.round((v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2) * 10) / 10;
+};
+
 @Injectable()
 export class SettingsService {
   constructor(
@@ -94,7 +103,8 @@ export class SettingsService {
     await this.platformAdmin(actor);
     const since = new Date(Date.now() - 30 * 24 * 3600_000);
     const brands = await this.prisma.brand.findMany({ orderBy: { createdAt: 'asc' }, include: { _count: { select: { users: true, warehouses: true } } } });
-    return Promise.all(
+    const now = new Date();
+    const rows = await Promise.all(
       brands.map(async (b) => ({
         id: b.id,
         name: b.name,
@@ -103,8 +113,26 @@ export class SettingsService {
         warehouses: b._count.warehouses,
         shipments30d: await this.prisma.shipment.count({ where: { brandId: b.id, createdAt: { gte: since } } }),
         openIssues: await this.prisma.redFlag.count({ where: { brandId: b.id, resolvedAt: null } }),
+        service: await this.serviceOf(b.id, since, now),
       })),
     );
+    // Same service for every brand: a brand whose cases take much longer than the platform's is called out.
+    // Compared with every case on the platform, so a few slow brands cannot hide each other.
+    const platform = median(rows.flatMap((r) => r.service.hours));
+    return rows.map(({ service: { hours: _hours, ...svc }, ...r }) => {
+      const behind = platform !== null && svc.closed >= MIN_CASES && svc.medianHours! > Math.max(platform * 1.5, platform + 2);
+      return { ...r, service: { ...svc, platformMedianHours: platform, behind, note: behind ? `Cases take ${svc.medianHours} h to close here, against ${platform} h across the platform` : null } };
+    });
+  }
+
+  /** How one brand's cases were served in the last 30 days: time to close, closed on time, overdue now. */
+  private async serviceOf(brandId: string, since: Date, now: Date) {
+    const closed = await this.prisma.redFlag.findMany({ where: { brandId, resolvedAt: { gte: since } }, select: { createdAt: true, resolvedAt: true, dueAt: true } });
+    const hours = closed.map((f) => (f.resolvedAt!.getTime() - f.createdAt.getTime()) / 3_600_000);
+    const onTime = closed.filter((f) => !f.dueAt || f.resolvedAt! <= f.dueAt).length;
+    const overdue = await this.prisma.redFlag.count({ where: { brandId, resolvedAt: null, dueAt: { lt: now } } });
+    const m = median(hours);
+    return { hours, closed: closed.length, medianHours: m, onTimePct: closed.length ? Math.round((onTime / closed.length) * 100) : null, overdue };
   }
 
   async addMember(actorId: string, input: z.infer<typeof NewMemberSchema>) {

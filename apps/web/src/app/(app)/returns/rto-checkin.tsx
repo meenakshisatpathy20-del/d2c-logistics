@@ -1,5 +1,7 @@
 "use client";
 
+import { SHIPPER_ROLES, useShell } from "@/components/shell/app-shell";
+
 import { useState } from "react";
 import { Badge, Button, Card, inputClass } from "@/components/ui/primitives";
 import { checkInRto, getRto, type RtoRow } from "@/lib/api";
@@ -16,7 +18,7 @@ const SAID: Record<string, string> = { OK: "Back in stock", DAMAGED: "Damaged: c
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "");
 
 /** Parcels returned to us (RTO): a person checks each one in; the courier's scan alone does not put stock back. */
-export function RtoCheckIn() {
+function RtoCheckInCard() {
   const { data, refresh } = useLive(getRto, 60_000);
   if (!data) return <Card className="mt-6 h-32 animate-pulse" />;
   return (
@@ -103,4 +105,11 @@ function Row({ r, onDone }: { r: RtoRow; onDone: () => void }) {
       {error ? <p className="mt-2 rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{error}</p> : null}
     </li>
   );
+}
+
+/** Only for the roles that may use it; others do not see an empty card. */
+export function RtoCheckIn() {
+  const { me } = useShell();
+  if (!me || !SHIPPER_ROLES.includes(me.role)) return null;
+  return <RtoCheckInCard />;
 }

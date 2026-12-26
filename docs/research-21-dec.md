@@ -268,7 +268,8 @@ Each item lists the problem, the evidence, what we build, and who gains. Letters
 | 22 Dec | A phone/address to courier · B RTO tracked · C fake-attempt proof · D 36-hour timer · E COD confirmation · T Hindi customer messages, map pin and DIGIPIN |
 | 23 Dec | F number masking (demo) · G stuck-lane switch · H "ready since" · I embargo fallback · J slab rate cards · K one-step courier change · S wallet never blocks |
 | 24 Dec (done) | L claim deadlines and credit notes · M e-way bill guard · N invoice check · O no deduction before a decision · P connection check and email fallback · Q return weight check, heavy pickup rebooked · W cases close only with an outcome |
-| 25 Dec | X same service per brand · full walkthrough of every role in the real app · fixes · Azure restart · final demo |
+| 25 Dec (done) | X same service per brand · full walkthrough of every role in the real app · fixes · Azure restart · final demo |
+| 26 Dec onwards | Tight end-to-end fixing until a version we can publish: fix the remaining gaps; place a demo order and ship it through every step (store order → payment check → booking → label → pickup → tracking → delivery / NDR / RTO → COD and courier money → returns); check each step against the courier WhatsApp chat we shared, so every problem in it is caught by the platform; fix what fails and repeat until a full run is clean |
 
 Each day is tested end to end, pushed, and written up in the README.
 

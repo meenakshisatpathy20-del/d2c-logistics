@@ -20,7 +20,7 @@ const priceFor = (slabs: { upToGrams: number; price: number }[], g: number) => s
  * smallest slab a parcel fits; a weight the card does not cover is shown red,
  * so finance completes the card before the courier bills its own price.
  */
-export function RateCards() {
+function RateCardsCard() {
   const { me } = useShell();
   const canEdit = me?.role === "ADMIN" || me?.role === "FINANCE";
   const [cards, setCards] = useState<RateCard[] | null>(null);
@@ -146,4 +146,11 @@ export function RateCards() {
       ) : null}
     </Card>
   );
+}
+
+/** Only for the roles that may use it; others do not see an empty card. */
+export function RateCards() {
+  const { me } = useShell();
+  if (!me || !["ADMIN", "OPS", "FINANCE"].includes(me.role)) return null;
+  return <RateCardsCard />;
 }

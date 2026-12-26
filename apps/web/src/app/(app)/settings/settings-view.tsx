@@ -891,7 +891,7 @@ function BrandsCard() {
       <div className="space-y-3 px-5 py-4 text-[13px]">
         <p className="text-muted">
           Each brand books on our courier contracts and sees only its own orders, parcels, money and issues. A brand prepays a wallet; every parcel takes courier freight plus our fee
-          from it, a cancelled booking puts it back, and booking stops when the balance runs out. COD the couriers pay us is owed to the brand until we pay it out.
+          from it, a cancelled booking puts it back, and booking stops when the balance runs out. COD the couriers pay us is owed to the brand until we pay it out. Every brand gets the same timers, reminders and escalations; a brand whose cases close much slower than the rest is marked in red.
         </p>
         {adding ? (
           <div className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
@@ -920,6 +920,14 @@ function BrandsCard() {
                   {b.shipments30d} parcels in 30 days · {b.warehouses} warehouse{b.warehouses === 1 ? "" : "s"} · {b.openIssues} open issue{b.openIssues === 1 ? "" : "s"}
                 </span>
               </div>
+              {b.service ? (
+                <p className={clsx("mt-0.5 text-xs", b.service.behind ? "font-medium text-flag-red" : "text-muted")}>
+                  {b.service.closed
+                    ? `Service: ${b.service.closed} cases closed · half within ${b.service.medianHours} h · ${b.service.onTimePct}% on time · ${b.service.overdue} overdue now`
+                    : `Service: no cases closed in 30 days · ${b.service.overdue} overdue now`}
+                  {b.service.note ? ` · ${b.service.note}` : ""}
+                </p>
+              ) : null}
               {billed[b.id] ? <BrandMoney b={billed[b.id]} onDone={load} /> : null}
             </li>
           ))}

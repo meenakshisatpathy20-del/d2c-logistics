@@ -12,6 +12,14 @@ import { WalletCard } from "./wallet-card";
 import { useShell } from "@/components/shell/app-shell";
 
 export function PaymentsView() {
+  const { me } = useShell();
+  if (me && !["ADMIN", "FINANCE", "OPS"].includes(me.role)) {
+    return <Card className="p-8 text-center text-[14px] text-muted">Money is for admin, finance and ops. Ask your admin if you need it.</Card>;
+  }
+  return <PaymentsBody />;
+}
+
+function PaymentsBody() {
   const { data } = useLive(getPayments, 60_000);
   const { me } = useShell();
   if (!data) return <Card className="h-48 animate-pulse" />;

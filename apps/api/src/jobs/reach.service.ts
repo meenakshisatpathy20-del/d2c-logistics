@@ -114,7 +114,7 @@ export class ReachController {
     private readonly prisma: PrismaService,
   ) {}
 
-  @Roles('ADMIN', 'OPS', 'SUPPORT')
+  @Roles('ADMIN', 'OPS', 'SUPPORT', 'FINANCE')
   @Get()
   async status() {
     const rows = await this.prisma.courier.findMany({ orderBy: { code: 'asc' } });

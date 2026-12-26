@@ -12,6 +12,7 @@ import { useLive } from "@/lib/use-live";
 const loadCounts = () => getOrders({ size: 5 });
 
 export function ReportsView() {
+  const { me } = useShell();
   const { data: today } = useLive(getToday, 60_000);
   const { data: orders } = useLive(loadCounts, 60_000);
   const c = orders?.counts;
@@ -19,7 +20,7 @@ export function ReportsView() {
   const rtoPct = c && finished ? Math.round((c.RTO / finished) * 100) : 0;
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <SavingsCard />
+      {me && ["ADMIN", "FINANCE", "OPS"].includes(me.role) ? <SavingsCard /> : null}
       <DailySummaryCard />
       <ScorecardsCard />
       <DelayCostCard />

@@ -956,7 +956,8 @@ export const importWeightFile = (csv: string) => request<WeightImport>("/api/wei
 export const getWeightSummary = () => request<{ days: number; overcharged: number; recovered: number; open: number; openAmount: number }>("/api/weight/summary");
 
 /** The platform: brands that ship with us (platform team only). */
-export type PlatformBrand = { id: string; name: string; slug: string; team: number; warehouses: number; shipments30d: number; openIssues: number };
+export type BrandService = { closed: number; medianHours: number | null; onTimePct: number | null; overdue: number; platformMedianHours: number | null; behind: boolean; note: string | null };
+export type PlatformBrand = { id: string; name: string; slug: string; team: number; warehouses: number; shipments30d: number; openIssues: number; service?: BrandService };
 export const getBrands = () => request<PlatformBrand[]>("/api/settings/brands");
 export const addBrand = (b: { name: string; slug: string; adminName: string; adminEmail: string; adminPhone: string; adminPassword: string; platformFee?: number }) =>
   request<{ name: string; slug: string; orderHook: { header: string; tokenSetting: string } }>("/api/settings/brands", { method: "POST", body: JSON.stringify(b) });
