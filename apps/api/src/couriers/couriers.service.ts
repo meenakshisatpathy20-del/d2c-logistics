@@ -23,10 +23,18 @@ export class BookingError extends Error {
     readonly courierCode: string,
     readonly courierName: string,
     readonly reason: string,
+    /** No answer (timeout, dropped connection): the courier may have booked it. */
+    readonly unknown = false,
   ) {
     super(`${courierName}: ${reason}`);
   }
 }
+
+/** A failure where we cannot know whether the courier acted: a timeout or a dropped connection. */
+export const noAnswer = (e: unknown) => {
+  const err = e as { name?: string; message?: string; cause?: { code?: string } };
+  return err?.name === 'TimeoutError' || err?.name === 'AbortError' || /fetch failed|timed? ?out|ECONNRESET|socket hang up/i.test(err?.message ?? '') || ['ECONNRESET', 'UND_ERR_SOCKET', 'ETIMEDOUT'].includes(err?.cause?.code ?? '');
+};
 
 @Injectable()
 export class CouriersService implements OnModuleInit {
@@ -126,7 +134,7 @@ export class CouriersService implements OnModuleInit {
           data: { lastFailedAt: now, lastError: message.slice(0, 300), failures24h: recent ? { increment: 1 } : 1 },
         });
       }
-      throw new BookingError(code, adapter.name, message);
+      throw new BookingError(code, adapter.name, message, noAnswer(e));
     }
   }
 

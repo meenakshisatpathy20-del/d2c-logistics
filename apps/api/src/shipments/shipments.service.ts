@@ -41,6 +41,26 @@ export class ShipmentsService {
     const repeat = await this.prisma.shipment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
     if (repeat) return this.summary(repeat.id);
 
+    // One booking at a time per order: two clicks, two tabs or two people never book it twice.
+    // A lock left by a crash expires after 2 minutes.
+    const lockAt = new Date();
+    const got = await this.prisma.bookingLock.createMany({ data: [{ brandId, orderNumber: input.orderNumber, createdAt: lockAt }], skipDuplicates: true });
+    if (!got.count) {
+      const taken = await this.prisma.bookingLock.updateMany({ where: { brandId, orderNumber: input.orderNumber, createdAt: { lt: new Date(lockAt.getTime() - 120_000) } }, data: { createdAt: lockAt } });
+      if (!taken.count) throw new ConflictException(`Order #${input.orderNumber} is being booked right now. Wait a moment and refresh.`);
+    }
+    try {
+      return await this.bookLocked(brandId, input, now);
+    } finally {
+      await this.prisma.bookingLock.deleteMany({ where: { brandId, orderNumber: input.orderNumber, createdAt: lockAt } });
+    }
+  }
+
+  private async bookLocked(brandId: string, input: BookOrder, now: Date) {
+    // Booked by an earlier click while this one waited.
+    const repeat = await this.prisma.shipment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+    if (repeat) return this.summary(repeat.id);
+
     const existing = await this.prisma.order.findUnique({
       where: { brandId_orderNumber: { brandId, orderNumber: input.orderNumber } },
       include: { shipments: { where: { status: { not: 'CANCELLED' } } } },
@@ -207,6 +227,14 @@ export class ShipmentsService {
         if (!(e instanceof BookingError)) throw e;
         failures.push({ courierCode: e.courierCode, courierName: e.courierName, reason: e.reason });
         await this.bookingFailed(brandId, e, input.orderNumber, now);
+        // No answer is not a "no": the courier may have booked it. Another courier now would make two
+        // live AWBs for one parcel, so we stop and ask a person to check the courier's panel first.
+        if (e.unknown) {
+          await this.bookingUnknown(brandId, e, input.orderNumber, now);
+          throw new BadRequestException(
+            `${e.courierName} did not answer in time, so the booking may have gone through. Check #${input.orderNumber} in the ${e.courierName} panel before booking again. A case is open for it.`,
+          );
+        }
       }
     }
     if (!chosen) {
@@ -230,7 +258,9 @@ export class ShipmentsService {
     const adapter = this.couriers.get(picked.courierCode);
     const owner = await this.brands.ownerFor('OPS');
 
-    const shipment = await this.prisma.$transaction(async (tx) => {
+    let shipment: Awaited<ReturnType<typeof this.prisma.shipment.create>>;
+    try {
+      shipment = await this.prisma.$transaction(async (tx) => {
       // An order that exists but was never booked is booked with the details entered now.
       const orderRow = { ...orderData, status: 'READY_TO_SHIP' as const, ...(paid ? { paymentStatus: paid.status, paymentNote: paid.reason, paymentCheckedAt: now } : {}) };
       const order = await tx.order.upsert({
@@ -276,6 +306,13 @@ export class ShipmentsService {
       });
       return created;
     });
+    } catch (e) {
+      // The courier booked it but we could not save it: cancel the AWB at the courier, so no parcel
+      // is manifested that we do not know about. If the cancel fails too, a person is told.
+      const cancelled = await adapter.cancel(booked.awb).then((r) => r.cancelled).catch(() => false);
+      await this.orphanAwb(brandId, picked.courierName, picked.courierCode, booked.awb, input.orderNumber, cancelled, (e as Error).message, now);
+      throw e;
+    }
 
     // A live courier is asked for an executive once per pickup slot (the first parcel in it).
     if (adapter.requestPickup && shipment.pickupId) {
@@ -319,6 +356,36 @@ export class ShipmentsService {
    * rather than opening another. The issue engine gives it to the courier's
    * account manager and reminds them until it is fixed.
    */
+  /** A courier that did not answer: one case per order, so nobody books it again before checking. */
+  private async bookingUnknown(brandId: string, e: BookingError, orderNumber: string, now: Date) {
+    const order = await this.prisma.order.findUnique({ where: { brandId_orderNumber: { brandId, orderNumber } }, select: { id: true } });
+    const open = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'BOOKING_UNKNOWN', courierCode: e.courierCode, title: { contains: `#${orderNumber}` }, resolvedAt: null } });
+    if (open) return;
+    await this.prisma.redFlag.create({
+      data: {
+        brandId, orderId: order?.id ?? null, courierCode: e.courierCode, type: 'BOOKING_UNKNOWN', severity: 'CRITICAL',
+        title: `#${orderNumber}: ${e.courierName} did not answer the booking`,
+        message: `${e.reason}. The booking may exist at ${e.courierName}. Check their panel: if an AWB was made, cancel it or keep it; then book again here.`,
+        action: `Check #${orderNumber} in the ${e.courierName} panel`,
+        ownerId: (await this.brands.ownerFor('OPS'))?.id, dueAt: new Date(now.getTime() + 2 * 3600_000), createdAt: now,
+      },
+    });
+  }
+
+  /** An AWB the courier made that we could not save: cancelled at the courier, or a case to do it by hand. */
+  private async orphanAwb(brandId: string, courierName: string, courierCode: string, awb: string, orderNumber: string, cancelled: boolean, why: string, now: Date) {
+    await this.prisma.redFlag.create({
+      data: {
+        brandId, courierCode, type: 'ORPHAN_AWB', severity: cancelled ? 'WARNING' : 'CRITICAL',
+        title: cancelled ? `AWB ${awb} cancelled: our save failed` : `AWB ${awb} is live at ${courierName} but not saved here`,
+        message: `Order #${orderNumber}: ${courierName} made AWB ${awb}, then saving it failed (${why.slice(0, 160)}). ${cancelled ? 'It was cancelled at the courier.' : 'The cancel also failed: cancel it in the courier panel so it is not picked up or billed.'}`,
+        action: cancelled ? 'Book the order again' : `Cancel AWB ${awb} at ${courierName}`,
+        ownerId: (await this.brands.ownerFor('OPS'))?.id, dueAt: new Date(now.getTime() + 2 * 3600_000), createdAt: now,
+        ...(cancelled ? { resolvedAt: now, outcome: 'Cancelled at the courier' } : {}),
+      },
+    });
+  }
+
   private async bookingFailed(brandId: string, e: BookingError, orderNumber: string, now: Date) {
     const open = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'BOOKING_FAILED', courierCode: e.courierCode, resolvedAt: null } });
     if (open) {

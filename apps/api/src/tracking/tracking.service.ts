@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { callsBefore } from '../calls/calls.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { AlertsService } from '../alerts/alerts.service.js';
@@ -11,6 +12,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import type { TrackingScan } from '../couriers/courier.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { type Conflict, statusConflict } from './truth.js';
+import { foldStatus, payloadHash, scanFingerprint } from './events.js';
 
 const HOUR = 60 * 60 * 1000;
 export const NO_SCAN_HOURS = 48;
@@ -27,6 +29,9 @@ type Tracked = Prisma.ShipmentGetPayload<{ include: { courier: true; order: { in
  * keeps red flags in step: raised with an owner when something goes wrong,
  * resolved by itself when the parcel moves again.
  */
+/** Cases about a parcel not yet collected: a pickup scan answers all of them. */
+const PICKUP_CASES = ['PICKUP_PENDING', 'PICKUP_CLAIM', 'PICKUP_MISSED', 'PICKUP_UNCONFIRMED', 'PICKUP_FAR_DROP', 'PARCELS_WAITING', 'PICKED_NOT_SCANNED'];
+
 @Injectable()
 export class TrackingService {
   private readonly log = new Logger(TrackingService.name);
@@ -56,11 +61,16 @@ export class TrackingService {
       const last = s.events.at(-1)!;
       // The demo journey puts pickup 20 hours after booking; anchor it to the real pickup time.
       const anchor = new Date(pickedUp.occurredAt.getTime() - 20 * HOUR);
-      const journey = await this.couriers.get(s.courierCode).track(s.awb, anchor, s.etaDays, now);
-      const fresh = journey.filter(
-        (e) => !['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP'].includes(e.status) && e.occurredAt > last.occurredAt,
-      );
-      scans += await this.apply(brandId, s, fresh, now);
+      const adapter = this.couriers.get(s.courierCode);
+      const journey = await adapter.track(s.awb, anchor, s.etaDays, now);
+      // A live courier's full history is checked every time, so a scan it uploaded late is still saved.
+      // The demo journey is made up on each call, so only its newer steps count.
+      const live = adapter.mode !== 'DEMO';
+      const candidates = journey.filter((e) => !['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP'].includes(e.status) && (live || e.occurredAt > last.occurredAt));
+      // No new scan still runs the checks below (a parcel that has gone quiet).
+      const rawId = live && candidates.length ? await this.keepRaw(brandId, s.courierCode, 'API_PULL', { awb: s.awb, scans: journey }) : null;
+      const added = candidates.length ? await this.save(s, candidates, live ? 'API_PULL' : 'DEMO', rawId, now) : [];
+      scans += await this.apply(brandId, s, added, now);
     }
 
     if (scans) this.log.log({ scans });
@@ -73,7 +83,7 @@ export class TrackingService {
    * waiting for the next pull). Repeats and scans older than the last one are
    * ignored, so a courier retrying the same push changes nothing.
    */
-  async push(courierCode: string, scans: Array<TrackingScan & { awb: string }>, now = new Date()) {
+  async push(courierCode: string, scans: Array<TrackingScan & { awb: string }>, now = new Date(), rawId: string | null = null) {
     const brandId = await this.brands.currentBrandId();
     const byAwb = new Map<string, TrackingScan[]>();
     for (const sc of scans) byAwb.set(sc.awb, [...(byAwb.get(sc.awb) ?? []), sc]);
@@ -92,31 +102,76 @@ export class TrackingService {
         continue;
       }
       const sorted = [...list].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
-      const seen = new Set(s.events.map((e) => `${e.status}@${e.occurredAt.getTime()}`));
       // The pickup scan: the parcel has left the warehouse.
       const pickup = sorted.find((e) => e.status === 'PICKED_UP');
-      const pickedNow = !!pickup && !s.events.some((e) => e.status === 'PICKED_UP');
+      const pickedNow = !!pickup && !s.events.some((e) => e.status === 'PICKED_UP') && (await this.save(s, [pickup], 'WEBHOOK', rawId, now)).length > 0;
       if (pickup && pickedNow) {
-        await this.prisma.trackingEvent.create({ data: { shipmentId: s.id, status: 'PICKED_UP', location: pickup.location, remark: pickup.remark, occurredAt: pickup.occurredAt, receivedAt: now } });
         if (['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)) {
           await this.prisma.shipment.update({ where: { id: s.id }, data: { status: 'PICKED_UP', lastScanAt: pickup.occurredAt } });
           await this.prisma.order.update({ where: { id: s.orderId }, data: { status: 'IN_TRANSIT' } });
           s.status = 'PICKED_UP';
         }
-        s.events.push({ id: 'new', shipmentId: s.id, status: 'PICKED_UP', location: pickup.location, remark: pickup.remark, occurredAt: pickup.occurredAt, receivedAt: now } as (typeof s.events)[number]);
-        s.events.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+        await this.resolve(s.id, PICKUP_CASES, now, 'Picked up: the courier scan shows it');
+        if (s.pickupId) await this.pickupAnswered(s.pickupId, now);
       }
-      // Compared with the last courier scan (our own booking entries carry our clock, not the courier's).
-      const last = [...s.events].reverse().find((e) => !['BOOKED', 'PICKUP_SCHEDULED'].includes(e.status));
-      const fresh = sorted.filter((e) => !['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP'].includes(e.status) && !seen.has(`${e.status}@${e.occurredAt.getTime()}`) && (!last || e.occurredAt > last.occurredAt));
-      if (!s.events.length || (!fresh.length && !pickedNow)) {
-        out.push({ awb, result: s.events.length ? 'Nothing new' : 'No pickup scan yet: kept out' });
+      // Each scan is saved once by its fingerprint; one older than the last courier scan is kept as late.
+      const added = await this.save(s, sorted.filter((e) => !['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP'].includes(e.status)), 'WEBHOOK', rawId, now);
+      if (!added.length && !pickedNow) {
+        out.push({ awb, result: 'Nothing new' });
         continue;
       }
-      const n = fresh.length ? await this.apply(brandId, s, fresh, now) : 0;
-      out.push({ awb, result: n ? `${n} new scan${n > 1 ? 's' : ''} applied` : 'Picked up' });
+      const n = added.length ? await this.apply(brandId, s, added, now) : 0;
+      const late = added.filter((e) => e.late).length;
+      out.push({ awb, result: n ? `${n} new scan${n > 1 ? 's' : ''} applied${late ? ` (${late} late: kept in the history, status unchanged)` : ''}` : 'Picked up' });
     }
     return { received: scans.length, outcomes: out };
+  }
+
+  /**
+   * Keeps a courier message exactly as it came, once: a repeat only counts up.
+   * The original is what we show in a dispute.
+   */
+  async keepRaw(brandId: string | null, courierCode: string, source: string, payload: unknown, signed = false): Promise<string> {
+    const hash = payloadHash(payload);
+    const where = { courierCode_payloadHash: { courierCode, payloadHash: hash } };
+    // Atomic in the database: the same message arriving several times at once is one row, counted.
+    const n = await this.prisma.$executeRaw`
+      INSERT INTO "CarrierEventRaw" ("id", "brandId", "courierCode", "source", "payload", "payloadHash", "signed", "seenCount", "receivedAt")
+      VALUES (${randomUUID()}, ${brandId}, ${courierCode}, ${source}, ${JSON.stringify(payload)}::jsonb, ${hash}, ${signed}, 1, now())
+      ON CONFLICT ("courierCode", "payloadHash") DO UPDATE SET "seenCount" = "CarrierEventRaw"."seenCount" + 1`;
+    if (n < 1) throw new Error('Courier message not saved');
+    return (await this.prisma.carrierEventRaw.findUniqueOrThrow({ where, select: { id: true } })).id;
+  }
+
+  /**
+   * Saves scans for one shipment, each once by its fingerprint (courier, AWB, status,
+   * minute, place). The database decides, so a webhook and a pull arriving together
+   * cannot both save it. A scan older than the last courier scan is kept and marked late.
+   */
+  private async save(s: Tracked, scans: TrackingScan[], source: string, rawId: string | null, now: Date) {
+    const place = (where: string) =>
+      where === 'Origin hub' ? `${s.order.pickupWarehouse.city} hub` : where === 'Destination hub' ? `${s.order.city || s.order.pincode} hub` : where;
+    const lastCourier = [...s.events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime()).reverse().find((e) => !['BOOKED', 'PICKUP_SCHEDULED'].includes(e.status));
+    const added: Array<TrackingScan & { late: boolean }> = [];
+    for (const e of [...scans].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime())) {
+      const location = place(e.location);
+      const late = !!lastCourier && e.occurredAt.getTime() < lastCourier.occurredAt.getTime();
+      const lag = Math.max(-2e9, Math.min(2e9, now.getTime() - e.occurredAt.getTime()));
+      try {
+        const row = await this.prisma.trackingEvent.create({
+          data: {
+            shipmentId: s.id, status: e.status, location, remark: e.remark, occurredAt: e.occurredAt, receivedAt: now,
+            source, statusCode: e.statusCode ?? null, rawId, fingerprint: scanFingerprint(s.courierCode, s.awb, e.status, e.occurredAt, location), late, lagMs: Math.round(lag),
+          },
+        });
+        s.events.push(row);
+        added.push({ ...e, location, late });
+      } catch (err) {
+        if ((err as { code?: string }).code === 'P2002') continue; // already saved: a repeat
+        throw err;
+      }
+    }
+    return added;
   }
 
   /**
@@ -124,8 +179,11 @@ export class TrackingService {
    * the courier's webhook: moves it along, tells the customer, runs the truth
    * check and keeps the red flags in step. Returns how many scans were new.
    */
-  private async apply(brandId: string, s: Tracked, fresh: TrackingScan[], now: Date): Promise<number> {
-    const last = s.events.at(-1)!;
+  private async apply(brandId: string, s: Tracked, added: Array<TrackingScan & { late: boolean }>, now: Date): Promise<number> {
+    // A late scan is history: it counts (an attempt, a place) but does not move the status.
+    const fresh = added.filter((e) => !e.late);
+    const before = s.events.filter((e) => !added.some((a) => a.occurredAt.getTime() === e.occurredAt.getTime() && a.status === e.status));
+    const last = before.at(-1) ?? s.events.at(-1)!;
     const place = (where: string) =>
       where === 'Origin hub'
         ? `${s.order.pickupWarehouse.city} hub`
@@ -136,21 +194,13 @@ export class TrackingService {
     let status = s.status as Status;
     let conflict: Conflict | null = null;
     let lastScanAt = s.lastScanAt ?? last.occurredAt;
-    if (fresh.length) {
-      await this.prisma.trackingEvent.createMany({
-        data: fresh.map((e) => ({
-          shipmentId: s.id,
-          status: e.status,
-          location: place(e.location),
-          remark: e.remark,
-          occurredAt: e.occurredAt,
-          receivedAt: now,
-        })),
-      });
-      status = fresh.at(-1)!.status as Status;
-      lastScanAt = fresh.at(-1)!.occurredAt;
+    if (added.length) {
+      // Forward only: a scan never moves the parcel back (a delivered parcel stays delivered;
+      // a contradicting scan raises a case instead).
+      status = foldStatus(s.status, fresh) as Status;
+      if (fresh.length && fresh.at(-1)!.occurredAt > lastScanAt) lastScanAt = fresh.at(-1)!.occurredAt;
       // "Non-serviceable", "embargo" in the courier's own scan: learned for every brand, so the next parcel there books another courier.
-      const embargo = fresh.find((e) => e.remark && EMBARGO_REMARK.test(e.remark));
+      const embargo = added.find((e) => e.remark && EMBARGO_REMARK.test(e.remark));
       if (embargo) {
         const until = new Date(embargo.occurredAt.getTime() + EMBARGO_DAYS * 24 * 3_600_000);
         const reason = `${s.courier.name} scan on AWB ${s.awb}: "${embargo.remark!.slice(0, 120)}"`;
@@ -161,9 +211,13 @@ export class TrackingService {
         });
       }
       // Truth check: scans that contradict each other hold the order until someone has proof.
-      conflict = statusConflict([...s.events, ...fresh], { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
+      conflict = statusConflict([...s.events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime()), { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
       await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
-      const advanceStatus = Number(s.order.codAdvance) > 0 ? settleAdvance(status) : null;
+      if (status !== s.status) {
+        await this.prisma.shipmentTransition.create({ data: { shipmentId: s.id, from: s.status, to: status, decision: conflict ? 'HELD' : 'APPLIED', at: now } });
+      }
+      // Money moves only on scans that agree: while they contradict each other, the advance stays as it is.
+      const advanceStatus = Number(s.order.codAdvance) > 0 && !conflict ? settleAdvance(status) : null;
       await this.prisma.order.update({
         where: { id: s.orderId },
         data: {
@@ -192,6 +246,11 @@ export class TrackingService {
       }
       // A new scan clears a "no scan" flag.
       await this.resolve(s.id, ['NO_SCAN_48H', 'NOT_AT_HUB'], now, status === 'DELIVERED' ? 'Delivered' : 'Moving again');
+      // The parcel has left the vendor: its pickup case is answered by the scan, not by the chat, and the chasing stops.
+      if (!['BOOKED', 'PICKUP_SCHEDULED'].includes(status)) {
+        await this.resolve(s.id, PICKUP_CASES, now, 'Picked up: the courier scan shows it');
+        if (s.pickupId) await this.pickupAnswered(s.pickupId, now);
+      }
     }
 
     if (status === 'NDR') {
@@ -261,7 +320,7 @@ export class TrackingService {
           ? { type: 'NO_SCAN_48H', what: (h: number) => `No scan for ${h >= 48 ? `${Math.floor(h / 24)} days` : `${h} hours`}` }
           : null;
     if (silent) {
-      const lastPlace = place(fresh.at(-1)?.location ?? last.location ?? '');
+      const lastPlace = place(added.at(-1)?.location ?? last.location ?? '');
       const lost = silentHours >= LIKELY_LOST_DAYS * 24;
       await this.raise(brandId, s.id, silent.type, 'CRITICAL', 'OPS', {
         title: lost ? `No scan for ${Math.floor(silentHours / 24)} days: likely lost` : silent.what(Math.floor(silentHours)),
@@ -271,7 +330,7 @@ export class TrackingService {
         now,
       });
     }
-    return fresh.length;
+    return added.length;
   }
 
   private async raise(
@@ -309,6 +368,27 @@ export class TrackingService {
       await this.prisma.redFlag.update({ where: { id: earlier.id }, data: { ...data, resolvedAt: null } });
     } else {
       await this.prisma.redFlag.create({ data: { ...data, brandId, shipmentId, type, severity, createdAt: f.now } });
+    }
+  }
+
+  /**
+   * A case on a whole pickup closes when its last parcel is scanned as picked
+   * up; until then it says which parcels are still at the vendor, so the
+   * chaser asks only for those.
+   */
+  private async pickupAnswered(pickupId: string, now: Date) {
+    const open = await this.prisma.redFlag.findMany({ where: { pickupId, shipmentId: null, resolvedAt: null, type: { in: PICKUP_CASES } } });
+    if (!open.length) return;
+    const waiting = await this.prisma.shipment.findMany({ where: { pickupId, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } }, select: { awb: true } });
+    for (const f of open) {
+      if (!waiting.length) {
+        await this.prisma.redFlag.update({ where: { id: f.id }, data: { resolvedAt: now, outcome: 'Picked up: every parcel has a courier scan', waitingOn: null } });
+        await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'RESOLVED', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: 'Every parcel in this pickup now has a pickup scan.', createdAt: now } });
+      } else {
+        const body = `Still at the vendor: ${waiting.slice(0, 15).map((w) => w.awb).join(', ')}${waiting.length > 15 ? ` and ${waiting.length - 15} more` : ''}.`;
+        const last = await this.prisma.issueEvent.findFirst({ where: { flagId: f.id, kind: 'SYSTEM' }, orderBy: { createdAt: 'desc' } });
+        if (last?.body !== body) await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body, createdAt: now } });
+      }
     }
   }
 

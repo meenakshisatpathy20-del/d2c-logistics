@@ -136,6 +136,8 @@ describe('Day 11: courier partner app, no WhatsApp (e2e)', () => {
     // Our owner hears about it in the app.
     expect(await prisma.notification.count({ where: { kind: 'ISSUE_ANSWERED', link: `/issues/${raised.body.id}` } })).toBeGreaterThan(0);
     // "Done" from the courier is not a scan: closing still needs proof.
+    // (Other test files book into today's shared Ekart pickup and move their parcels by hand; set those aside.)
+    await prisma.shipment.updateMany({ where: { pickupId: s.pickupId, id: { not: s.id }, status: { notIn: ['BOOKED', 'PICKUP_SCHEDULED', 'CANCELLED'] } }, data: { pickupId: null } });
     await founder.post(`/api/issues/${raised.body.id}/act`).send({ kind: 'resolve', outcome: 'Picked up', faultParty: 'NONE' }).expect(400);
     await prisma.redFlag.update({ where: { id: raised.body.id }, data: { resolvedAt: new Date(), outcome: 'Order cancelled' } });
   });

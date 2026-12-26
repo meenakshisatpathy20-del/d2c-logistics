@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 
 export const SESSION_COOKIE = 'd2c_session';
@@ -9,12 +9,22 @@ function secret(): string {
   const s = process.env.SESSION_SECRET;
   if (s && s.length >= 16) return s;
   if (process.env.REQUIRE_SESSION_SECRET === 'true') throw new Error('SESSION_SECRET must be set (16+ characters)');
+  // In production the public development secret is never used: without SESSION_SECRET a random one is
+  // made for this run (sign-ins end on restart, but nobody can forge a login from the code on GitHub).
+  if (process.env.NODE_ENV === 'production') {
+    if (!runSecret) {
+      runSecret = randomBytes(32).toString('hex');
+      new Logger('Session').error('SESSION_SECRET is not set: using a random secret for this run. Set SESSION_SECRET so sign-ins survive restarts.');
+    }
+    return runSecret;
+  }
   if (!warned) {
     new Logger('Session').warn('SESSION_SECRET is not set; using a development secret. Set it in production.');
     warned = true;
   }
   return 'dev-only-session-secret-change-me';
 }
+let runSecret: string | null = null;
 
 const sign = (payload: string) => createHmac('sha256', secret()).update(payload).digest('base64url');
 

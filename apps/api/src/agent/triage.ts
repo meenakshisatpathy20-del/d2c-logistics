@@ -16,9 +16,28 @@ export type Reading = { kind: Kind; type: string | null; promiseAt: Date | null;
 const SYSTEM_LINE = /(messages and calls are end-to-end encrypted|<media omitted>|this message was deleted|created group|added you|changed the subject|changed this group|joined using this group|left$|removed .+$|security code changed|pinned a message)/i;
 
 /** "28/11/26" or "28/11/2026" (India: day first). */
-function day(d: string, m: string, y: string): [number, number, number] {
+function day(d: string, m: string, y: string, monthFirst = false): [number, number, number] {
   const year = y.length === 2 ? 2000 + Number(y) : Number(y);
-  return [year, Number(m) - 1, Number(d)];
+  return monthFirst ? [year, Number(d) - 1, Number(m)] : [year, Number(m) - 1, Number(d)];
+}
+
+/**
+ * Indian phones export dates day first (28/11/26); a phone set to US English
+ * exports month first ([11/28/26, 5:46:12 PM]). The whole export uses one, so
+ * look at all its dates: a first number over 12 means day first, a second over
+ * 12 means month first. Day first when nothing tells.
+ */
+function monthFirstIn(lines: string[]): boolean {
+  let dayFirst = 0;
+  let monthFirst = 0;
+  for (const l of lines) {
+    const m = EXPORT.exec(l);
+    const w = m ? null : WEB.exec(l);
+    if (!m && !w) continue;
+    if (Number(m ? m[1] : w![4]) > 12) dayFirst++;
+    if (Number(m ? m[2] : w![5]) > 12) monthFirst++;
+  }
+  return monthFirst > dayFirst;
 }
 
 /** Hour and minute from "5:46", "5:46 pm", "17:46", "5:46 PM" (with the odd spaces WhatsApp puts in). */
@@ -51,11 +70,13 @@ export const cleanName = (s: string) => s.replace(/[~‪‬‎‏]/g, '').replac
  */
 export function parseChat(text: string, now: Date, pastedBy: string): ChatLine[] {
   const out: ChatLine[] = [];
-  for (const raw of text.replace(/\r/g, '').replace(/ | /g, ' ').split('\n')) {
+  const lines = text.replace(/\r/g, '').replace(/ | /g, ' ').split('\n');
+  const mf = monthFirstIn(lines);
+  for (const raw of lines) {
     const line = raw.trimEnd();
     let m = EXPORT.exec(line);
     if (m) {
-      const [y, mo, d] = day(m[1], m[2], m[3]);
+      const [y, mo, d] = day(m[1], m[2], m[3], mf);
       const [h, mi] = clock(m[4], m[5], m[6]);
       out.push({ sender: cleanName(m[7]), sentAt: ist(y, mo, d, h, mi), body: m[8] });
       continue;
@@ -63,7 +84,7 @@ export function parseChat(text: string, now: Date, pastedBy: string): ChatLine[]
     m = WEB.exec(line);
     if (m) {
       const [h, mi] = clock(m[1], m[2], m[3]);
-      const [y, mo, d] = day(m[4], m[5], m[6]);
+      const [y, mo, d] = day(m[4], m[5], m[6], mf);
       out.push({ sender: cleanName(m[7]), sentAt: ist(y, mo, d, h, mi), body: m[8] });
       continue;
     }
@@ -79,7 +100,7 @@ export function parseChat(text: string, now: Date, pastedBy: string): ChatLine[]
  */
 export function chatRefs(body: string): string[] {
   const text = body.replace(/\+91[\s-]?\d{5}[\s-]?\d{5}/g, ' ');
-  return refsIn(text).filter((r) => !/^[6-9]\d{9}$/.test(r) && !/^\d{6}$/.test(r) && !/^[A-Z]+$/.test(r));
+  return refsIn(text).filter((r) => !/^[6-9]\d{9}$/.test(r) && !/^\d{6}$/.test(r) && !/^[A-Z]+$/.test(r) && !/^\d{1,2}-(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*-\d{2,4}$/.test(r));
 }
 
 /** Long enough to be an AWB we should know about (shorter numbers are order numbers, codes, amounts). */
@@ -107,10 +128,11 @@ export function read(body: string, now: Date): Reading {
     return { kind: 'CLAIM', type: 'PICKUP_FAR_DROP', promiseAt: null, amount, refs };
   }
   if (/\b(warehouse|shop|store|seller|vendor) (was |is )?(closed|shut)|\bclosed\b.*\b(warehouse|shop)|not ready|pickup attempted|attempted pickup|no one (was )?(there|available)|seller not available|\b(warehouse|shop|godown|dukaan|shutter) (band|bandh)\b|\b(band|bandh) (tha|thi|hai|hain)\b|(maal|material|parcel|shipment)s? (ready|tayyar|taiyar) nahi|ready nahi|not packed|packed nahi/.test(t)) {
-    return { kind: 'CLAIM', type: 'PICKUP_CLAIM', promiseAt, amount, refs };
+    // "Saturday pickup has been attempted" tells what happened, not when it will: no promise unless a future time is given.
+    return { kind: 'CLAIM', type: 'PICKUP_CLAIM', promiseAt: /\b(will|shall|today|tomorrow|kal|aaj|by \d)/.test(t) ? promiseAt : null, amount, refs };
   }
   const type = typeFor(t);
-  if (/^(done|ok done)\b|\b(picked up|pickup done|pickup (is )?completed|has been picked|delivered successfully|ho gaya|hogaya|has been delivered|marked rto|rto (is )?initiated)\b/.test(t) && !/\?|\bnot\b|\bnahi\b/.test(t)) {
+  if (/^(done|ok done)\b|\b(picked up|pickup done|pickup (is )?completed|has been picked|delivered successfully|ho gaya|hogaya|has been delivered|marked rto|rto (is )?initiated|pickups? (are|is|has been|have been|got) (done|completed)|(has|have) been (scanned|sacnned)|(it|this) is done|pickups? (is |are )?done)\b/.test(t) && !/\?|\bnot\b|\bnahi\b/.test(t)) {
     return { kind: 'DONE', type, promiseAt: null, amount, refs };
   }
   if (promiseAt || /\b(let me arrange|will arrange|arranging|aligned|will be (picked|delivered|done|updated|marked)|will (do|update|check|pick)|by eod|getting it (done|update)|update (you )?soon|shall|kar denge|ho jayega)\b/.test(t)) {

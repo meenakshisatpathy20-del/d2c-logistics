@@ -167,7 +167,7 @@ describe('Day 10: nothing goes quiet (e2e)', () => {
 
     it('a delivery date that passed is raised with the days late and COD stuck, and closes on delivery', async () => {
       const s = await book('D1');
-      await prisma.shipment.update({ where: { id: s.id }, data: { status: 'IN_TRANSIT', expectedDelivery: new Date(Date.now() - 3 * DAY) } });
+      await prisma.shipment.update({ where: { id: s.id }, data: { status: 'IN_TRANSIT', expectedDelivery: new Date(Date.now() - 3 * DAY), pickupId: null } }); // off today's shared pickup: it is not really picked up
       await watchdog.run(new Date());
       const f = await flagOf('DELAYED', { shipmentId: s.id });
       expect(f?.resolvedAt).toBeNull();
@@ -183,7 +183,7 @@ describe('Day 10: nothing goes quiet (e2e)', () => {
 
     it('one parcel, one issue: a late parcel already in an issue gets a note, not a second issue', async () => {
       const s = await book('D3');
-      await prisma.shipment.update({ where: { id: s.id }, data: { status: 'IN_TRANSIT', expectedDelivery: new Date(Date.now() - 2 * DAY) } });
+      await prisma.shipment.update({ where: { id: s.id }, data: { status: 'IN_TRANSIT', expectedDelivery: new Date(Date.now() - 2 * DAY), pickupId: null } }); // off today's shared pickup: it is not really picked up
       const silent = await prisma.redFlag.create({
         data: { brandId: s.brandId, shipmentId: s.id, type: 'NO_SCAN_48H', severity: 'WARNING', title: 'No scan for 60 hours', message: 'test', createdAt: new Date() },
       });
@@ -196,7 +196,7 @@ describe('Day 10: nothing goes quiet (e2e)', () => {
 
     it('a hand-closed problem stays closed', async () => {
       const s = await book('D2');
-      await prisma.shipment.update({ where: { id: s.id }, data: { status: 'IN_TRANSIT', expectedDelivery: new Date(Date.now() - 2 * DAY) } });
+      await prisma.shipment.update({ where: { id: s.id }, data: { status: 'IN_TRANSIT', expectedDelivery: new Date(Date.now() - 2 * DAY), pickupId: null } }); // off today's shared pickup: it is not really picked up
       await watchdog.run(new Date());
       const f = await flagOf('DELAYED', { shipmentId: s.id });
       await founder.post(`/api/issues/${f!.id}/act`).send({ kind: 'resolve', outcome: 'Moving again', faultParty: 'COURIER' }).expect(200);

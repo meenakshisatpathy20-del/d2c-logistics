@@ -296,16 +296,75 @@ model Shipment {
 }
 
 model TrackingEvent {
-  id         String         @id @default(cuid())
-  shipmentId String
-  shipment   Shipment       @relation(fields: [shipmentId], references: [id])
-  status     ShipmentStatus
-  location   String?
-  remark     String?
-  occurredAt DateTime
-  receivedAt DateTime       @default(now())
+  id          String         @id @default(cuid())
+  shipmentId  String
+  shipment    Shipment       @relation(fields: [shipmentId], references: [id])
+  status      ShipmentStatus
+  location    String?
+  remark      String?
+  occurredAt  DateTime // the courier's time for the scan (read as India time when it has no zone)
+  receivedAt  DateTime       @default(now()) // our time
+  /// Where the scan came from: WEBHOOK, API_PULL, MANUAL, SYSTEM (our own booking entries).
+  source      String?
+  /// The courier's own status code (e.g. Delhivery EOD-74), kept for reasons and disputes.
+  statusCode  String?
+  /// The courier message this scan was read from.
+  rawId       String?
+  raw         CarrierEventRaw? @relation(fields: [rawId], references: [id])
+  /// Hash of courier, AWB, status, minute and place: the same scan is saved once, however often it arrives.
+  fingerprint String?        @unique
+  /// Arrived after a newer scan: kept in the history, but it does not move the status.
+  late        Boolean        @default(false)
+  lagMs       Int?
 
   @@index([shipmentId, occurredAt])
+}
+
+/// Every courier message as it came (webhook or pull), before it is read: the original for any dispute.
+model CarrierEventRaw {
+  id          String          @id @default(cuid())
+  brandId     String? // set from the AWB; null when no brand has the AWB (never guessed)
+  courierCode String
+  source      String // WEBHOOK, API_PULL
+  payload     Json
+  payloadHash String
+  signed      Boolean         @default(false)
+  seenCount   Int             @default(1)
+  error       String?
+  receivedAt  DateTime        @default(now())
+  events      TrackingEvent[]
+
+  @@unique([courierCode, payloadHash])
+  @@index([courierCode, receivedAt])
+}
+
+/// Every change of a shipment's status, with the scan that caused it.
+model ShipmentTransition {
+  id         String         @id @default(cuid())
+  shipmentId String
+  from       ShipmentStatus
+  to         ShipmentStatus
+  eventId    String?
+  decision   String // APPLIED, HELD (scans contradict each other)
+  at         DateTime       @default(now())
+
+  @@index([shipmentId, at])
+}
+
+/// One booking at a time per order: a second click waits instead of booking twice.
+model BookingLock {
+  brandId     String
+  orderNumber String
+  createdAt   DateTime @default(now())
+
+  @@id([brandId, orderNumber])
+}
+
+/// One job runner at a time across app copies.
+model JobLease {
+  name   String   @id
+  holder String
+  until  DateTime
 }
 
 // ---------- Pickups (slots, confirmation, reliability) ----------

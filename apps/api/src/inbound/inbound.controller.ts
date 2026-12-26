@@ -57,6 +57,25 @@ export class InboundController {
     return brandContext.run({ brandId }, () => this.inbound.receive(this.inbound.fromShopify(body)));
   }
 
+  /** WooCommerce order.created / order.updated, signed with WOOCOMMERCE_WEBHOOK_SECRET (X-WC-Webhook-Signature). */
+  @Public()
+  @Post('orders/woocommerce')
+  @HttpCode(200)
+  async woocommerce(@Body() body: unknown, @Req() req: { rawBody?: Buffer }, @Headers('x-wc-webhook-signature') sig?: string, @Query('brand') brand?: string) {
+    // Another brand's store: /api/orders/woocommerce?brand=<short name>, signed with its own WOOCOMMERCE_WEBHOOK_SECRET_<SHORTNAME>.
+    const slug = brand?.trim().toLowerCase();
+    if (slug && !/^[a-z0-9-]{2,40}$/.test(slug)) throw new UnauthorizedException();
+    const secret = slug ? process.env[`WOOCOMMERCE_WEBHOOK_SECRET_${slug.toUpperCase().replace(/-/g, '_')}`] : process.env.WOOCOMMERCE_WEBHOOK_SECRET;
+    // WooCommerce pings the URL once when the webhook is saved, with a form body and no signature.
+    if (body && typeof body === 'object' && 'webhook_id' in body && !('id' in body)) return { ok: true };
+    if (!secret || !req.rawBody) throw new UnauthorizedException();
+    if (!same(sig, createHmac('sha256', secret).update(req.rawBody).digest('base64'))) throw new UnauthorizedException();
+    if (!slug) return this.inbound.receive(this.inbound.fromWoo(body));
+    const brandId = await this.brands.bySlug(slug);
+    if (!brandId) throw new UnauthorizedException();
+    return brandContext.run({ brandId }, () => this.inbound.receive(this.inbound.fromWoo(body)));
+  }
+
   /** Switch-over: orders already booked on Velocity/Shiprocket, never to be booked again here. */
   @Roles(...SHIPPERS)
   @Post('switch-over/booked-elsewhere')
@@ -80,15 +99,38 @@ export class InboundController {
   }
 
   /**
-   * A courier pushes scans the moment they happen. Token per courier
-   * (COURIER_WEBHOOK_TOKEN_<CODE>) in X-Courier-Token.
+   * A courier pushes scans the moment they happen.
+   * Signed (preferred): COURIER_WEBHOOK_SECRET_<CODE>, header X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "t.body">.
+   * A request older than 5 minutes is refused, so a copied request cannot be replayed later.
+   * Token (for couriers that cannot sign): COURIER_WEBHOOK_TOKEN_<CODE> in X-Courier-Token.
    */
   @Public()
   @Post('couriers/:code/webhook')
   @HttpCode(200)
-  scans(@Param('code') code: string, @Body() body: unknown, @Headers('x-courier-token') token?: string) {
+  scans(
+    @Param('code') code: string,
+    @Body() body: unknown,
+    @Req() req: { rawBody?: Buffer },
+    @Headers('x-courier-token') token?: string,
+    @Headers('x-signature') signature?: string,
+  ) {
     const c = code.toUpperCase();
-    if (!/^[A-Z0-9_]{2,30}$/.test(c) || !same(token, process.env[`COURIER_WEBHOOK_TOKEN_${c}`])) throw new UnauthorizedException();
+    if (!/^[A-Z0-9_]{2,30}$/.test(c)) throw new UnauthorizedException();
+    const secret = process.env[`COURIER_WEBHOOK_SECRET_${c}`];
+    if (secret) {
+      if (!signedOk(secret, signature, req.rawBody)) throw new UnauthorizedException('Bad or expired signature');
+      return this.inbound.scans(c, parse(PushScanSchema, body), new Date(), true);
+    }
+    if (!same(token, process.env[`COURIER_WEBHOOK_TOKEN_${c}`])) throw new UnauthorizedException();
     return this.inbound.scans(c, parse(PushScanSchema, body));
   }
+}
+
+/** X-Signature "t=<unix seconds>,v1=<hex>" over "<t>.<raw body>", within 5 minutes, compared in constant time. */
+export function signedOk(secret: string, header: string | undefined, raw: Buffer | undefined, nowMs = Date.now()): boolean {
+  if (!header || !raw) return false;
+  const parts = Object.fromEntries(header.split(',').map((p) => p.trim().split('=') as [string, string]));
+  const t = Number(parts.t);
+  if (!Number.isFinite(t) || Math.abs(nowMs / 1000 - t) > 300 || !parts.v1) return false;
+  return same(parts.v1, createHmac('sha256', secret).update(`${parts.t}.`).update(raw).digest('hex'));
 }

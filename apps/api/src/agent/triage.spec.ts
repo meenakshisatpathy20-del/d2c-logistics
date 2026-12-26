@@ -67,3 +67,32 @@ describe('numberedParts: answers to a numbered list', () => {
     expect(numberedParts('1 - ok, 1 - done', 3)).toEqual([]);
   });
 });
+
+describe('26 Dec: chat exports from a phone set to US English', () => {
+  it('reads month-first dates ([11/13/26, 12:27:34 PM]) as 13 Nov, not 11 Jan', async () => {
+    const { parseChat } = await import('./triage.js');
+    const lines = parseChat('[11/13/26, 12:27:34 PM] Sakshi Shaw D2c: 77280550314 NDR\n[11/14/26, 10:52:03 AM] Sakshi Shaw D2c: 375156729410 - Pickup not done', new Date('2026-12-26T06:00:00Z'), 'Ops');
+    expect(lines).toHaveLength(2);
+    expect(lines[0].sentAt.toISOString()).toBe('2026-11-13T06:57:00.000Z');
+  });
+  it('still reads Indian day-first dates', async () => {
+    const { parseChat } = await import('./triage.js');
+    const lines = parseChat('28/11/26, 5:46 pm - Isha: 80200394713 noted\n03/12/26, 10:36 am - Isha: done', new Date('2026-12-26T06:00:00Z'), 'Ops');
+    expect(lines[0].sentAt.toISOString()).toBe('2026-11-28T12:16:00.000Z');
+    expect(lines[1].sentAt.toISOString()).toBe('2026-12-03T05:06:00.000Z');
+  });
+  it('does not take a date in a message for an AWB', async () => {
+    const { chatRefs } = await import('./triage.js');
+    expect(chatRefs('16-Nov-26 Velocity Payment.pdf 77285459375')).toEqual(['77285459375']);
+  });
+});
+
+describe('26 Dec: courier replies from the Velocity chat', () => {
+  const at = new Date('2026-11-27T09:30:00Z');
+  it.each(['Pickups are done', '375723939877 375724071903 Pickups are done', 'both shipments has been sacnned', 'it is done'])('"%s" says it is done', (m) => expect(read(m, at).kind).toBe('DONE'));
+  it('a pickup attempt told in the past is an excuse, not a promise', () => {
+    const r = read('Saturday pickup has been attempted, but your warehouse was closed', at);
+    expect(r.kind).toBe('CLAIM');
+    expect(r.promiseAt).toBeNull();
+  });
+});
