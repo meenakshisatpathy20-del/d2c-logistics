@@ -1,4 +1,5 @@
 import { ewayMessage, needsEway } from '../common/eway.js';
+import { courierTime } from '../tracking/events.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
@@ -62,7 +63,14 @@ export const PushScanSchema = z.object({
         status: z.string().trim().min(2).max(60),
         location: z.string().trim().max(120).default(''),
         remark: z.string().trim().max(200).default(''),
-        at: z.coerce.date(),
+        /** The courier's own status code, if it sends one (e.g. EOD-74). */
+        code: z.string().trim().max(30).optional(),
+        // A time without a zone is India time (couriers send local time), on any server.
+        at: z.union([z.string().trim().min(8).max(40), z.date()]).transform((v, ctx) => {
+          const d = courierTime(v);
+          if (Number.isNaN(d.getTime())) ctx.addIssue({ code: 'custom', message: 'at must be a date and time' });
+          return d;
+        }),
       }),
     )
     .min(1)
@@ -584,23 +592,32 @@ export class InboundService {
    * the brand whose parcel (or return pickup) it is; unknown AWBs are reported
    * under our own brand.
    */
-  async scans(courierCode: string, body: z.infer<typeof PushScanSchema>, now = new Date()) {
-    if (brandContext.getStore()) return this.scansForBrand(courierCode, body, now);
+  async scans(courierCode: string, body: z.infer<typeof PushScanSchema>, now = new Date(), signed = false) {
+    if (brandContext.getStore()) return this.scansForBrand(courierCode, body, now, null);
     const awbs = [...new Set(body.scans.map((s) => s.awb))];
     const [parcels, returns] = await Promise.all([
       this.prisma.shipment.findMany({ where: { courierCode, awb: { in: awbs } }, select: { awb: true, brandId: true } }),
       this.prisma.returnRequest.findMany({ where: { courierCode, reverseAwb: { in: awbs } }, select: { reverseAwb: true, brandId: true } }),
     ]);
     const owner = new Map<string, string>([...parcels.map((p) => [p.awb, p.brandId] as const), ...returns.map((r) => [r.reverseAwb!, r.brandId] as const)]);
-    const home = await this.brands.homeBrandId();
+    // Each scan goes to the brand that owns the AWB. An AWB no brand has is kept as received
+    // and reported, never filed under our own brand.
     const groups = new Map<string, typeof body.scans>();
+    const stray: string[] = [];
     for (const s of body.scans) {
-      const b = owner.get(s.awb) ?? home;
-      groups.set(b, [...(groups.get(b) ?? []), s]);
+      const b = owner.get(s.awb);
+      if (!b) stray.push(s.awb);
+      else groups.set(b, [...(groups.get(b) ?? []), s]);
     }
     const total = { received: 0, outcomes: [] as unknown[], returnPickups: 0, unknown: [] as string[] };
+    if (stray.length) {
+      await this.tracking.keepRaw(null, courierCode, 'WEBHOOK', { scans: body.scans.filter((s) => stray.includes(s.awb)) }, signed);
+      total.received += stray.length;
+      total.outcomes.push(...[...new Set(stray)].map((awb) => ({ awb, result: 'Not one of our AWBs with this courier' })));
+    }
     for (const [brandId, scans] of groups) {
-      const r = await brandContext.run({ brandId }, () => this.scansForBrand(courierCode, { scans }, now));
+      const rawId = await this.tracking.keepRaw(brandId, courierCode, 'WEBHOOK', { scans }, signed);
+      const r = await brandContext.run({ brandId }, () => this.scansForBrand(courierCode, { scans }, now, rawId));
       total.received += r.received;
       total.outcomes.push(...r.outcomes);
       total.returnPickups += r.returnPickups;
@@ -609,7 +626,7 @@ export class InboundService {
     return total;
   }
 
-  private async scansForBrand(courierCode: string, body: z.infer<typeof PushScanSchema>, now: Date) {
+  private async scansForBrand(courierCode: string, body: z.infer<typeof PushScanSchema>, now: Date, rawId: string | null) {
     const ok: Array<TrackingScan & { awb: string }> = [];
     const unknown: string[] = [];
     for (const s of body.scans) {
@@ -622,6 +639,7 @@ export class InboundService {
           location: s.location,
           remark: s.remark,
           occurredAt: s.at,
+          ...(s.code ? { statusCode: s.code } : {}),
         });
     }
     if (unknown.length) {
@@ -630,7 +648,7 @@ export class InboundService {
     }
     const reverse = await this.returns.pushed(courierCode, ok, now);
     const forward = ok.filter((s) => !reverse.has(s.awb));
-    const r = forward.length ? await this.tracking.push(courierCode, forward, now) : { received: 0, outcomes: [] };
+    const r = forward.length ? await this.tracking.push(courierCode, forward, now, rawId) : { received: 0, outcomes: [] };
     return { ...r, returnPickups: ok.length - forward.length, unknown };
   }
 

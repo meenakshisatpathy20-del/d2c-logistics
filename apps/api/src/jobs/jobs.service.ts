@@ -1,3 +1,5 @@
+import { hostname } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { ReachService } from './reach.service.js';
 import { JarvisService } from '../jarvis/jarvis.service.js';
 import { CodService } from '../cod/cod.service.js';
@@ -72,6 +74,8 @@ export class JobsService implements OnApplicationBootstrap {
   @Interval(60_000)
   async tick() {
     if (process.env.JOBS_ENABLED === 'false' || this.running) return;
+    // Two copies of the app (a restart overlapping a run, or two Azure instances) never run the jobs together.
+    if (!(await this.lease())) return;
     this.running = true;
     const started = Date.now();
     heartbeat.lastRunAt = new Date(started);
@@ -89,7 +93,21 @@ export class JobsService implements OnApplicationBootstrap {
     } finally {
       heartbeat.lastMs = Date.now() - started;
       this.running = false;
+      await this.prisma.jobLease.updateMany({ where: { name: 'jobs', holder: this.holder }, data: { until: new Date() } }).catch(() => undefined);
     }
+  }
+
+  private readonly holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+
+  /** Takes the jobs lease for 10 minutes if it is free, expired, or already ours. */
+  private async lease(): Promise<boolean> {
+    const at = new Date();
+    const until = new Date(at.getTime() + 10 * 60_000);
+    const n = await this.prisma.$executeRaw`
+      INSERT INTO "JobLease" ("name", "holder", "until") VALUES ('jobs', ${this.holder}, ${until})
+      ON CONFLICT ("name") DO UPDATE SET "holder" = EXCLUDED."holder", "until" = EXCLUDED."until"
+      WHERE "JobLease"."until" < ${at} OR "JobLease"."holder" = EXCLUDED."holder"`;
+    return n > 0;
   }
 
   async runOnce(now: Date) {

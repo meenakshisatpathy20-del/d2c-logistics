@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { courierTime } from '../../tracking/events.js';
 import type { BookingRequest, BookingResult, CourierAdapter, RateQuote, RateRequest, ScanStatus, TrackingScan } from '../courier.types.js';
 import { DemoCourierAdapter } from '../demo/demo-courier.adapter.js';
 import type { DemoCourierProfile } from '../demo/profiles.js';
@@ -154,9 +155,10 @@ export class DelhiveryAdapter implements CourierAdapter {
     const out: TrackingScan[] = [];
     for (const { ScanDetail: d } of scans) {
       const status = delhiveryStatus(d);
-      const at = new Date(d.ScanDateTime);
+      // Delhivery sends India time without a zone: read it as India time on any server.
+      const at = courierTime(d.ScanDateTime ?? '');
       if (!status || Number.isNaN(at.getTime())) continue;
-      out.push({ status, location: d.ScannedLocation ?? '', remark: d.Instructions ?? d.Scan ?? '', occurredAt: at });
+      out.push({ status, location: d.ScannedLocation ?? '', remark: d.Instructions ?? d.Scan ?? '', occurredAt: at, ...(d.StatusCode ? { statusCode: d.StatusCode } : {}) });
     }
     return out.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
   }

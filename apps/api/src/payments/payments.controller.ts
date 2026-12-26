@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Put, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Put, Query, Req, UnauthorizedException } from '@nestjs/common';
+import { brandContext } from '../common/brand-context.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
@@ -18,7 +20,23 @@ const actor = (req: Req) => ({ id: req.user!.id, name: req.user!.name });
 
 @Controller('payments')
 export class PaymentsController {
-  constructor(private readonly payments: PaymentsService) {}
+  constructor(
+    private readonly payments: PaymentsService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  /**
+   * Another brand's gateway calls with ?brand=<short name> and its own secret
+   * (<NAME>_<SHORTNAME>), so its payments land in that brand, never in ours.
+   */
+  private async forBrand<T>(brand: string | undefined, name: string, run: (secret: string | undefined) => Promise<T> | T): Promise<T> {
+    const slug = brand?.trim().toLowerCase();
+    if (!slug) return run(process.env[name]);
+    if (!/^[a-z0-9-]{2,40}$/.test(slug)) throw new UnauthorizedException();
+    const b = await this.prisma.brand.findUnique({ where: { slug }, select: { id: true } });
+    if (!b) throw new UnauthorizedException();
+    return brandContext.run({ brandId: b.id }, () => run(process.env[`${name}_${slug.toUpperCase().replace(/-/g, '_')}`]));
+  }
 
   /** Orders held for money, and the latest payments seen. */
   @Roles(...MONEY, 'SUPPORT')
@@ -57,10 +75,11 @@ export class PaymentsController {
   @Public()
   @Post('events')
   @HttpCode(200)
-  event(@Body() body: unknown, @Headers('x-payment-token') token?: string) {
-    const want = process.env.PAYMENT_WEBHOOK_TOKEN;
-    if (!want || !token || token.length !== want.length || !timingSafeEqual(Buffer.from(token), Buffer.from(want))) throw new UnauthorizedException();
-    return this.payments.event(parse(PaymentEventSchema, body));
+  event(@Body() body: unknown, @Headers('x-payment-token') token?: string, @Query('brand') brand?: string) {
+    return this.forBrand(brand, 'PAYMENT_WEBHOOK_TOKEN', (want) => {
+      if (!want || !token || token.length !== want.length || !timingSafeEqual(Buffer.from(token), Buffer.from(want))) throw new UnauthorizedException();
+      return this.payments.event(parse(PaymentEventSchema, body));
+    });
   }
 
   /**
@@ -71,13 +90,14 @@ export class PaymentsController {
   @Public()
   @Post('razorpay')
   @HttpCode(200)
-  async razorpay(@Body() body: unknown, @Req() req: Req, @Headers('x-razorpay-signature') sig?: string) {
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-    if (!secret || !sig || !req.rawBody) throw new UnauthorizedException();
-    const want = createHmac('sha256', secret).update(req.rawBody).digest('hex');
-    if (sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) throw new UnauthorizedException();
-    const e = this.payments.fromRazorpay(body);
-    if (!e) return { ignored: true };
-    return this.payments.event(e);
+  async razorpay(@Body() body: unknown, @Req() req: Req, @Headers('x-razorpay-signature') sig?: string, @Query('brand') brand?: string) {
+    return this.forBrand<unknown>(brand, 'RAZORPAY_WEBHOOK_SECRET', (secret) => {
+      if (!secret || !sig || !req.rawBody) throw new UnauthorizedException();
+      const want = createHmac('sha256', secret).update(req.rawBody).digest('hex');
+      if (sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) throw new UnauthorizedException();
+      const e = this.payments.fromRazorpay(body);
+      if (!e) return { ignored: true };
+      return this.payments.event(e);
+    });
   }
 }

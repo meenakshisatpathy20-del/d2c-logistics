@@ -120,6 +120,8 @@ export interface TrackingScan {
   location: string;
   remark: string;
   occurredAt: Date;
+  /** The courier's own status code (e.g. Delhivery "EOD-74"), when it sends one. */
+  statusCode?: string;
 }
 
 export interface CourierAdapter {

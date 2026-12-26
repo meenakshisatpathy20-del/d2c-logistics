@@ -8,6 +8,8 @@ Part 1 lists what is wrong today, most serious first (rows 19–25 were added af
 
 Priority: **P0** = can lose money or data, or let someone in; fix before anything else. **P1** = wrong results at volume or with more than one brand. **P2** = should fix before publishing.
 
+**Fixed on 26 Dec, with tests:** #1 booking lock; #2 no failover after a courier timeout (a BOOKING_UNKNOWN case instead) and an AWB cancelled at the courier if our save fails; #3 no public login secret in production; #4 a courier scan for an AWB no brand has is kept and reported, never filed under our brand; #5 and #6 WooCommerce and payment hooks take `?brand=` with each brand's own secret; #9 and #11 scan fingerprint with a unique key, courier status code kept; #10 one job runner through a database lease; #19 no money change on a held order; #20 late scans saved; #21 status only moves forward; #22 signed courier webhooks; #23 courier time without a zone read as India time; #24 raw courier messages kept. Still open: #7, #8, #12 (27 Dec) and #13–#18, #25 (28 Dec).
+
 | # | Priority | Area | What is wrong | Where | What happens | Fix |
 |---|---|---|---|---|---|---|
 | 1 | P0 | Booking | Two Book clicks on the same order (two people, two tabs, or a double click on the booking panel, which makes a new random key each time) both pass the "already booked?" check. Nothing locks the order while the courier is called. | `shipments.service.ts` `book()`; `booking-panel.tsx` key | Two live AWBs with Delhivery for one order, the wallet charged twice, two executives sent | Lock the order row (`SELECT … FOR UPDATE`, or set status `BOOKING` with a compare-and-set) before calling the courier. Add a partial unique index: one non-cancelled shipment per order. Use the key `order:<id>` everywhere. |

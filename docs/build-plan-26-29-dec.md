@@ -39,6 +39,7 @@
 | Consensus export CSV 2 (20 papers, 17 new) | Control tower, alert grouping, failed-delivery prediction, low-literacy UI, AI oversight | §4 H, I, J and §7 rows 40–56 |
 | Consensus export CSV 3 (20 papers) | Idempotency, outbox, provenance, ordering, India logistics | §4 K and §7 rows 57–76 |
 | 26 Dec senior-architect prompt | Research-based evaluation of our carrier event reconciliation, with code evidence | [carrier-reconciliation-evaluation-26-dec.md](carrier-reconciliation-evaluation-26-dec.md) |
+| 26 Dec request: UI/UX and frontend | A plan from the research to make both portals easy for our team and for any company to use | §4 L |
 
 ## 2. Where we are going wrong
 
@@ -311,31 +312,74 @@ Full design, code evidence and alternatives: [carrier-reconciliation-evaluation-
 - Kafka or stream engines (Desai), because a Postgres outbox is enough at our volume;
 - poisoning detection (LineageSentinel), until we train models.
 
+### L. Frontend and UI/UX: easy for our team and for any company
+
+The aim is that a new brand signs up, connects its store and books its first parcel on its own in under 15 minutes, and that Sakshi's team runs a 160-order day from one screen. The research points the same way throughout: show what needs action first, use plain words with the next step, ask for one decision at a time, and put the evidence before the suggestion.
+
+**Business portal (our team and any brand)**
+
+| # | Build | From | Measured by |
+|---|---|---|---|
+| L1 | **Exception-first home.** The first screen shows only what needs a person today, as incidents sorted by impact (H1, H2): "3 pickups late at Ekart, ₹4,200 COD at risk → Chase all". Parcels that are fine are summed up in one line ("142 on track"). Zero open items shows "All clear" plus the next pickup time. | Pappula (1,031 alerts → 299 incidents), Odenike (alert fatigue), Kao 2026 (attention is limited) | Time from login to the first action; items on screen per action taken |
+| L2 | **Plain status with the next step on every row.** No courier codes on the main screens: "Customer asked for another day → confirm the new date" (H4). The courier's code and original message open one tap below (H6). English and Hindi. | Puppala (semantic layer), Medhi 2011 (labels people understand) | Rows that still show a raw code = 0 |
+| L3 | **Guided setup for a new company** in 5 steps with a "Step 2 of 5" bar: (1) brand name and GST, (2) pickup warehouse, (3) connect the store: Shopify, WooCommerce or CSV, with a test order that shows up live, (4) choose couriers (Delhivery live, others demo until keys are added), (5) book a test parcel. Each step can be skipped and resumed. A checklist stays on the home screen until all 5 are done. | Thakur & Chanana 2025 (multi-step tasks cause drop-off; steps and confirmation fix it) | Brands that finish setup alone; minutes to the first booking |
+| L4 | **Booking in one screen and in bulk.** Select orders → the recommended courier, price and reason ("cheapest with a good record to 560001") are already filled in → Book. Bulk book 160 orders with one click and one summary of what failed and why. The keyboard works throughout (j/k to move, x to select, b to book). | Booking-team parity (B1–B5); load test at 160 orders | Clicks per booking; bulk booking time |
+| L5 | **Approval cards** for the agent (J4): the draft, the evidence first, the confidence, the rule, Approve / Edit / Reject, and undo for 10 minutes. No more than 15 cards per person per hour; the rest go into one digest (J3). | Kostenko 2025 (drafts with undo: 72.5% accepted vs 45.3%, 38% faster), George 2026, Kao 2026, Zerilli 2022 | Drafts accepted as is; time per approval |
+| L6 | **Role-based menus.** Each person sees only their own work: ops (pickups, cases), finance (COD, wallet, invoices), founder (KPIs, money saved), vendor (pack and hand over), courier partner (their pickups and cases). Fewer menu items means less to learn. | Odenike (least privilege), Hick's law (choice time grows with options) | Menu items per role; help requests per role |
+| L7 | **Help in the place it is needed.** A "?" next to each section opens a 3-line answer with a 20-second clip, in English and Hindi, from the existing how-to guide. Empty screens explain what will appear and how to make it appear. | Medhi & Thies 2015 (short video beats text for new users), Islam 2023 | Help opened then task finished |
+| L8 | **Search everything from one box** (Ctrl+K): an order number, AWB, phone or customer name finds the order, its parcel, its cases and its money in one result. | Ops chat: most questions start with "status of AWB …" | Time to answer "where is this parcel?" |
+| L9 | **Safe by design.** Money, cancel and refund buttons always ask for a reason and show what will happen ("₹1,249 will be refunded to UPI"). Nothing that moves money is one click. Every change shows who made it and when. | Rule in §0; Kostenko 2025 (undo builds trust) | Wrong actions reversed per week |
+
+**Customer side (as on Amazon, Flipkart and Myntra)**
+
+| # | Build | From | Measured by |
+|---|---|---|---|
+| L10 | **Picture and voice first** (I1): icon, short label and a 🔊 listen button on every action; big tap areas; one action per screen; Hindi and English switch on every page. | Medhi 2011, Medhi & Thies 2015, Thies 2017, Islam 2023 | Tasks finished without help |
+| L11 | **Step trackers** for return, exchange, address change and reschedule (I2): "Step 2 of 3", a clear confirmation after each tap, and a reference number at the end. | Thakur & Chanana 2025 | Drop-off by step |
+| L12 | **A parcel timeline like the big marketplaces:** ordered → packed → shipped → out for delivery → delivered, the promised date, the courier's last place in plain words, and one main button for what the customer can do now (pay online, choose a time, call me). No courier chats, cases, agents, courier money, vendors or the Velocity map, ever (§0). | Customer runs (§3); rule in §0 | "Where is my order" calls |
+
+**Quality bar for every screen**
+
+| # | Build | From | Measured by |
+|---|---|---|---|
+| L13 | **Fast on a cheap phone and slow 4G:** first screen in under 2.5 s, interactions under 200 ms, pages under 300 KB of JavaScript, lists paged at 50 rows, and a skeleton while loading. | Web Vitals (LCP ≤ 2.5 s, INP ≤ 200 ms); load test | LCP and INP on a mid-range Android phone |
+| L14 | **Accessible:** WCAG 2.2 AA contrast, every action works by keyboard and screen reader, tap targets at least 44 px, text that can be zoomed to 200%, and status shown by words and icons, never colour alone. | WCAG 2.2 AA; Islam 2023 (low-literacy users) | Automated accessibility check with 0 serious issues |
+| L15 | **One design system** for both portals: the same buttons, colours, spacing and words everywhere, so a person who learns one screen knows them all. The customer side uses the brand's own logo and colour, so each company's customers see their brand, not ours. | Consistency heuristic (Nielsen); same-service-per-brand rule (25 Dec) | Screens using shared components |
+| L16 | **Usability check with real people before 29 Dec:** 5 tasks (book an order, chase a late pickup, approve an agent draft, set up a new brand, a customer reschedules) done by Sakshi's team and 3 customers, timed, with every point where someone got stuck fixed. | 5-user usability testing (Nielsen) | Task success rate; time per task |
+
 ## 5. Chat recheck: every problem in the courier chat
 
-Each row has a test, marked pass or fail on 26 Dec and again on 29 Dec.
+Each row has a test, marked pass or fail on 26 Dec and again on 29 Dec. Run on 26 Dec on a fresh database, in India time and in UTC: unit 150/150, e2e 192/192.
 
-| Chat problem | Platform answer | Test |
-|---|---|---|
-| Pickups pending since 6 Nov; "will pick today" repeated | Pickup case with promise time, the agent chases, escalation by playbook (F1) | Promise missed → escalated |
-| Scanned but not picked / picked but not scanned | PICKED_NOT_SCANNED case; vendor handover code | Handover without scan → case |
-| "Warehouse closed" excuse | The Proof agent replies with the warehouse hours and asks for a shutter photo | Excuse → proof request |
-| Payment not accounted, bookings blocked | Wallet and billing check, case to finance | Block → case + reason |
-| BD Air "authentication failed" | Connection check, fallback courier | Auth fail → fallback booking |
-| DA asks the seller to drop far away | PICKUP_FAR_DROP case | Logged and chased |
-| XB not picking from a location | Lane guard moves the lane to another courier | Lane switched |
-| RTO in transit for damaged packaging | Damage claim with packing photos | Claim opened |
-| COD shown on a paid order (18908-1) and refused | Store update → payment recheck → courier told | 26 Dec test passes |
-| RTO asked, but delivered (80200394713) | DELIVERED_AFTER_RTO critical case; courier liable (E3) | Case raised, nothing refunded |
-| Delivered without collecting COD ₹614 | COD reconciliation mismatch → claim | Mismatch flagged |
-| Customer address missing → RTO | Address score (D6) blocks booking until confirmed | Low score → confirm first |
-| Pincode 560064 embargo | Embargo list blocks booking and picks another courier | Blocked + switched |
-| Short shipments | Weight and count check at handover | Short → case |
-| Pickup executive harassing a customer | Conduct case, escalated to the courier manager | Case + escalation |
-| BD 5 kg rate card missing | Rate card check before booking | Missing slab → warning |
-| GST input and invoices | B1 tax invoice; courier invoice check | Invoice matches |
-| Aggregator offline on 24 Dec | Direct couriers keep booking | Bookings continue |
-| Failed delivery text from couriers | Status read by meaning (26 Dec fix) | 18 phrases pass |
+| Chat problem | Platform answer | Test | 26 Dec |
+|---|---|---|---|
+| Pickups pending since 6 Nov; "will pick today" repeated | Pickup case with promise time, the agent chases, escalation by playbook (F1) | `day11-partner`, `day26-27`: promise missed → escalated | ✅ Pass |
+| Scanned but not picked / picked but not scanned | PICKED_NOT_SCANNED case; vendor handover code | `dec18-pickups` | ✅ Pass |
+| "Warehouse closed" excuse | The Proof agent replies with the warehouse hours and asks for a shutter photo | `day11-partner`, `day9-issues` | ✅ Pass |
+| Payment not accounted, bookings blocked | Wallet and billing check, case to finance | `dec10`: grace credit, recharge case, exact amount | ✅ Pass |
+| BD Air "authentication failed" | Connection check, fallback courier | `day10-watchdog`: failover + BOOKING_FAILED case | ✅ Pass |
+| DA asks the seller to drop far away | PICKUP_FAR_DROP case | `dec18-pickups` | ✅ Pass |
+| XB not picking from a location | Pickup moved to another courier when it is not confirmed | `day3-4`: parcels moved, red flag | ✅ Pass |
+| RTO in transit for damaged packaging | Damage claim with packing photos | `dec10`, `dec24-money` | ✅ Pass |
+| COD shown on a paid order (18908-1) and refused | Store update → payment recheck → courier told | `dec26-store-sync` | ✅ Pass |
+| RTO asked, but delivered (80200394713) | DELIVERED_AFTER_RTO critical case; courier liable (E3); no money moves while the scans disagree | `dec22-courier-sync`, `dec26-events` | ✅ Pass |
+| Delivered without collecting COD ₹614 | COD reconciliation mismatch → claim | `dec24-money`, `day26-27` | ✅ Pass |
+| Customer address missing → RTO | Address check holds booking until the customer confirms | `dec7` | ✅ Pass |
+| Pincode 560064 embargo | Embargo list blocks booking and picks another courier | `dec23-routing` | ✅ Pass |
+| Short shipments | Weight check at return check-in (built). Count check at the forward handover is not built yet | `dec24-money` (returns only) | ⚠️ Partial → 27 Dec |
+| Pickup executive harassing a customer | EXECUTIVE_CONDUCT case type, critical. No test yet for the escalation to the courier manager | none | ⚠️ Partial → 27 Dec |
+| BD 5 kg rate card missing | Rate card check before booking | `dec23-routing` | ✅ Pass |
+| GST input and invoices | B1 tax invoice; courier invoice check | `dec24-money` | ✅ Pass |
+| Aggregator offline on 24 Dec | Direct couriers keep booking; Velocity bookings never repeated | `dec5` | ✅ Pass |
+| Failed delivery text from couriers | Status read by meaning (26 Dec fix) | `dec26-store-sync` | ✅ Pass |
+| The same scan sent by webhook and pull, or twice | Saved once by fingerprint; the original message kept and counted | `dec26-events` | ✅ Pass |
+| A failed attempt uploaded hours late | Saved and counted as late, status not moved back | `dec26-events` | ✅ Pass |
+| "In transit" after "delivered" | Status stays delivered; a case for a person | `dec26-events` | ✅ Pass |
+| Courier time without a zone | Read as India time on any server | `dec26-events`, `events.spec` | ✅ Pass |
+
+**Result:** 21 pass, 2 partial, 0 fail. The two partial rows are first on 27 Dec.
+
+**Busy day (26 Dec):** 160 store orders in with 0 errors (p95 193 ms); 160 one-click bookings with 0 errors (p95 435 ms); every screen p95 under 0.25 s. Then 480 courier messages for the 160 parcels, with duplicates sent at the same moment: 0 failed, in 3 seconds, exactly one "in transit" row per parcel, 0 duplicate rows, and all 480 messages kept with repeats counted.
 
 ## 6. Day by day (locked)
 
@@ -368,6 +412,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 
 ### 27 Dec (Sun): reliable pipeline, booking team, customer basics
 
+00. **The two partial chat rows from 26 Dec (§5):** parcel count check at the forward handover (short shipments) and the escalation test for a conduct case.
 0. **Courier events, second half:**
    - K4 lag per courier;
    - K5 confidence and escalation by consequence;
@@ -379,7 +424,8 @@ The order is fixed: first what can lose money or data, then what customers and t
 1. **Booking team (B1–B5):** GST invoice, bulk actions, A4 labels, multi-box, the side-by-side walkthrough.
 2. **D1 reason codes and D2 fixed RTO counting**, because the later items are measured through them.
 3. **Customer (C1–C6):** exchange, refund status, the two-reply limit, rating, delivery code, missed reverse pickup.
-4. Tests for each. Commit, push, CI.
+4. **UI/UX, first half (L1–L4, L6):** exception-first home, plain status with the next step, guided 5-step setup for a new company, one-screen and bulk booking, role-based menus.
+5. Tests for each. Commit, push, CI.
 
 ### 28 Dec (Mon): control tower, agent oversight, research features
 
@@ -397,7 +443,8 @@ The order is fixed: first what can lose money or data, then what customers and t
 5. **K9 hash-chained history, K14 courier data quality score, K15 retention.**
 6. **KPI page (G)**, adding courier data quality, incidents by cause, agent reversal rate and approvals per hour.
 7. Audit P2 #13–#18.
-8. Tests for each. Commit, push, CI.
+8. **UI/UX, second half (L5, L7–L15):** approval cards, help in place, search everything, safe money buttons, customer picture-and-voice screens, step trackers, marketplace-style timeline, speed on a cheap phone, accessibility, one design system with each brand's own logo.
+9. Tests for each. Commit, push, CI.
 
 ### 29 Dec (Tue): publish run
 
@@ -415,6 +462,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 3. **Agent run (F4)** through every chat pattern, with the oversight checks (J).
 4. **Busy day** at 100s of orders, including a burst of repeated webhooks.
 5. **Walk every role** (founder, ops, ops manager, finance, vendor, courier), then the customer portal on a phone in Hindi and English. Customers see no backend detail.
+5a. **Usability check (L16):** the 5 timed tasks with Sakshi's team and 3 customers, including a new company setting itself up alone; fix every point where someone got stuck.
 6. **Fix and repeat** until a full run is clean.
 7. **Update the docs:**
    - README;
@@ -521,8 +569,9 @@ These items need weeks of our own data, so building them now would only be guess
 
 - §3 checks pass on a fresh database and in CI.
 - Every §5 row passes.
-- Every A–K item planned up to 29 Dec is built, tested and visible to the right role, and hidden from customers where it is backend. Items under "After 29 Dec" are listed in the README as next.
+- Every A–L item planned up to 29 Dec is built, tested and visible to the right role, and hidden from customers where it is backend. Items under "After 29 Dec" are listed in the README as next.
 - Courier events: zero duplicate scans, zero dropped late scans, zero status reversals and zero money changes on held orders in the busy-day and burst tests.
 - Agent: every write goes through a tool, every action has a mode and a log row, and the random check is running.
+- UI/UX: a new company sets up and books its first parcel alone in under 15 minutes; every screen loads in under 2.5 s on a mid-range phone and passes the accessibility check with 0 serious issues.
 - README, how-to guide and PDF are updated.
 - Azure runs the pushed version, and the final demo works there.
