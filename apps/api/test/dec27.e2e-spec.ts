@@ -408,7 +408,7 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     expect([...scores].sort((a: number, b: number) => b - a)).toEqual(scores);
     const keys = r.items.map((i: { key: string }) => i.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(r.items[0].headline).toMatch(/^\d+ /);
+    expect(r.items[0].headline).toMatch(/ · \d+ (order|case|pickup)s? /);
     expect(typeof r.onTrack).toBe('number');
     expect(r.allClear).toBe(false);
   });

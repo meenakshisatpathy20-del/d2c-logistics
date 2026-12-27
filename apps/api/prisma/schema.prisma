@@ -816,6 +816,8 @@ model ChatMessage {
   @@index([brandId, sentAt])
   @@index([brandId, courierCode, sentAt])
   @@index([brandId, outbox])
+  /// "Which chat messages belong to this case?" is asked for every reminder: an index on the array, not a scan of every message.
+  @@index([flagIds], type: Gin)
 }
 
 /**

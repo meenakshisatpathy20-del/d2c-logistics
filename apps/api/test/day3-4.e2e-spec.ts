@@ -137,7 +137,8 @@ describe('Day 3-4: bookings, documents, pickups, today (e2e)', () => {
       expect(flag?.ownerId).toBeTruthy();
     }
     expect(after.events.length).toBeGreaterThan(1);
-  });
+    // 63 full job runs (31 hours in 30-minute steps): 5 s here, about 27 s on the CI machine on 26 Dec, so it gets its own limit.
+  }, 120_000);
 
   it('advance COD: the courier collects only the balance, and the label says so', async () => {
     const res = await agent
