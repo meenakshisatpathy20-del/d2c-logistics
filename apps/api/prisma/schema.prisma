@@ -272,6 +272,9 @@ model Shipment {
   status           ShipmentStatus @default(BOOKED)
   chargedAmount    Decimal        @db.Decimal(12, 2)
   chargedWeightG   Int
+  /// One order in several boxes: how many, and the AWB of each box after the first.
+  boxCount         Int            @default(1)
+  childAwbs        String[]       @default([])
   courierWeightG   Int? // weight the courier measured at pickup; above chargedWeightG = weight dispute
   weightExtra      Decimal?       @db.Decimal(12, 2) // extra freight the courier billed for its higher weight
   returnRequest    ReturnRequest?

@@ -53,7 +53,7 @@ export class ShipmentsController {
     const a = parse(BulkActionSchema, body);
     const by = { id: req.user?.id, name: req.user?.name ?? 'Our team' };
     const results: Array<{ id: string; ok: boolean; result: string }> = [];
-    for (const id of [...new Set(a.ids)]) {
+    for (const id of new Set(a.ids)) {
       try {
         if (a.action === 'REATTEMPT') {
           const r = await this.consignee.requestReattempt(id, a.reason, by, a.on ?? null);

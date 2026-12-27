@@ -117,6 +117,8 @@ export type BookOrderInput = {
   slot?: { day: "today" | "next"; startHour: number };
   /** GST e-way bill, for orders of ₹50,000 or more. */
   ewayBill?: string;
+  /** One order in several boxes (each gets its own AWB). */
+  boxes?: number;
 };
 
 export type BookedShipment = {

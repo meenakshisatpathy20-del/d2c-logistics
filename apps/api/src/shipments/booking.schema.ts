@@ -23,6 +23,8 @@ export const BookOrderSchema = z.object({
   /** Advance the customer already paid online for a COD order (Rs 49 / Rs 99 at D2C Mall). */
   codAdvance: z.number().nonnegative().optional(),
   weightGrams: z.number().int().positive().max(50_000),
+  /** Boxes in this order (multi-box): weight and size are for all of them together. */
+  boxes: z.number().int().min(1).max(10).optional(),
   lengthCm: z.number().int().positive().max(200),
   breadthCm: z.number().int().positive().max(200),
   heightCm: z.number().int().positive().max(200),

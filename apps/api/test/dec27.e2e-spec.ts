@@ -133,4 +133,18 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     expect(cancel.body.results.find((r: { id: string }) => r.id === moving.id).ok).toBe(false);
     expect((await prisma.shipment.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe('CANCELLED');
   });
+
+  it('one order in 3 boxes: an AWB per box and a label per box, marked box 1 of 3 and so on', async () => {
+    await founder.post('/api/shipments').send(parcel('M0', { boxes: 11 })).expect(400);
+    const s = await book('M1', { boxes: 3, weightGrams: 4500, lengthCm: 40, breadthCm: 30, heightCm: 30 });
+    expect(s.boxCount).toBe(3);
+    expect(s.childAwbs).toHaveLength(2);
+    expect(new Set([s.awb, ...s.childAwbs]).size).toBe(3);
+    const labels = await pdf(`/api/labels.pdf?ids=${s.id}`).expect(200);
+    const pages = (labels.body as Buffer).toString('latin1').match(/\/Type \/Page\b/g) ?? [];
+    expect(pages).toHaveLength(3);
+    // With the invoice: 3 labels, then one invoice for the order.
+    const withInvoice = await pdf(`/api/labels.pdf?ids=${s.id}&invoice=1`).expect(200);
+    expect((withInvoice.body as Buffer).toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(4);
+  });
 });

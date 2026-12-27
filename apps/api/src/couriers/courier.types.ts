@@ -88,6 +88,8 @@ export interface BookingRequest extends RateRequest {
   productName?: string;
   /** GST e-way bill for parcels worth ₹50,000 or more. */
   ewayBill?: string;
+  /** One order in several boxes (MPS). Weight and size are for all boxes together. */
+  boxes?: number;
 }
 
 export const BookingRequestSchema = RateRequestSchema.extend({
@@ -102,6 +104,8 @@ export interface BookingResult {
   chargedWeightGrams: number;
   expectedDelivery: Date;
   labelUrl: string | null;
+  /** Multi-box: an AWB for each box after the first (the first box carries the main AWB). */
+  childAwbs?: string[];
 }
 
 export type ScanStatus =
@@ -128,6 +132,8 @@ export interface CourierAdapter {
   readonly code: string;
   readonly name: string;
   readonly mode: CourierMode;
+  /** Takes one order in several boxes, each with its own AWB (MPS). */
+  readonly multiBox?: boolean;
   quote(req: RateRequest): RateQuote;
   book(req: BookingRequest, now?: Date): Promise<BookingResult>;
   /** etaDays should be the quote's etaDays, so tracking matches the expected delivery date. */

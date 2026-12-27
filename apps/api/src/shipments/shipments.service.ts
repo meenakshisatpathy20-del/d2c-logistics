@@ -206,6 +206,13 @@ export class ShipmentsService {
         continue;
       }
       if (open.slotStart.getTime() - now.getTime() < 2 * 60 * 60 * 1000 || closedReason(open.slotStart)) continue;
+      // Several boxes need a courier that gives each box its own AWB.
+      const boxes = input.boxes ?? 1;
+      if (boxes > 1 && !this.couriers.get(q.courierCode).multiBox) {
+        failures.push({ courierCode: q.courierCode, courierName: q.courierName, reason: `does not take one order in ${boxes} boxes` });
+        if (input.courierCode) throw new BadRequestException(`${q.courierName} does not take one order in ${boxes} boxes here. Pick another courier, or book the boxes as separate orders.`);
+        continue;
+      }
       try {
         const booked = await this.couriers.bookWith(
           q.courierCode,
@@ -216,6 +223,7 @@ export class ShipmentsService {
             consignee: { name: input.customerName, phone: input.customerPhone, address: input.addressLine, city: input.city ?? '', state: input.state ?? '', pincode: input.pincode },
             pickupLocation: warehouse.name,
             ewayBill: ewayBill ?? undefined,
+            boxes: input.boxes ?? 1,
             orderValue: input.orderValue,
             productName: input.productName ?? (Array.isArray(existing?.items) ? (existing.items[0] as { name?: string })?.name : undefined),
           },
@@ -283,6 +291,8 @@ export class ShipmentsService {
           status: 'BOOKED',
           chargedAmount: booked.chargedAmount,
           chargedWeightG: booked.chargedWeightGrams,
+          boxCount: input.boxes ?? 1,
+          childAwbs: booked.childAwbs ?? [],
           etaDays: picked.etaDays,
           expectedDelivery: booked.expectedDelivery,
           pickupId: pickup.id,

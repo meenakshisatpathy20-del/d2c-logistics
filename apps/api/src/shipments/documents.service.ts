@@ -55,7 +55,9 @@ export class DocumentsService {
       include: { courier: true, pickup: true, order: { include: { pickupWarehouse: true, rtoWarehouse: true } } },
     });
     if (!found.length) throw new NotFoundException('Shipment not found');
-    const ordered = shipmentIds.map((id) => found.find((s) => s.id === id)).filter((s): s is (typeof found)[number] => !!s);
+    const parcels = shipmentIds.map((id) => found.find((s) => s.id === id)).filter((s): s is (typeof found)[number] => !!s);
+    // A multi-box order gets one label per box, each with that box's AWB.
+    const ordered = parcels.flatMap((s) => Array.from({ length: Math.max(1, s.boxCount) }, (_, i) => Object.assign(Object.create(null) as object, s, { box: i + 1 }) as (typeof found)[number] & { box: number }));
     const doc = new PDFDocument({ size: [288, 432], margin: 0, autoFirstPage: false, info: { Title: ordered.length === 1 ? `Label ${ordered[0].awb}` : `${ordered.length} labels` } });
     if (opts.a4) {
       // 2 x 2 on A4: each 4 x 6 label at 94%, with cut lines between.
@@ -69,12 +71,12 @@ export class DocumentsService {
           doc.restore();
         }
       }
-      if (opts.invoice) for (const s of ordered) await this.drawInvoice(doc, s.id);
+      if (opts.invoice) for (const s of parcels) await this.drawInvoice(doc, s.id);
     } else {
       for (const s of ordered) {
         doc.addPage({ size: [288, 432], margin: 0 });
         await this.drawLabel(doc, s);
-        if (opts.invoice) await this.drawInvoice(doc, s.id);
+        if (opts.invoice && s.box === s.boxCount) await this.drawInvoice(doc, s.id);
       }
     }
     return toBuffer(doc);
@@ -164,6 +166,7 @@ export class DocumentsService {
   private async drawLabel(
     doc: PDFKit.PDFDocument,
     s: Awaited<ReturnType<PrismaService['shipment']['findFirstOrThrow']>> & {
+      box?: number;
       courier: { name: string };
       pickup: { slotStart: Date } | null;
       order: Awaited<ReturnType<PrismaService['order']['findFirstOrThrow']>> & {
@@ -182,9 +185,16 @@ export class DocumentsService {
       doc.font('Helvetica-Bold').fontSize(9).fillColor('#B54708').text('DEMO', W - 76, 39, { width: 62, align: 'center' });
     }
 
-    const barcode = await bwipjs.toBuffer({ bcid: 'code128', text: s.awb, scale: 3, height: 14, includetext: false });
+    const box = s.box ?? 1;
+    const code = box > 1 ? (s.childAwbs[box - 2] ?? s.awb) : s.awb;
+    const barcode = await bwipjs.toBuffer({ bcid: 'code128', text: code, scale: 3, height: 14, includetext: false });
     doc.image(barcode, 14, 62, { width: W - 28, height: 58 });
-    doc.font('Courier-Bold').fontSize(14).fillColor(NAVY).text(s.awb, 14, 124, { width: W - 28, align: 'center' });
+    doc.font('Courier-Bold').fontSize(14).fillColor(NAVY).text(code, 14, 124, { width: W - 28, align: 'center' });
+    if (s.boxCount > 1) {
+      doc.save().roundedRect(W - 96, 12, 82, 18, 4).fill(NAVY).restore();
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF').text(`BOX ${box} OF ${s.boxCount}`, W - 96, 17, { width: 82, align: 'center' });
+      if (box > 1) doc.font('Helvetica').fontSize(7).fillColor(MUTED).text(`Main AWB ${s.awb}`, 14, 138, { width: W - 28, align: 'center' });
+    }
 
     doc.moveTo(14, 146).lineTo(W - 14, 146).strokeColor('#E6EAF0').stroke();
     doc.font('Helvetica').fontSize(8).fillColor(MUTED).text('DELIVER TO', 14, 154);
