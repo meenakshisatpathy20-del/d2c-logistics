@@ -65,6 +65,12 @@ export const PushScanSchema = z.object({
         remark: z.string().trim().max(200).default(''),
         /** The courier's own status code, if it sends one (e.g. EOD-74). */
         code: z.string().trim().max(30).optional(),
+        /** The delivery date the courier now promises, if it sends one (India time without a zone). */
+        edd: z
+          .union([z.string().trim().min(8).max(40), z.date()])
+          .optional()
+          .transform((v) => (v ? courierTime(v) : undefined))
+          .refine((d) => !d || !Number.isNaN(d.getTime()), 'edd must be a date'),
         // A time without a zone is India time (couriers send local time), on any server.
         at: z.union([z.string().trim().min(8).max(40), z.date()]).transform((v, ctx) => {
           const d = courierTime(v);
@@ -640,6 +646,7 @@ export class InboundService {
           remark: s.remark,
           occurredAt: s.at,
           ...(s.code ? { statusCode: s.code } : {}),
+          ...(s.edd ? { expectedDelivery: s.edd } : {}),
         });
     }
     if (unknown.length) {

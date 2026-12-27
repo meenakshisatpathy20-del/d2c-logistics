@@ -1,3 +1,4 @@
+import { cityOf, distanceKm } from './places.js';
 /**
  * Truth check: courier scans that contradict each other are never closed
  * quietly. Example from our own orders: a parcel marked "Returning to seller"
@@ -75,3 +76,34 @@ export function timeDoubt(scans: Array<{ status: string; occurredAt: Date }>, re
 /** K5: how sure we are of a status change. HIGH applies fully; MEDIUM applies without customer messages or money; LOW is held. */
 export type Confidence = 'HIGH' | 'MEDIUM' | 'LOW';
 export const confidenceOf = (conflict: Conflict | null, doubt: Conflict | null): Confidence => (conflict ? 'LOW' : doubt ? 'MEDIUM' : 'HIGH');
+
+/**
+ * K6: a parcel "jumps" between far-apart cities faster than a plane plus the trucks on each end
+ * could move it (over 300 km at more than 500 km/h between two scans). Usually a scan keyed
+ * at the wrong hub or a wrong time. Like an odd time, it is applied with medium confidence.
+ */
+export const JUMP_MIN_KM = 300;
+export const JUMP_MAX_KMH = 500;
+export function placeJump(scans: Array<{ status: string; occurredAt: Date; location?: string | null }>, only?: Array<{ occurredAt: Date; status: string }>): Conflict | null {
+  const placed = [...scans]
+    .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime())
+    .map((s) => ({ s, c: cityOf(s.location) }))
+    .filter((x): x is { s: (typeof scans)[number]; c: NonNullable<ReturnType<typeof cityOf>> } => !!x.c);
+  const isNew = (s: { occurredAt: Date; status: string }) => !only || only.some((o) => o.occurredAt.getTime() === s.occurredAt.getTime() && o.status === s.status);
+  for (let i = 1; i < placed.length; i++) {
+    const a = placed[i - 1];
+    const b = placed[i];
+    if (a.c.city === b.c.city || (!isNew(a.s) && !isNew(b.s))) continue;
+    const km = distanceKm(a.c.at, b.c.at);
+    const hours = Math.max(1 / 60, (b.s.occurredAt.getTime() - a.s.occurredAt.getTime()) / 3_600_000);
+    if (km >= JUMP_MIN_KM && km / hours > JUMP_MAX_KMH) {
+      const mins = Math.round(hours * 60);
+      return {
+        title: 'Parcel jumped between far-apart cities',
+        why: `Scanned at ${a.s.location} (${when(a.s.occurredAt)}), then at ${b.s.location} (${when(b.s.occurredAt)}): ${Math.round(km)} km in ${mins < 120 ? `${mins} minutes` : `${Math.round(hours)} hours`}.`,
+        action: 'Ask the courier which hub really has the parcel',
+      };
+    }
+  }
+  return null;
+}

@@ -12,7 +12,7 @@ import { CouriersService } from '../couriers/couriers.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { TrackingScan } from '../couriers/courier.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { type Conflict, confidenceOf, statusConflict, timeDoubt } from './truth.js';
+import { type Conflict, confidenceOf, placeJump, statusConflict, timeDoubt } from './truth.js';
 import { canMove, foldStatus, payloadHash, scanFingerprint } from './events.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -73,6 +73,7 @@ export class TrackingService {
       const rawId = live && candidates.length ? await this.keepRaw(brandId, s.courierCode, 'API_PULL', { awb: s.awb, scans: journey }) : null;
       const added = candidates.length ? await this.save(s, candidates, live ? 'API_PULL' : 'DEMO', rawId, now) : [];
       scans += await this.apply(brandId, s, added, now);
+      if (live) await this.dateMoved(brandId, s, journey, now);
     }
 
     if (scans) this.log.log({ scans });
@@ -171,6 +172,7 @@ export class TrackingService {
         continue;
       }
       const n = added.length ? await this.apply(brandId, s, added, now) : 0;
+      await this.dateMoved(brandId, s, sorted, now);
       const late = added.filter((e) => e.late).length;
       out.push({ awb, result: n ? `${n} new scan${n > 1 ? 's' : ''} applied${late ? ` (${late} late: kept in the history, status unchanged)` : ''}` : 'Picked up' });
     }
@@ -191,6 +193,29 @@ export class TrackingService {
       ON CONFLICT ("courierCode", "payloadHash") DO UPDATE SET "seenCount" = "CarrierEventRaw"."seenCount" + 1`;
     if (n < 1) throw new Error('Courier message not saved');
     return (await this.prisma.carrierEventRaw.findUniqueOrThrow({ where, select: { id: true } })).id;
+  }
+
+  /**
+   * K8: the courier moved the expected delivery date. Saved on the shipment and the customer is told
+   * once per new day (so a scan repeating the same date sends nothing). Not while the scans
+   * contradict each other, and not once the parcel is out for delivery, delivered or returning.
+   */
+  private async dateMoved(brandId: string, s: Tracked, journey: TrackingScan[], now: Date) {
+    const edd = [...journey].reverse().find((e) => e.expectedDelivery)?.expectedDelivery;
+    if (!edd || Number.isNaN(edd.getTime())) return false;
+    const fresh = await this.prisma.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { status: true, expectedDelivery: true } });
+    const day = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    if (fresh.expectedDelivery && day(fresh.expectedDelivery) === day(edd)) return false;
+    await this.prisma.shipment.update({ where: { id: s.id }, data: { expectedDelivery: edd } });
+    if (!fresh.expectedDelivery || !['PICKED_UP', 'IN_TRANSIT', 'NDR'].includes(fresh.status)) return false;
+    const scans = [...s.events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+    if (statusConflict(scans, { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) })) return false;
+    const show = (d: Date) => d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' });
+    await sendCustomerUpdate(this.alerts, {
+      brandId, shipmentId: s.id, step: 'NEW_DATE', phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
+      courier: s.courier.name, cod: 0, now, lang: langOf(s.order), date: show(edd), was: show(fresh.expectedDelivery), dayKey: day(edd),
+    });
+    return true;
   }
 
   /**
@@ -244,6 +269,7 @@ export class TrackingService {
     let status = s.status as Status;
     let conflict: Conflict | null = null;
     let doubt: Conflict | null = null;
+    let jump: Conflict | null = null;
     let lastScanAt = s.lastScanAt ?? last.occurredAt;
     if (added.length) {
       // Forward only: a scan never moves the parcel back (a delivered parcel stays delivered;
@@ -263,7 +289,9 @@ export class TrackingService {
       }
       // Truth check: scans that contradict each other hold the order until someone has proof.
       conflict = statusConflict([...s.events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime()), { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
-      doubt = status !== s.status ? timeDoubt(fresh, now) : null;
+      // A far-city jump is checked on every new scan, the odd time only when the status moves.
+      jump = placeJump(s.events, added);
+      doubt = (status !== s.status ? timeDoubt(fresh, now) : null) ?? jump;
       const confidence = confidenceOf(conflict, doubt);
       await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
       if (status !== s.status) {
@@ -360,7 +388,7 @@ export class TrackingService {
       await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, conflict ? 'Held: the courier scans contradict each other' : status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');
     }
     if (doubt && !conflict) {
-      await this.raise(brandId, s.id, 'SCAN_TIME_ODD', 'WARNING', 'SUPPORT', {
+      await this.raise(brandId, s.id, doubt === jump ? 'SCAN_PLACE_ODD' : 'SCAN_TIME_ODD', 'WARNING', 'SUPPORT', {
         title: doubt.title,
         message: `${s.courier.name} · AWB ${s.awb} · ${doubt.why} Applied, but no customer message or money change until it is confirmed.`,
         action: doubt.action,

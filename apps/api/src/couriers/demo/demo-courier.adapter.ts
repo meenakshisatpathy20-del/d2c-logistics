@@ -150,8 +150,9 @@ export class DemoCourierAdapter implements CourierAdapter {
     // All plan times are offsets from t0 (booking time).
     const deliverAt = (etaDays + 1) * DAY - 4 * HOUR;
     // The parcel reaches the destination hub half a day before delivery
-    // (never before it has left the origin hub).
-    const destHubAt = Math.max(31 * HOUR, deliverAt - 12 * HOUR);
+    // (never sooner than 6 hours after it left the origin hub: no truck or plane is faster,
+    // and the far-city jump check would rightly question it).
+    const destHubAt = Math.max(36 * HOUR, deliverAt - 12 * HOUR);
     const origin = 'Origin hub';
     const dest = 'Destination hub';
 

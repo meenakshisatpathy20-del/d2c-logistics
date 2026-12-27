@@ -29,6 +29,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, Suspense, useCallback, useContext, useEffect, useState } from "react";
 import { BookingPanel } from "@/components/booking/booking-panel";
 import { Logo } from "@/components/ui/logo";
+import { ViewToggle } from "@/components/shell/view-toggle";
 import { getBell, getIssues, getMe, getOrders, logout, markAllRead, markRead, type Me } from "@/lib/api";
 import { AnimatePresence, motion } from "motion/react";
 import { useLive } from "@/lib/use-live";
@@ -126,6 +127,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <CommandBar />
             <span className="ml-auto" />
             <TeamFaces />
+            <ViewToggle />
             <RecordsMenu role={me?.role} />
             <BellMenu />
             <UserMenu me={me} />

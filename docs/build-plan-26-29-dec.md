@@ -485,12 +485,12 @@ The order is fixed: first what can lose money or data, then what customers and t
 | D2 RTO% one fixed way (window ends 14 days ago, in-transit left out, Oct–Nov apart, by pin prefix and value band) | ✅ Done | `couriers/rto-rate.ts`, `GET /scorecards/rto-rate` |
 | K4 courier lag p50 and p95 per day | ✅ Done | `GET /scorecards/lag` |
 | K5 confidence on every status change (HIGH / MEDIUM / LOW) | ✅ Done: medium = applied, no customer message, no money, case on the courier | `truth.ts`, `ShipmentTransition.confidence` |
-| K6 more contradiction rules | 🟡 Delivered before pickup, future time, over 30 days old added; far-city jump in minutes not built (needs hub coordinates) | `truth.ts` |
-| K8 message only on a real change | 🟡 One message per step per parcel, a new failed attempt asks again; no message yet when only the expected date changes | `customer-updates.ts` |
+| K6 more contradiction rules | ✅ Delivered before pickup, future time, over 30 days old, and a jump between far-apart cities (over 300 km faster than 500 km/h, from a table of about 100 Indian cities and courier hub towns) | `truth.ts`, `places.ts` |
+| K8 message only on a real change | ✅ One message per step per parcel, a new failed attempt asks again, and a new delivery date from the courier (pull or webhook) tells the customer once per new day | `customer-updates.ts`, `tracking.service.ts` dateMoved() |
 | K10 outbox with lock, confirmation, 3 tries, dead letter and replay | ✅ Done; the bridge now confirms each send | `room.service.ts`, `bridge/index.mjs` |
 | K12 nightly reconciliation at 2 am | ✅ Done (live couriers only) | `tracking.service.ts` reconcile() |
 | #12 batched tracking (50 AWBs per Delhivery call) | ✅ Done | `delhivery.adapter.ts` trackMany() |
-| L1 exception-first home, L2 plain status with next step, L3 5-step setup, L4 one-screen and bulk booking with reasons and keys, L6 role menus | ✅ Done | `needs-you.tsx`, `plain-status.ts`, `/setup`, `orders-view.tsx`, `app-shell.tsx` |
+| L1 exception-first home, L2 plain status with next step, L3 5-step setup, L4 one-screen and bulk booking with reasons and keys, L6 role menus, Simple / Full view (new users see only what needs them and fewer columns) | ✅ Done | `needs-you.tsx`, `plain-status.ts`, `/setup`, `orders-view.tsx`, `app-shell.tsx` |
 
 **B5 booking-day walkthrough, side by side:**
 
