@@ -5,15 +5,36 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { PrismaService } from './../src/prisma/prisma.service.js';
+import { inflateSync } from 'node:zlib';
 import { signedIn } from './sign-in.js';
 import { createToken } from './../src/auth/session.js';
 import { CouriersService } from './../src/couriers/couriers.service.js';
+import { TrackingService } from './../src/tracking/tracking.service.js';
 import { ReturnsService } from './../src/returns/returns.service.js';
 import { brandContext } from './../src/common/brand-context.js';
 
 process.env.JOBS_ENABLED = 'false';
 process.env.COURIER_WEBHOOK_TOKEN_BLITZ = 'blitz-token-dec27-1234';
+process.env.AGENT_INBOUND_TOKEN = 'bridge-token-dec27-1234';
 const run = `Q${Date.now().toString(36).toUpperCase()}`;
+
+/** The words printed on a PDF page: content streams inflated, PDFKit's hex text strings decoded. */
+function pdfText(buf: Buffer) {
+  const raw = buf.toString('latin1');
+  let out = '';
+  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    let body: string;
+    try {
+      body = inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');
+    } catch {
+      continue;
+    }
+    for (const t of body.matchAll(/<([0-9a-fA-F]+)>/g)) out += Buffer.from(t[1], 'hex').toString('latin1');
+    for (const t of body.matchAll(/\(((?:\\.|[^\\)])*)\)/g)) out += t[1];
+    out += '\n';
+  }
+  return out;
+}
 
 describe('27 Dec: short handovers, misconduct to the manager, booking-team tools, customer exchange (e2e)', () => {
   let app: INestApplication<App>;
@@ -245,11 +266,13 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     await scan(big.awb, [['Picked Up', 20], ['Out for Delivery', 1]]);
     const sms = await prisma.notification.findFirstOrThrow({ where: { kind: 'CUSTOMER_OUT_FOR_DELIVERY', body: { contains: big.order.orderNumber } } });
     expect(sms.body).toContain(`Delivery code ${big.deliveryCode}`);
-    const label = (await pdf(`/api/shipments/${big.id}/label.pdf`).expect(200)).body as Buffer;
-    expect(label.toString('latin1')).not.toContain(big.deliveryCode!);
+    const label = pdfText((await pdf(`/api/shipments/${big.id}/label.pdf`).expect(200)).body as Buffer);
+    expect(label).toContain('DELIVER ONLY WITH THE CUSTOMER');
+    expect(label).toContain(big.awb);
+    expect(label).not.toContain(big.deliveryCode!);
   });
 
-  it("a customer's third request in a week goes to a person who calls within 2 hours", async () => {
+  it("a customer asking about the same thing a third time in a week goes to a person who calls within 2 hours", async () => {
     const s = await book('T1', { customerPhone: `98125${String(Date.now()).slice(-5)}` });
     await scan(s.awb, [['Picked Up', 20], ['In Transit', 10]]);
     const tok = await customer(s.order.orderNumber);
@@ -261,5 +284,120 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     expect(three.body.message).toMatch(/call you within 2 hours/);
     const f = await prisma.redFlag.findFirstOrThrow({ where: { orderId: s.orderId, title: { startsWith: 'Asked 3 times' } } });
     expect(f).toMatchObject({ severity: 'CRITICAL', waitingOn: 'OURS' });
+  });
+
+  it('every failed delivery and return gets one reason code with its fix; RTO% is counted one fixed way', async () => {
+    const s = await book('RC1', { paymentMode: 'COD' });
+    const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    await request(app.getHttpServer()).post('/api/couriers/BLITZ/webhook').set('x-courier-token', 'blitz-token-dec27-1234')
+      .send({ scans: [{ awb: s.awb, status: 'Picked Up', location: 'Mumbai hub', at: at(30) }, { awb: s.awb, status: 'Undelivered', location: 'Pune', remark: 'Unable to locate address, customer phone off', at: at(4) }] }).expect(200);
+    let ship = await prisma.shipment.findUniqueOrThrow({ where: { id: s.id } });
+    expect(ship.status).toBe('NDR');
+    expect(ship.failReason).toBe('ADDRESS_NOT_FOUND');
+    expect((await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'NDR' } })).message).toMatch(/Reason: Address not found → Ask the customer for a map pin/);
+    await request(app.getHttpServer()).post('/api/couriers/BLITZ/webhook').set('x-courier-token', 'blitz-token-dec27-1234')
+      .send({ scans: [{ awb: s.awb, status: 'RTO Initiated', location: 'Pune', remark: 'Customer refused delivery', at: at(1) }] }).expect(200);
+    ship = await prisma.shipment.findUniqueOrThrow({ where: { id: s.id } });
+    expect(ship.failReason).toBe('REFUSED');
+    expect((await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'RTO' } })).message).toMatch(/Customer refused →/);
+
+    const r = (await founder.get('/api/scorecards/rto-rate').expect(200)).body;
+    expect(r.rule).toMatch(/ends 14 days ago/);
+    expect(r.cod).toHaveProperty('ended');
+    expect(r.byValue).toHaveLength(5);
+  });
+
+  it('bridge outbox: claimed once under a lock, SENT only on confirmation, retried, then dead with the reason and a replay', async () => {
+    const brandId = (await prisma.brand.findUniqueOrThrow({ where: { slug: 'd2c' } })).id;
+    const msg = (n: string) =>
+      prisma.chatMessage.create({ data: { brandId, source: 'AGENT', courierCode: 'BLITZ', sender: 'Chaser agent', party: 'AGENT', sentAt: new Date(), body: `${run} ${n}`, refs: [], kind: 'ASK', flagIds: [], unmatched: [], readBy: 'RULES', hash: `${run}-${n}`, agent: 'CHASER', toGroup: true, outbox: 'PENDING' } });
+    const a = await msg('ok');
+    const b = await msg('fails');
+    const bridge = (path: string) => request(app.getHttpServer()).get(path).set('x-agent-token', 'bridge-token-dec27-1234');
+    const ack = (items: object[]) => request(app.getHttpServer()).post('/api/room/bridge/ack').set('x-agent-token', 'bridge-token-dec27-1234').send({ items }).expect(200);
+    const drain = async () => {
+      const got: Array<{ id: string; gen: number }> = [];
+      for (let i = 0; i < 30; i++) {
+        const page = (await bridge('/api/room/bridge/outbox').expect(200)).body as Array<{ id: string; gen: number }>;
+        if (!page.length) break;
+        got.push(...page);
+      }
+      return got;
+    };
+    // Two bridges asking at the same moment never get the same message.
+    const [p1, p2] = await Promise.all([bridge('/api/room/bridge/outbox'), bridge('/api/room/bridge/outbox')]);
+    const ids = [...p1.body, ...p2.body].map((m: { id: string }) => m.id);
+    expect(ids.length).toBe(new Set(ids).size);
+    const first = [...p1.body, ...p2.body, ...(await drain())].filter((m: { id: string }) => [a.id, b.id].includes(m.id));
+    expect(first.map((m: { gen: number }) => m.gen)).toEqual([1, 1]);
+    expect((await prisma.chatMessage.findUniqueOrThrow({ where: { id: a.id } })).outbox).toBe('CLAIMED');
+    // Not confirmed: handed out again after the gap, with a new claim number.
+    await prisma.chatMessage.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { claimedAt: new Date(Date.now() - 3 * 60_000) } });
+    const second = (await drain()).filter((m) => [a.id, b.id].includes(m.id));
+    expect(second.map((m) => m.gen)).toEqual([2, 2]);
+    // A late confirmation of the first claim changes nothing; the current one marks it SENT.
+    expect((await ack([{ id: a.id, gen: 1, ok: true }])).body.applied).toBe(0);
+    expect((await ack([{ id: a.id, gen: 2, ok: true }])).body.applied).toBe(1);
+    expect((await prisma.chatMessage.findUniqueOrThrow({ where: { id: a.id } })).outbox).toBe('SENT');
+    // The other keeps failing: third try, then dead with the reason.
+    await ack([{ id: b.id, gen: 2, ok: false, error: 'No WhatsApp group found for BLITZ' }]);
+    await prisma.chatMessage.update({ where: { id: b.id }, data: { claimedAt: new Date(Date.now() - 5 * 60_000) } });
+    const third = (await drain()).find((m) => m.id === b.id)!;
+    expect(third.gen).toBe(3);
+    await ack([{ id: b.id, gen: 3, ok: false, error: 'No WhatsApp group found for BLITZ' }]);
+    const dead = await prisma.chatMessage.findUniqueOrThrow({ where: { id: b.id } });
+    expect(dead).toMatchObject({ outbox: 'DEAD', outboxTries: 3, outboxError: 'No WhatsApp group found for BLITZ' });
+    expect((await drain()).some((m) => m.id === b.id)).toBe(false);
+    expect((await founder.get('/api/room/bridge/dead').expect(200)).body.some((m: { id: string }) => m.id === b.id)).toBe(true);
+    // A person replays it once the group is fixed.
+    await founder.post(`/api/room/bridge/dead/${b.id}/replay`).expect(200);
+    expect((await drain()).find((m) => m.id === b.id)?.gen).toBe(4);
+    await founder.post(`/api/room/bridge/dead/${a.id}/replay`).expect(400);
+  });
+
+  it('nightly reconciliation: a delivery the webhook never sent is found from the courier record and applied once (source RECON)', async () => {
+    const s = await book('NR1');
+    await scan(s.awb, [['Picked Up', 30], ['In Transit', 20]]);
+    const blitz = app.get(CouriersService).get('BLITZ') as { mode: string };
+    const mode = blitz.mode;
+    Object.defineProperty(blitz, 'mode', { value: 'LIVE', configurable: true });
+    const at = (h: number) => new Date(Date.now() - h * 3_600_000);
+    const spy = vi.spyOn(app.get(CouriersService).get('BLITZ'), 'track').mockImplementation(async (awb: string) =>
+      awb === s.awb
+        ? [
+            { status: 'PICKED_UP', location: 'Mumbai hub', remark: '', occurredAt: at(30) },
+            { status: 'OUT_FOR_DELIVERY', location: 'Powai', remark: '', occurredAt: at(5) },
+            { status: 'DELIVERED', location: 'Powai', remark: 'Delivered to consignee', occurredAt: at(3) },
+          ]
+        : [],
+    );
+    try {
+      const tracking = app.get(TrackingService);
+      const r = await brandContext.run({ brandId: s.brandId }, () => tracking.reconcile(new Date()));
+      expect(r.differences).toBeGreaterThanOrEqual(1);
+      expect((await prisma.shipment.findUniqueOrThrow({ where: { id: s.id } })).status).toBe('DELIVERED');
+      expect(await prisma.trackingEvent.count({ where: { shipmentId: s.id, source: 'RECON' } })).toBe(2);
+      // Run again: nothing new.
+      const again = await brandContext.run({ brandId: s.brandId }, () => tracking.reconcile(new Date()));
+      expect(await prisma.trackingEvent.count({ where: { shipmentId: s.id, source: 'RECON' } })).toBe(2);
+      expect(again.fixed).toBe(0);
+      expect(await prisma.auditLog.count({ where: { action: 'NIGHTLY_RECON', brandId: s.brandId } })).toBeGreaterThanOrEqual(2);
+    } finally {
+      spy.mockRestore();
+      Object.defineProperty(blitz, 'mode', { value: mode, configurable: true });
+    }
+    // Lag per courier is reported for real courier sources.
+    const lag = (await founder.get('/api/scorecards/lag').expect(200)).body as Array<{ courierCode: string; days: Array<{ p95Min: number }> }>;
+    expect(lag.find((x) => x.courierCode === 'BLITZ')?.days.length).toBeGreaterThan(0);
+  });
+
+  it('a scan dated in the future is applied with medium confidence: no customer message, no money, a case on the courier', async () => {
+    const s = await book('TF1', { customerPhone: `98126${String(Date.now()).slice(-5)}` });
+    await scan(s.awb, [['Picked Up', 20]]);
+    await scan(s.awb, [['Out for Delivery', -2]]); // two hours ahead of now
+    expect((await prisma.shipment.findUniqueOrThrow({ where: { id: s.id } })).status).toBe('OUT_FOR_DELIVERY');
+    expect((await prisma.shipmentTransition.findFirstOrThrow({ where: { shipmentId: s.id, to: 'OUT_FOR_DELIVERY' } })).confidence).toBe('MEDIUM');
+    expect(await prisma.notification.count({ where: { kind: 'CUSTOMER_OUT_FOR_DELIVERY', body: { contains: s.order.orderNumber } } })).toBe(0);
+    expect((await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'SCAN_TIME_ODD' } })).waitingOn).toBe('COURIER');
   });
 });

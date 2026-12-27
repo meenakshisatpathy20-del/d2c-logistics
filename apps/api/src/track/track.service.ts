@@ -355,8 +355,8 @@ export class TrackService {
     }
     if (body.kind === 'CONFIRM_ADDRESS') throw new BadRequestException('Nothing to confirm on this order.');
     const text = [detail, body.text?.trim()].filter(Boolean).join(' ').slice(0, 1000) || r.title;
-    // Two automatic answers at most: the third request in a week on one order goes to a person, who calls.
-    const asks = await this.prisma.issueEvent.count({ where: { via: 'TRACKING_PAGE', actorParty: 'CUSTOMER', flag: { orderId: o.id }, createdAt: { gte: new Date(now.getTime() - 7 * 24 * HOUR) } } });
+    // Two automatic answers at most: asking about the same thing a third time in a week goes to a person, who calls.
+    const asks = await this.prisma.issueEvent.count({ where: { via: 'TRACKING_PAGE', actorParty: 'CUSTOMER', flag: { orderId: o.id, type: r.type }, createdAt: { gte: new Date(now.getTime() - 7 * 24 * HOUR) } } });
     const toPerson = asks >= 2;
     const owner = await this.brands.ownerFor('SUPPORT', o.brandId);
     const flag = await this.prisma.redFlag.create({

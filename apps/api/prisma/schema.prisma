@@ -279,6 +279,8 @@ model Shipment {
   childAwbs        String[]        @default([])
   /// Delivery code (OTP) the customer gives the executive, for high-value prepaid parcels.
   deliveryCode     String?
+  /// One reason code for the last failed delivery or return (common/reason-code.ts), whatever the courier wrote.
+  failReason       String?
   rating           DeliveryRating?
   courierWeightG   Int? // weight the courier measured at pickup; above chargedWeightG = weight dispute
   weightExtra      Decimal?        @db.Decimal(12, 2) // extra freight the courier billed for its higher weight
@@ -364,6 +366,7 @@ model ShipmentTransition {
   to         ShipmentStatus
   eventId    String?
   decision   String // APPLIED, HELD (scans contradict each other)
+  confidence String? // HIGH (applied fully), MEDIUM (applied, no customer message or money), LOW (held)
   at         DateTime       @default(now())
 
   @@index([shipmentId, at])
@@ -797,7 +800,11 @@ model ChatMessage {
   // Resolve Hub room: agents post here too. toGroup = it goes out to the WhatsApp group.
   agent       String? // TRIAGE, CHASER, PROOF, PAYMENT, CLOCK
   toGroup     Boolean   @default(false)
-  outbox      String? // PENDING (waiting for the bridge), SENT, PANEL (no bridge: shown in the app only)
+  outbox      String? // PENDING (waiting for the bridge), CLAIMED (handed out, not yet confirmed), SENT (bridge confirmed), DEAD (3 tries failed), PANEL (no bridge: shown in the app only)
+  outboxGen   Int       @default(0) // the claim number: a confirmation from an older claim is ignored
+  outboxTries Int       @default(0)
+  claimedAt   DateTime?
+  outboxError String?
   reason      String? // why the agent did what it did, shown beside the message
   confidence  String? // HIGH, MEDIUM, NOT_SURE
   photoId     String?

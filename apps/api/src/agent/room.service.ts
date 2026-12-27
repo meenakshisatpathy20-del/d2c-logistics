@@ -99,6 +99,9 @@ const CLOSING: Record<string, string> = {
   FAKE_ATTEMPT: "Please reply here with the executive's name, the call log and the reattempt time.",
 };
 
+/** Tries before a group message is dead-lettered. */
+const OUTBOX_TRIES = 3;
+
 @Injectable()
 export class RoomService {
   private readonly log = new Logger(RoomService.name);
@@ -613,13 +616,62 @@ export class RoomService {
     return { bridge: this.bridgeOn(), read, said, rejected, promises, incidentsOpen: open, incidentsResolved: resolved };
   }
 
-  /** The bridge asks what to say in the groups; each message is handed out once. */
-  async outbox() {
-    this.bridgeSeenAt = Date.now();
+  /**
+   * The bridge asks what to say in the groups. Each message is claimed under a row lock
+   * (FOR UPDATE SKIP LOCKED, so two bridges never get the same one) with a new claim number,
+   * and marked SENT only when the bridge confirms it (ack). Not confirmed: handed out again
+   * after 2, then 4 minutes; after 3 tries it is DEAD with the reason, and a person can replay it.
+   */
+  async outbox(now = new Date()) {
+    this.bridgeSeenAt = now.getTime();
+    // Claims not confirmed in time: back in the queue, or dead after the last try.
+    await this.prisma.$executeRaw`
+      UPDATE "ChatMessage" SET outbox = 'DEAD', "outboxError" = COALESCE("outboxError", 'The bridge did not confirm it was sent')
+      WHERE outbox = 'CLAIMED' AND "outboxTries" >= ${OUTBOX_TRIES} AND "claimedAt" < ${new Date(now.getTime() - 8 * 60_000)}`;
     // The bridge serves every brand's courier groups: what the agents say for any brand goes out.
-    const pending = await this.prisma.chatMessage.findMany({ where: { outbox: { in: ['PENDING', 'PANEL'] }, toGroup: true, sentAt: { gte: new Date(Date.now() - 2 * HOUR) } }, orderBy: { sentAt: 'asc' }, take: 20 });
-    if (pending.length) await this.prisma.chatMessage.updateMany({ where: { id: { in: pending.map((p) => p.id) } }, data: { outbox: 'SENT' } });
-    return pending.map((p) => ({ id: p.id, courierCode: p.courierCode, text: `${AGENT_LABEL[(p.agent ?? 'CHASER') as AgentName]} (D2C Logistics): ${p.body}` }));
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; courierCode: string; body: string; agent: string | null; outboxGen: number }>>`
+      UPDATE "ChatMessage" m SET outbox = 'CLAIMED', "outboxGen" = m."outboxGen" + 1, "outboxTries" = m."outboxTries" + 1, "claimedAt" = ${now}
+      WHERE m.id IN (
+        SELECT id FROM "ChatMessage"
+        WHERE "toGroup" = true AND "sentAt" >= ${new Date(now.getTime() - 2 * HOUR)}
+          AND (outbox IN ('PENDING', 'PANEL')
+            OR (outbox = 'CLAIMED' AND "outboxTries" < ${OUTBOX_TRIES} AND "claimedAt" < ${now}::timestamp - make_interval(mins => 2 * "outboxTries")))
+        ORDER BY "sentAt" ASC
+        LIMIT 20
+        FOR UPDATE SKIP LOCKED
+      )
+      RETURNING m.id, m."courierCode", m.body, m.agent, m."outboxGen"`;
+    return rows.map((p) => ({ id: p.id, gen: p.outboxGen, courierCode: p.courierCode, text: `${AGENT_LABEL[(p.agent ?? 'CHASER') as AgentName]} (D2C Logistics): ${p.body}` }));
+  }
+
+  /** The bridge's confirmation. Only the latest claim counts, so a slow, older confirmation changes nothing. */
+  async ack(items: Array<{ id: string; gen: number; ok: boolean; error?: string }>, now = new Date()) {
+    let done = 0;
+    for (const a of items) {
+      const r = a.ok
+        ? await this.prisma.chatMessage.updateMany({ where: { id: a.id, outboxGen: a.gen, outbox: 'CLAIMED' }, data: { outbox: 'SENT', outboxError: null } })
+        : await this.prisma.$executeRaw`
+            UPDATE "ChatMessage" SET "outboxError" = ${(a.error ?? 'Send failed').slice(0, 300)},
+              outbox = CASE WHEN "outboxTries" >= ${OUTBOX_TRIES} THEN 'DEAD' ELSE 'CLAIMED' END,
+              "claimedAt" = ${now}
+            WHERE id = ${a.id} AND "outboxGen" = ${a.gen} AND outbox = 'CLAIMED'`.then((count) => ({ count }));
+      done += r.count;
+    }
+    return { ok: true, applied: done };
+  }
+
+  /** Messages that could not be sent, with the reason; replay puts one back in the queue. */
+  async dead() {
+    const brandId = await this.brands.currentBrandId();
+    return this.prisma.chatMessage.findMany({ where: { brandId, outbox: 'DEAD' }, orderBy: { sentAt: 'desc' }, take: 50, select: { id: true, courierCode: true, body: true, sentAt: true, outboxTries: true, outboxError: true } });
+  }
+
+  async replay(id: string, actor: string, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const r = await this.prisma.chatMessage.updateMany({ where: { id, brandId, outbox: 'DEAD' }, data: { outbox: 'PENDING', outboxTries: 0, claimedAt: null, outboxError: null, sentAt: now } });
+    if (!r.count) throw new BadRequestException('Only a message that could not be sent can be sent again.');
+    await this.prisma.auditLog.create({ data: { brandId, action: 'BRIDGE_REPLAY', entityType: 'ChatMessage', entityId: id, after: { by: actor }, createdAt: now } });
+    return { ok: true };
   }
 
   /** Used by the incident engine to say what it found, in the courier's room. */

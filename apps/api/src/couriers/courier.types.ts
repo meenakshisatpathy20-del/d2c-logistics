@@ -137,6 +137,8 @@ export interface CourierAdapter {
   quote(req: RateRequest): RateQuote;
   book(req: BookingRequest, now?: Date): Promise<BookingResult>;
   /** etaDays should be the quote's etaDays, so tracking matches the expected delivery date. */
+  /** Many AWBs in one call, where the courier allows it (live couriers). */
+  trackMany?(awbs: string[]): Promise<Map<string, TrackingScan[]>>;
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
   cancel(awb: string): Promise<{ cancelled: boolean }>;

@@ -151,7 +151,25 @@ export class DelhiveryAdapter implements CourierAdapter {
 
   async track(awb: string): Promise<TrackingScan[]> {
     const r = await this.call<{ ShipmentData?: { Shipment?: { Scans?: { ScanDetail: DelhiveryScan }[] } }[] }>(`/api/v1/packages/json/?waybill=${encodeURIComponent(awb)}`);
-    const scans = r.ShipmentData?.[0]?.Shipment?.Scans ?? [];
+    return DelhiveryAdapter.scans(r.ShipmentData?.[0]?.Shipment?.Scans ?? []);
+  }
+
+  /** Up to 50 AWBs in one call (Delhivery takes a comma-separated list), so a busy day is a few calls, not hundreds. */
+  readonly trackBatch = 50;
+  async trackMany(awbs: string[]): Promise<Map<string, TrackingScan[]>> {
+    const out = new Map<string, TrackingScan[]>();
+    for (let i = 0; i < awbs.length; i += this.trackBatch) {
+      const part = awbs.slice(i, i + this.trackBatch);
+      const r = await this.call<{ ShipmentData?: { Shipment?: { AWB?: string | number; Scans?: { ScanDetail: DelhiveryScan }[] } }[] }>(`/api/v1/packages/json/?waybill=${part.map(encodeURIComponent).join(',')}`);
+      for (const sd of r.ShipmentData ?? []) {
+        const awb = String(sd.Shipment?.AWB ?? '');
+        if (awb) out.set(awb, DelhiveryAdapter.scans(sd.Shipment?.Scans ?? []));
+      }
+    }
+    return out;
+  }
+
+  private static scans(scans: { ScanDetail: DelhiveryScan }[]): TrackingScan[] {
     const out: TrackingScan[] = [];
     for (const { ScanDetail: d } of scans) {
       const status = delhiveryStatus(d);

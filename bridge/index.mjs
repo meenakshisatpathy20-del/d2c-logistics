@@ -133,12 +133,23 @@ async function start() {
   setInterval(async () => {
     try {
       const out = await api('/api/room/bridge/outbox');
+      const acks = [];
       for (const o of out) {
         const jid = groups.get(o.courierCode);
-        if (!jid) continue;
-        await sock.sendMessage(jid, { text: o.text });
-        console.log(`← ${o.courierCode}: ${o.text.slice(0, 60)}`);
+        if (!jid) {
+          acks.push({ id: o.id, gen: o.gen, ok: false, error: `No WhatsApp group found for ${o.courierCode}` });
+          continue;
+        }
+        try {
+          await sock.sendMessage(jid, { text: o.text });
+          acks.push({ id: o.id, gen: o.gen, ok: true });
+          console.log(`← ${o.courierCode}: ${o.text.slice(0, 60)}`);
+        } catch (e) {
+          acks.push({ id: o.id, gen: o.gen, ok: false, error: e.message });
+        }
       }
+      // Only what WhatsApp took is marked sent; the rest is tried again, then shown to the team.
+      if (acks.length) await api('/api/room/bridge/ack', { method: 'POST', body: JSON.stringify({ items: acks }) });
     } catch (e) {
       console.error(`Outbox: ${e.message}`);
     }

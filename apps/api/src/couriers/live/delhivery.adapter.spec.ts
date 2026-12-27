@@ -86,6 +86,18 @@ describe('Delhivery live adapter', () => {
     expect(t[3].remark).toBe('Consignee Unavailable');
   });
 
+  it('tracks 60 AWBs in two calls of up to 50, each answer kept by its own AWB', async () => {
+    const calls = mockFetch((c) => {
+      const awbs = decodeURIComponent(new URL(c.url).searchParams.get('waybill')!).split(',');
+      return { ShipmentData: awbs.map((awb) => ({ Shipment: { AWB: awb, Scans: [{ ScanDetail: { Scan: 'Dispatched', ScanType: 'UD', ScanDateTime: '2026-12-26T09:00:00', ScannedLocation: awb } }] } })) };
+    });
+    const awbs = Array.from({ length: 60 }, (_, i) => `9${String(i).padStart(12, '0')}`);
+    const got = await new DelhiveryAdapter(profile, 't', 'https://x').trackMany(awbs);
+    expect(calls).toHaveLength(2);
+    expect(got.size).toBe(60);
+    expect(got.get(awbs[59])![0]).toMatchObject({ status: 'OUT_FOR_DELIVERY', location: awbs[59] });
+  });
+
   it('maps returns and cancellations', () => {
     expect(delhiveryStatus({ Scan: 'In Transit', ScanType: 'RT', ScanDateTime: '' })).toBe('RTO_INITIATED');
     expect(delhiveryStatus({ Scan: 'RTO', ScanType: 'DL', ScanDateTime: '' })).toBe('RTO_DELIVERED');
