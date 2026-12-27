@@ -1,79 +1,128 @@
 # D2C Logistics
 
-**Book, ship and track every order, with AI agents that do the follow-up: they chase couriers in WhatsApp, check excuses and payments, find the one cause behind many stuck parcels, and close a case only when the data proves it.**
+**Our own shipping platform for Indian D2C brands: book straight with couriers, track every parcel, protect every rupee, and let AI agents do the chasing in the courier WhatsApp groups.**
 
-Built and used by the D2C Ecommerce India team. Product owner: Meenakshi Satpathy.
+Built by the D2C Ecommerce India team. Product owner: Meenakshi Satpathy.
 
-## The problem
+Live demo: [d2clogisticsms01.azurewebsites.net](https://d2clogisticsms01.azurewebsites.net) · Day-by-day changelog: [docs/changelog.md](docs/changelog.md) · Build plan: [docs/build-plan-26-29-dec.md](docs/build-plan-26-29-dec.md)
 
-Indian D2C brands coordinate couriers in WhatsApp groups: AWB lists typed by hand, “gentle reminder” for days, “aligned for tomorrow” that nobody holds anyone to, “warehouse closed” excuses nobody checks, and “payment done” screenshots nobody verifies. Our own parcels sat 6 to 10 days unpicked; one order paid to a wrong QR, refunded the same day, still shipped.
+---
 
-## What the AI agents do
+## The story so far
 
-| Agent | Job | Where you see it |
-| --- | --- | --- |
-| **Triage** | Reads every group message and photo (Hindi or English), finds the AWBs, files the ask, promise or excuse on its case | Resolve Hub, Chat import |
-| **Chaser** | Replies in the group, asks the named person for a time, holds them to it; “checking” does not stop the chase; two broken promises go to their manager | Resolve Hub |
-| **Proof** | Checks a “warehouse closed” claim: the photo’s own time, the vendor’s hours, and what the photo shows. Closes cases only on a scan | Resolve Hub, the issue |
-| **Payment** | Nothing ships until the money is in our own account and not refunded; catches wrong-QR “I paid” screenshots | Payments, Orders |
-| **Incidents** | Many stuck parcels become one incident with a ranked cause and its evidence; a person approves one fix; the pickup scans decide Resolved or Escalated | Incidents |
+### Where it started: a WhatsApp group and a lot of "gentle reminders"
 
-**AI reads, code decides.** The AI reads messages, photos and screenshots and words the replies; plain rules decide deadlines, whose turn it is and every action, and show confidence as High, Medium or Not sure. No agent refunds money or cancels a paid order.
+Like most Indian D2C brands, we shipped through an aggregator and ran the courier side in WhatsApp groups. AWB lists were typed by hand. "Gentle reminder" went out for days. "Aligned for tomorrow" was promised and nobody held anyone to it. "Warehouse closed" was an excuse nobody checked, and "payment done" screenshots were never verified. Some of our parcels sat 6 to 10 days without a pickup. One order was paid to a wrong QR code, refunded the same day, and still shipped.
+
+We didn't need another dashboard to look at. We needed something that does the follow-up for us. So in mid-November we started building our own platform, booking directly with couriers and not through Velocity or Shiprocket.
+
+### November: the shipping platform and the first agents
+
+The first two weeks built the base: booking across 8 couriers, labels, pickups, tracking, and an issue for every problem with an owner, a deadline and reminders that climb up to the manager. Couriers and vendors got their own simple apps, and every courier got a scorecard.
+
+Then came the agents. **Triage** reads every courier message and photo, in Hindi or English, finds the AWBs and files each ask, promise or excuse on the right case. **Payment** makes sure nothing ships until the money is really in our account and not refunded, and it catches wrong-QR screenshots. By the end of November, **Chaser** was answering in the courier group and holding people to the times they gave. **Proof** was checking "warehouse closed" against the photo's own time and the vendor's hours. And many stuck parcels now became **one incident** with one cause, one fix a person approves, and pickup scans that decide whether it really worked.
+
+One rule has stayed from day one: **AI reads, code decides.** The AI reads messages and photos and words the replies. Plain rules decide deadlines, whose turn it is and every action. No agent ever refunds money or cancels a paid order; a person does.
+
+### Early December: money and real time
+
+December started with money. **COD is matched parcel by parcel**: every delivered COD parcel must come back in the courier's payout within 7 days, and a short or late payout opens a case that the agents chase. **J.A.R.V.I.S.** sends a 9 am briefing of what needs a person, ranked by the money at stake, and answers "Jarvis, aaj kya atka hai?". The **Courier Trust Score** counts promises kept and broken.
+
+Payments got stricter: an order ships only on captured money, a failing payment gateway becomes one incident with a backup the founder approves, and money that arrives with no order goes to finance and is never refunded automatically. Orders started arriving the moment they are placed (Shopify and other stores), and couriers could push scans to us in real time. Real SMS went out through MSG91, sign-in codes went to the phone, and **Delhivery went live**: booking, tracking, cancel, pickups and return pickups.
+
+### Mid-December: a platform for other brands, and courier groups on autopilot
+
+The platform opened up to **other brands**. Each brand books on our courier contracts, has its own store connection, prepays a wallet, and sees only its own orders, parcels, money and issues. COD collected for a brand is paid out by a person with a UTR.
+
+The courier groups went on **autopilot**. When the platform finds a problem itself, such as a stuck parcel or a missed pickup, Chaser asks in that courier's group straight away, with the AWB. Several problems for one courier go out as one numbered message, not a flood. The courier can answer by item number ("1 - Ramesh 4 pm, 2 - delivered"), and each answer lands on its own parcel's case. At 9 am and 6 pm each group gets one list of every parcel still waiting at a vendor. Nobody sends a sheet by hand any more.
+
+A **Money saved** report counts, from real records, what the platform saved or protected: aggregator fees not paid, unpaid orders held, COD chased, weight overcharges caught.
+
+### The customer gets their own portal
+
+Our team was confused about which screen was for whom, so the **customer portal and the business portal were split**. Customers sign in with just their mobile number and a code. They see every order on that number and can say it is late, not received, nobody came, or damaged. They can also pay online instead of cash, change the day or address, return it, or ask us. Each request becomes a case for our team, with a reference number and an update within 48 hours. Customers never see our side: courier chats, cases, agents or courier money. Messages and help pages are in Hindi too.
+
+### Late December: closing the loopholes the couriers use
+
+This stretch was about the tricks we kept seeing in the courier chat:
+
+- **Fake delivery attempts.** After a failed delivery the customer gets a one-tap "Did the courier really come?" link. "No" becomes a fake-attempt case that counts against that courier. "Customer not available, RTO" is refused in the group with the customer's own answer.
+- **Changes that get lost.** A new phone number or address goes to the courier by API, or in its group until someone confirms it.
+- **Problem couriers.** A courier that keeps missing pickups, or scans "non-serviceable", is skipped for that warehouse or pin code. "Change courier" moves a parcel before pickup in one step.
+- **Money the courier keeps.** Every claim gets the courier's own deadline. Courier invoices are checked line by line against our bookings and rate cards. A weight charge reaches the wallet only after a person decides the dispute. Orders of ₹50,000 or more need an e-way bill.
+- **The same service for every brand,** with each brand's case times compared and slow ones marked in red.
+
+### 26–27 December: data you can trust, and screens anyone can use
+
+The last two days made the courier data trustworthy:
+
+- Each scan is saved once, a late scan never moves the status backwards, and money never moves while the scans contradict each other.
+- Every night at 2 am the platform checks each parcel against the live courier's own record.
+- Every failed delivery and return gets one of 8 reason codes with its fix, and RTO% is counted one fixed way.
+- Every status change carries a confidence level. A scan with an impossible time, or one that "jumps" between far-apart cities faster than any plane could, still updates the status, but sends no customer message and moves no money.
+- When the courier moves the delivery date, the customer is told once.
+- WhatsApp bridge messages are confirmed, retried and listed if they fail.
+
+The booking team got what they use every day: a GST invoice with the labels, an A4 label sheet, multi-box orders, and bulk reattempt, return or cancel. Bulk booking shows why each courier was picked, and the order list has keyboard shortcuts. Customers got size exchange, refund status with the bank reference, a delivery rating, and a delivery code for high-value prepaid parcels.
+
+And the screens got simpler. The home page now opens with **"Needs you today"**: problems grouped by cause, the costliest first. Every order says what to do next in plain words. A new company sets itself up in 5 steps. Each role sees only its own menu. A **Simple / Full** switch gives new users only what needs them, and gives the logistics team every panel.
+
+---
+
+## What a day looks like now
+
+| Time | What happens, without anyone chasing |
+|---|---|
+| 2 am | Every live parcel is checked against the courier's own record; differences are fixed and logged |
+| 8 am | Each courier login is tested; a failure opens a case and bookings go to the next courier |
+| 9 am | The founder's briefing; each courier group gets its pickup list; each vendor gets theirs |
+| All day | Orders arrive and are checked; courier scans arrive and are checked; problems open as cases on whoever's turn it is; Chaser asks, reminds and escalates in the groups; customers are told at each step |
+| 6 pm | The second pickup list in each courier group |
+| 9 pm | The daily summary to admins |
+
+## The AI team
+
+| Agent | Job |
+| --- | --- |
+| **Triage** | Reads every group message and photo (Hindi or English), finds the AWBs, files the ask, promise or excuse on its case |
+| **Chaser** | Asks in the group, gets a name and a time, holds them to it; two broken promises go to their manager |
+| **Proof** | Checks "warehouse closed" against the photo's time, vendor hours and the scan; closes cases only on a scan |
+| **Payment** | Nothing ships until the money is in our own account and not refunded |
+| **Incidents** | Many stuck parcels become one incident with a ranked cause; a person approves one fix; scans decide if it worked |
+
+## Where it stands
+
+- **Live:** the platform on Azure, Delhivery bookings and tracking, the customer and business portals, and the courier groups through the WhatsApp bridge.
+- **Waiting on accounts:** the other couriers (each needs its account and API keys), and SMS templates approved under DLT.
+- **Next:** a full run with real orders at volume once more couriers are live, plus the remaining items in the [build plan](docs/build-plan-26-29-dec.md).
 
 ## Try it in 2 minutes
 
-1. Sign in (see *Sign-in* below), open **Resolve Hub** → Xpressbees.
-2. Post as *Sakshi Shaw D2c*: `kindly update on pickup <an AWB from Orders>`.
+1. Sign in (see *Sign-in* below). Home shows **Needs you today**. Switch **Simple / Full** in the top bar.
+2. Open **Courier groups** → Xpressbees. Post as *Sakshi Shaw D2c*: `kindly update on pickup <an AWB from Orders>`.
 3. Post as the courier: `pickup attempted, warehouse band tha` with a photo. Triage files it, Proof checks it, Chaser answers in the group.
 4. Open **Incidents** → *Load the demo scenario* → *Approve and run the fix* → *Demo courier: send the pickup scans*. It turns Resolved only when every parcel is scanned.
 5. Open **Payments** → *Customer says I paid*, order `18910`: a wrong-QR payment is called out.
+6. Open `/track` as a customer: sign in with the order's mobile number and see every order on it.
 
-Live WhatsApp: run the bridge in `bridge/` with a spare company number (see `bridge/README.md`); without it the room shows **Simulated group** and messages are posted from the in-app panel.
+Live WhatsApp: run the bridge in `bridge/` with a spare company number (see `bridge/README.md`). Without it, the room shows **Simulated group** and messages are posted from the in-app panel.
 
-## How it was built
+---
 
-The commit history shows what was built when.
-
-| When | What |
-| --- | --- |
-| 14–27 Nov 2026 | The shipping platform: booking across 8 couriers, labels, pickups, tracking, issues with owners and promises, reminders and escalation, courier and vendor apps, courier scorecards |
-| 26–27 Nov | Triage agent (reads courier WhatsApp chats) and Payment check (nothing ships unpaid) |
-| 28 Nov | Walkthrough fixes; loopholes closed (no stalling the chase, no partial payment passing as full) |
-| 29 Nov | Resolve Hub with the agents in the courier group; Chaser replies; Proof agent with photo checks; incidents with a ranked cause and a checked fix; WhatsApp bridge; AI team page; free Gemini AI option; Azure deploy; stable end-to-end tests |
-| 30 Nov | New agent-first look (Mission control, AI spaces, Records); truth check: contradicting courier scans (e.g. return started, then delivered) hold the order with an owner instead of closing quietly; Customer Delivery Hub at `/track` (order number + mobile + one-time code: live status, pick another day, change address, report a fake attempt or not-received, ask us); automatic customer updates at booking, out for delivery, failed delivery, return and delivery |
-| 1 Dec | COD reconciliation parcel by parcel: every delivered COD parcel must come back in the courier's payout within 7 days (`COD_REMIT_DAYS`); the payout file is matched by AWB, and late or short payouts open a money case on that courier that the agents chase; the WhatsApp agent answers courier questions (address, COD, weight, slot, vendor; the customer number only once the parcel is at the door) from our data |
-| 2 Dec | J.A.R.V.I.S.: a 9 am briefing of what needs a person, ranked by the money at stake, in the app and as an SMS link, and on Mission control, or by asking "Jarvis, aaj kya atka hai?"; Courier Trust Score from promised times kept and broken; customers can ask to stop a return and have the parcel delivered again |
-| 3 Dec | Payments: an order ships only on captured money (an authorised or pending payment never counts); one payment gateway failing becomes one incident with its cause, confidence and a working backup (or "checkout broken" when every gateway fails), the founder approves the switch, new payments prove it fixed or it is escalated, and the switch can be undone; Razorpay's signed webhook; money that reached us with no order opens a case for finance (create the order or refund, never automatic); the morning briefing in Hinglish |
-| 4 Dec | Real time: orders arrive from the store the moment they are placed (Shopify signed webhook, or any store with a token), are never made twice, and open an issue at once if the phone, pin code or address is unusable; couriers push scans to their own webhook and they are applied at once with the same truth check, customer updates and flags as pulled scans; one-click booking of a received order; a go-live checklist in Settings showing what is live and what is still demo |
-| 5 Dec | Real SMS: customer and team messages go out through MSG91 (DLT template), each sent once, retried up to three times, and shown as Sent or Failed with the reason in the message log; sign-in codes go to the phone (`OTP_DELIVERY=sms`) and are never shown on screen; switch-over from Velocity/Shiprocket: paste their booked orders in Settings and those orders are never booked again here, with any order booked on both listed to cancel one side |
-| 6 Dec | Live Delhivery (booking, tracking, cancel, pickup request, return pickup) behind its API token; courier recommended by price plus our own delivery success to that pin-code area; address check before shipping (no house number, too short, pin code from another state): the customer confirms or fixes it by SMS link and it books; weight disputes from the courier's weight file, each written with the box size and packing photo; customer returns: asked on the tracking page, approved by a person, return pickup booked, checked at the warehouse, refunded by finance with a reference; load-tested at 5,000 orders a day (indexes added: Money 11 s to 9 ms) |
-| 9 Dec | WhatsApp agents checked against a real courier chat: "delivered" is checked against the courier's own scans, damage asks for photos, "not received" asks for the POD, "adjusted" asks for the credit note, COD dates are held and the UTR asked, "kal 11 baje" is 11 am, an unknown or Velocity AWB is called out at once. Runs on any host: one Docker image (or `pnpm start`) that sets up a brand-new database on first start (tables, base data, team), with `docker-compose.yml` for the app plus its own database; return pickups now update the moment the courier pushes a scan; the demo notices on sign-in and Messages show only when messages are really in demo |
-| 9 Dec (platform) | A shipping platform for other brands, not only ours: the platform team adds a brand in Settings; each brand books on our courier contracts, its store sends orders with its own token (`X-Brand` + `ORDER_WEBHOOK_TOKEN_<SHORTNAME>`), courier scans reach whichever brand owns the parcel, its customers track on the same page, the job loop runs for every brand, and each brand sees only its own orders, parcels, money and issues; one-click booking takes the courier you choose; the old-platform import is gone (we book straight with couriers) |
-| 10 Dec | Billing for other brands: each brand prepays a wallet; every parcel takes courier freight plus our per-parcel fee, a cancelled booking refunds it, weight charges and won disputes adjust it, and booking stops when the balance runs out. COD the couriers pay us is owed to the brand and paid out by a person with a UTR (or added to the wallet). Returned (RTO) parcels are checked in at the warehouse; damaged, wrong or missing ones become a claim on the courier, and one not checked in 2 days becomes an urgent issue. Courier WhatsApp groups and Shopify orders (`?brand=` + `SHOPIFY_WEBHOOK_SECRET_<SHORTNAME>`) work per brand; an AWB that is not ours gets a reply and no open case, and a later message without an AWB is filed on our own parcel, not that number; a paid order still waiting for the customer to confirm its address is not booked by the payment alone. Azure deploy steps; meeting guide in `docs/` |
-| 11 Dec | Courier groups run on autopilot: when the platform finds a problem itself (a stuck parcel, a missed pickup) and it is the courier's turn, Chaser asks in that courier's WhatsApp group straight away with the AWB, and the reminders, missed promises and escalations follow there, so nobody chases in WhatsApp by hand. The courier's reply lands on the same case. |
-| 13 Dec | Autopilot no longer floods a group: when several problems wait on the same courier, Chaser sends one numbered message listing every AWB (and one reminder for all of them), not one message each. A courier's reply naming an AWB now always lands on that parcel's own case, even when other parcels share its pickup. |
-| 18 Dec | Couriers can answer the grouped message by item number ("1 - Ramesh 4 pm, 2 - delivered") without retyping AWBs. Each answer lands on its own parcel's case: a time becomes a promise for that parcel only, and Chaser confirms in the group item by item and names the items still waiting, which keep their reminders. Before, one reply to the list counted for every parcel on it. |
-| 13 Dec (money saved) | Reports shows what the platform saved or protected in the last 7, 30 or 90 days, each figure counted from real records: the aggregator fee not paid on parcels booked direct (set the per-parcel fee you paid before), unpaid orders held, COD chased from couriers, weight overcharges caught and damaged-return claims. |
-| 18 Dec (pickups) | Separate customer and business portals (`/welcome`), and a how-to guide per role with a map of every Velocity feature (`/help`). Pickups, from the courier group chat: at 9 am and 6 pm each courier's group gets one numbered list of every parcel still waiting at a vendor, with AWBs and days waited, so nobody sends a sheet by hand. The vendor records the handover (how many parcels, the executive's name and phone); if no pickup scan follows in 3 hours, a critical case opens with that proof. A parcel the courier scanned as picked up but left behind is reported by the vendor in one tap. "Too far, drop it at the hub" gets a firm reply: the booking is a pickup from the vendor. |
-| 20 Dec | Customer and business portals kept apart. Customers sign in with just their mobile number and a code to see every order on it (`/track`), and on each order can say it is late, not received, nobody came, or arrived damaged, ask to pay online instead of cash, change the day or address, return it or ask us; each becomes a case for our team and its status shows on the order. Customers get their own help page (`/track/help`) and never see our side (courier chats, cases, agents, courier money). The how-to guide and Velocity map (`/help`) now need a business sign-in. A yellow "Customer portal" bar and a black "Business portal" bar sit on every page; they meet only at the front page. |
-| 21 Dec | Cash on delivery paid online becomes prepaid everywhere. When a customer pays the full amount online for a COD order (for example after asking "pay online instead of cash" on the customer portal), the order, label and tracking page switch to prepaid, the courier's booking is changed by API where the courier has one, and otherwise the courier is told in its group not to collect cash and asked to confirm. The customer's request closes by itself. If the parcel was already delivered with cash or is coming back, a "paid twice" case goes to finance; nothing is refunded by itself. Research on our courier group, seller complaints and market data, with what even the big aggregators miss and the build list for the week: [docs/research-21-dec.md](docs/research-21-dec.md). |
-| 22 Dec | Nothing changed after booking gets lost. A new phone, an extra number or a new address (typed, or a map pin turned into a DIGIPIN) from the customer portal or our team goes to the courier: by API for Delhivery, otherwise in its WhatsApp group until someone confirms "updated", and the label shows it. "Ask courier to return it" on an order is tracked until the return scan; if the courier delivers it anyway, a claim opens on the courier. After a failed delivery the customer gets a one-tap "Did the courier really come?" link; "No" becomes a fake-attempt case, folds the failed-delivery case into it, and counts against that courier and area when we pick couriers. In the group, "customer not available, RTO" on such a parcel is refused with the customer's own answer. Every failed delivery with no action gets a 36-hour clock (raised at 12 h, urgent at 24 h). Risky cash-on-delivery orders from the store wait for the customer to confirm or pay online; "not my order" goes to a person to cancel. Customer messages and the tracking page can be in Hindi. |
-| 23 Dec | Courier problems route themselves. A courier that missed two pickups at a warehouse this week is not recommended there until it picks up again. A "non-serviceable" or embargo remark in a courier scan blocks that courier for that pin code for 14 days (our team can add one by hand), and bookings go to the next courier with the reason on the record. "Change courier" on an order moves a parcel before pickup in one step: new booking first, old one cancelled, price difference settled, new label. Quotes and charges follow each courier's rate card by weight slab (Rates page; finance edits it), and a weight the card does not cover is flagged. The Pickups list shows when the vendor marked parcels packed and how long they have waited; a later "maal ready nahi tha" in the group is refused with that stamp. A low wallet never stops a booking: it books on a grace credit and raises a recharge case. Labels show a delivery number and PIN instead of the customer's phone (number masking, demo), and "customer not reachable" with no call through that number is refused. The Issues list shows one row per parcel; "Ship" on a risky COD order the customer has not confirmed needs a reason; a failed delivery waits on the customer for up to 12 hours while they have the one-tap question. Calling service hook: `POST /api/calls/relay` with `X-Call-Token` (`CALL_WEBHOOK_TOKEN`). |
-| 24 Dec | Couriers cannot keep money that is ours. Every claim (lost, damaged, short return, weight, invoice) gets the courier's own deadline the moment it opens, turns red two days before it closes, and each quote shows the courier's claim limit (a booking above it says to insure). Money: paste a courier's invoice and each line is checked against our booking, rate card, weight decision and parcel status: overbilled, duplicate, cancelled, not ours, not returned and COD-on-prepaid lines are held and sent back as one case, promised credit notes are matched and closed, and only the right amount is approved. A weight charge reaches the wallet only once a person decides the dispute. Orders of ₹50,000 or more book only with an e-way bill (store orders wait with a case and book once it is added; it prints on the label and goes to Delhivery). Returned boxes are weighed at check-in: far lighter than they left opens a claim, and a customer return like it gets no refund; a return pickup refused as "too heavy" is rebooked with the next courier. Each courier's login is tested at 8 am (Settings, "Check now"): a failure opens a case and orders go to the next courier. Group messages WhatsApp did not deliver in 15 minutes, and cases ignored after 2 reminders, go to the courier contacts by email. The agent calls a courier person by the name on our contact list. A closed case can be reopened by whoever raised it (or a manager) within 7 days. A customer request gets a reference (C-XXXXXX) and an update within 48 hours, or it goes to the manager. The customer help page and return reasons are in Hindi. |
-| 25 Dec | Same service for every brand: every brand runs on the same timers, reminders and escalations, and the platform's brand list (Settings) shows each brand's cases closed in 30 days, how fast half of them closed, the share closed on time and what is overdue now, compared with every case on the platform; a brand served much slower is marked in red. Full walkthrough in the real app as founder, ops manager, ops, support, finance, vendor and customer, with a demo order placed from the store and booked on its own: screens a role cannot use (returned-parcel check-in, rate cards, money saved, Money) no longer show empty or endlessly loading boxes, and finance sees the morning connection check. |
+# For developers
 
 ## What is here
 
 | Path | What it is |
 | --- | --- |
-| `apps/web` | Website (Next.js + TypeScript + Tailwind). Login, Today, Shipments (journey board and table), New shipment panel (one order or bulk CSV) |
+| `apps/web` | Website (Next.js + TypeScript + Tailwind): business portal, customer portal (`/track`), vendor app (`/v`) |
 | `apps/api` | Backend API (NestJS + TypeScript), database layer (Prisma + PostgreSQL) |
 | `apps/api/prisma/schema.prisma` | Data model: brands, users, warehouses, couriers, orders, shipments, tracking, pickups, tasks, red flags, messages, audit log |
-| `apps/api/src/couriers` | Courier engine. Every courier sits behind one interface; all 8 run in demo mode today |
+| `apps/api/src/couriers` | Courier engine. Every courier sits behind one interface; Delhivery is live, the others run in demo mode until their accounts are connected |
 
 ## Couriers
 
-Delhivery, Ekart, Shadowfax, Blue Dart, Xpressbees, Amazon Shipping, Blitz and Pikndel run in **demo mode**: realistic rates, AWB numbers and tracking, with no outside calls. The recommended courier is the cheapest one with reliable pickups (85%+ on time). Demo rates are illustrative, not real contracted rates. Switching a courier to live replaces its adapter; nothing else changes.
+**Delhivery is live** (booking, tracking 50 parcels per call, cancel, pickup request, return pickup) once `DELHIVERY_API_TOKEN` is set. Ekart, Shadowfax, Blue Dart, Xpressbees, Amazon Shipping, Blitz and Pikndel run in **demo mode**: realistic rates, AWB numbers and tracking, with no outside calls; demo rates are illustrative, not contracted rates. Each one goes live when its account and API keys are shared: only its adapter changes, nothing else.
 
 ## AI model
 
@@ -157,7 +206,7 @@ az webapp create -g $RG -p ${APP}-plan -n $APP --container-image-name ghcr.io/me
    creates the tables and base data; it can take 3 to 5 minutes (set `WEBSITES_CONTAINER_START_TIME_LIMIT = 600`).
 7. For the WhatsApp bridge, set its server address to the same site address and its token to `AGENT_INBOUND_TOKEN`.
 
-To update after new code: push to GitHub, wait for the `image` workflow to finish, then `az webapp restart -g $RG -n $APP`.
+To update after new code: merge to `main` and wait for the `image` workflow to finish. Only `main` publishes the `latest` image (the work branch gets its own tag, so unmerged work never goes live). With continuous deployment on (`az webapp deployment container config -g $RG -n $APP --enable-cd true`) Azure picks it up by itself; otherwise run `az webapp config container set -g $RG -n $APP --container-image-name ghcr.io/meenakshisatpathy20-del/d2c-logistics:latest` and then `az webapp stop` and `az webapp start` (a plain restart may keep the old image).
 
 ### Sign-in
 
@@ -226,14 +275,7 @@ Settings → Go-live checklist shows each item below as ready or not. Every hook
 
 Before real people sign in: sign-in codes must go to the phone (`OTP_DELIVERY=sms` with `MSG91_AUTH_KEY` and a DLT-approved `MSG91_TEMPLATE_ID`; `MSG91_TEMPLATE_OTP` for a separate OTP template), the demo accounts (…@d2c.demo) must be switched off once your team is added, and the live database must start with `SEED_DEMO_HISTORY=false` so sample orders never mix with real ones.
 
-Not built yet, and shown as not ready in the checklist: sending SMS through a provider (messages are written and kept in the app), and each courier's live booking API (built when the account and API keys are shared).
-
-### Free plan sleep
-
-The free plan sleeps after 15 idle minutes, which pauses the pickup and tracking
-rules. They catch up as soon as the service wakes (they run once at start-up).
-To keep it awake, point a free uptime monitor (e.g. UptimeRobot) at
-`/api/health` every 10 minutes, or move to a paid instance.
+Still waiting on accounts, and shown as not ready in the checklist: SMS through MSG91 needs DLT-approved templates, and each courier other than Delhivery needs its account and API keys.
 
 ## Checks
 
@@ -242,4 +284,4 @@ cd apps/api && pnpm lint && pnpm test && pnpm test:e2e && pnpm build
 cd apps/web && pnpm lint && pnpm build
 ```
 
-The same checks run automatically on every push (`.github/workflows/ci.yml`).
+The same checks run automatically on every push (`.github/workflows/ci.yml`): today 211 end-to-end and 177 unit tests, in India time and in UTC.
