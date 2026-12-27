@@ -14,13 +14,13 @@ export type Lang = 'en' | 'hi';
 export const langOf = (o: { language?: string | null }): Lang => ((o.language ?? process.env.CUSTOMER_LANGUAGE) === 'hi' ? 'hi' : 'en');
 
 /** Hindi for Tier 2 and 3 customers; amounts and links stay as they are. */
-function hindiText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null }, link: string) {
+function hindiText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null; code?: string | null }, link: string) {
   const pay = o.cod > 0 ? ` ₹${o.cod.toLocaleString('en-IN')} तैयार रखें (नकद या UPI, सिर्फ़ कूरियर को).` : '';
   switch (step) {
     case 'BOOKED':
       return `आपका ऑर्डर ${o.orderNumber} ${o.courier} से भेज दिया गया है. ट्रैक करें, डिलीवरी का दिन चुनें या पता ठीक करें: ${link}`;
     case 'OUT_FOR_DELIVERY':
-      return `आपका ऑर्डर ${o.orderNumber} आज पहुँचेगा.${pay} घर पर नहीं हैं? दूसरा दिन चुनें: ${link}`;
+      return `आपका ऑर्डर ${o.orderNumber} आज पहुँचेगा.${pay}${o.code ? ` डिलीवरी कोड ${o.code}: पार्सल मिलने पर ही बताएं.` : ''} घर पर नहीं हैं? दूसरा दिन चुनें: ${link}`;
     case 'NDR':
       return `ऑर्डर ${o.orderNumber} की डिलीवरी नहीं हो पाई${o.remark ? ` (कूरियर: ${o.remark})` : ''}. क्या कूरियर सच में आया था? एक टैप में बताएं: ${link}`;
     case 'RTO_INITIATED':
@@ -30,14 +30,14 @@ function hindiText(step: CustomerStep, o: { orderNumber: string; courier: string
   }
 }
 
-export function customerText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null }, link: string, lang: Lang = 'en') {
+export function customerText(step: CustomerStep, o: { orderNumber: string; courier: string; cod: number; remark?: string | null; code?: string | null }, link: string, lang: Lang = 'en') {
   if (lang === 'hi') return hindiText(step, o, link);
   const pay = o.cod > 0 ? ` Keep ₹${o.cod.toLocaleString('en-IN')} ready (cash or UPI to the courier only).` : '';
   switch (step) {
     case 'BOOKED':
       return `Your order ${o.orderNumber} is on its way with ${o.courier}. Track it, pick a delivery day or fix the address: ${link}`;
     case 'OUT_FOR_DELIVERY':
-      return `Your order ${o.orderNumber} arrives today.${pay} Not home? Pick another day: ${link}`;
+      return `Your order ${o.orderNumber} arrives today.${pay}${o.code ? ` Delivery code ${o.code}: give it only when you have the parcel.` : ''} Not home? Pick another day: ${link}`;
     case 'NDR':
       return `We could not deliver order ${o.orderNumber}${o.remark ? ` (courier says: ${o.remark})` : ''}. Did the courier really come? Tell us in one tap: ${link}`;
     case 'RTO_INITIATED':
@@ -49,7 +49,7 @@ export function customerText(step: CustomerStep, o: { orderNumber: string; couri
 
 export async function sendCustomerUpdate(
   alerts: AlertsService,
-  m: { brandId: string; shipmentId: string; step: CustomerStep; phone: string; orderNumber: string; courier: string; cod: number; remark?: string | null; now: Date; lang?: Lang; path?: string; attemptAt?: Date },
+  m: { brandId: string; shipmentId: string; step: CustomerStep; phone: string; orderNumber: string; courier: string; cod: number; remark?: string | null; now: Date; lang?: Lang; path?: string; attemptAt?: Date; code?: string | null },
 ) {
   // A failed delivery gets its own one-tap link ("did the courier come?"), no sign-in needed.
   const path = m.path ?? `/track?o=${encodeURIComponent(m.orderNumber)}`;

@@ -47,6 +47,8 @@ export const BrandTaxSchema = z.object({
     .optional(),
   gstRate: z.number().refine((v) => [0, 3, 5, 12, 18, 28].includes(v), 'GST rate is 0, 3, 5, 12, 18 or 28').optional(),
   invoicePrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,10}$/, 'Prefix: 2 to 10 letters or numbers').optional(),
+  /** Prepaid orders worth this much or more need the customer's delivery code at the door (0 = every prepaid order). */
+  deliveryCodeAbove: z.number().min(0).max(10_000_000).optional(),
 });
 
 export const NewBrandSchema = z.object({
@@ -114,14 +116,14 @@ export class SettingsService {
   /** Every brand on the platform with its volume this month. */
   async brandTax() {
     const brandId = await this.brands.currentBrandId();
-    return this.prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, legalName: true, gstin: true, gstRate: true, invoicePrefix: true, invoiceSeq: true } });
+    return this.prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, legalName: true, gstin: true, gstRate: true, invoicePrefix: true, invoiceSeq: true, deliveryCodeAbove: true } });
   }
 
   async updateBrandTax(actorId: string, input: z.infer<typeof BrandTaxSchema>) {
     const brandId = await this.brands.currentBrandId();
     const before = await this.brandTax();
-    const after = await this.prisma.brand.update({ where: { id: brandId }, data: input, select: { name: true, legalName: true, gstin: true, gstRate: true, invoicePrefix: true, invoiceSeq: true } });
-    await this.prisma.auditLog.create({ data: { brandId, actorId, action: 'BRAND_TAX_UPDATED', entityType: 'Brand', entityId: brandId, before: { ...before, gstRate: Number(before.gstRate) }, after: { ...after, gstRate: Number(after.gstRate) } } });
+    const after = await this.prisma.brand.update({ where: { id: brandId }, data: input, select: { name: true, legalName: true, gstin: true, gstRate: true, invoicePrefix: true, invoiceSeq: true, deliveryCodeAbove: true } });
+    await this.prisma.auditLog.create({ data: { brandId, actorId, action: 'BRAND_TAX_UPDATED', entityType: 'Brand', entityId: brandId, before: { ...before, gstRate: Number(before.gstRate), deliveryCodeAbove: Number(before.deliveryCodeAbove) }, after: { ...after, gstRate: Number(after.gstRate), deliveryCodeAbove: Number(after.deliveryCodeAbove) } } });
     return after;
   }
 

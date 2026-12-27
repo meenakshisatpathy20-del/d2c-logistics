@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { ewayMessage, needsEway } from '../common/eway.js';
 import { termsFor } from '../couriers/claims.js';
 import { sendCustomerUpdate } from '../alerts/customer-updates.js';
@@ -293,6 +294,8 @@ export class ShipmentsService {
           chargedWeightG: booked.chargedWeightGrams,
           boxCount: input.boxes ?? 1,
           childAwbs: booked.childAwbs ?? [],
+          // High-value prepaid: the customer gives this code at the door, so "delivered, not received" cannot happen quietly.
+          deliveryCode: input.paymentMode === 'PREPAID' && input.orderValue >= Number((await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { deliveryCodeAbove: true } })).deliveryCodeAbove) ? String(randomInt(1000, 10000)) : null,
           etaDays: picked.etaDays,
           expectedDelivery: booked.expectedDelivery,
           pickupId: pickup.id,

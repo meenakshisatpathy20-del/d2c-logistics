@@ -31,7 +31,9 @@ type View = {
   canReturn: boolean;
   returnDays: number;
   returnReasons: Record<string, string>;
-  return: { status: string; reverseAwb: string | null; refundAmount: number | null; rejectReason: string | null } | null;
+  return: { status: string; kind: "RETURN" | "EXCHANGE"; exchangeFor: string | null; exchangeAwb: string | null; reverseAwb: string | null; refundAmount: number | null; refundRef: string | null; refundedAt: string | null; rejectReason: string | null } | null;
+  deliveryCode: string | null;
+  canRate: boolean;
   language: "en" | "hi";
   altPhone: string | null;
   digipin: string | null;
@@ -59,7 +61,7 @@ const RETURN_STATUS: Record<string, string> = {
   REQUESTED: "Asked: our team is checking it",
   PICKUP_BOOKED: "Approved: the courier will pick it up in 1-2 days",
   PICKED_UP: "Picked up: on its way back to us",
-  RECEIVED: "Received: refund on its way",
+  RECEIVED: "Received and checked: refund being sent",
   REFUNDED: "Refunded",
   REJECTED: "Not accepted",
 };
@@ -394,6 +396,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
   const [pincode, setPincode] = useState("");
   const [text, setText] = useState("");
   const [reason, setReason] = useState("");
+  const [swap, setSwap] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -413,7 +416,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
     { kind: "PAY_ONLINE", label: "Pay online instead of cash", hi: "नकद की जगह ऑनलाइन पेमेंट करें", icon: CreditCard, show: v.payOnDelivery > 0 && !v.delivered && !v.status.startsWith("RTO") && v.status !== "CANCELLED" && !v.codCheck },
     { kind: "NOT_RECEIVED", label: "Shows delivered, I did not get it", hi: "डिलीवर दिखा रहा है, पर मुझे नहीं मिला", icon: ShieldAlert, show: v.delivered },
     { kind: "DAMAGED", label: "Arrived damaged, opened or items missing", hi: "टूटा, खुला या सामान कम आया", icon: PackageX, show: v.delivered },
-    { kind: "RETURN", label: `Return this order (within ${v.returnDays} days)`, hi: `ऑर्डर वापस करें (${v.returnDays} दिन में)`, icon: PackageCheck, show: v.canReturn },
+    { kind: "RETURN", label: `Return or exchange (within ${v.returnDays} days)`, hi: `वापस करें या बदलें (${v.returnDays} दिन में)`, icon: PackageCheck, show: v.canReturn },
     { kind: "QUESTION", label: "Ask us something", hi: "हमसे कुछ पूछें", icon: MessageCircle, show: true },
   ];
   const setLanguage = async (language: "en" | "hi") => {
@@ -457,7 +460,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
       const r = await call<{ message: string }>("request", {
         method: "POST",
         token,
-        body: JSON.stringify({ kind: open, date: date || undefined, address: address || undefined, pincode: pincode || undefined, text: text || undefined, reason: open === "RETURN" ? reason : undefined, phone: open === "PHONE" ? mobile : undefined, ...(open === "ADDRESS" && pin ? pin : {}) }),
+        body: JSON.stringify({ kind: open, date: date || undefined, address: address || undefined, pincode: pincode || undefined, text: text || undefined, reason: open === "RETURN" ? reason : undefined, exchangeFor: open === "RETURN" && swap.trim() ? swap.trim() : undefined, phone: open === "PHONE" ? mobile : undefined, ...(open === "ADDRESS" && pin ? pin : {}) }),
       });
       setMsg(r.message);
       setOpen(null);
@@ -492,17 +495,14 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
           </div>
         </div>
       ) : null}
-      {v.return ? (
-        <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
-          <p className="font-bold text-ink">Your return</p>
-          <p className="mt-1 text-muted">
-            {RETURN_STATUS[v.return.status] ?? v.return.status}
-            {v.return.reverseAwb ? ` · pickup AWB ${v.return.reverseAwb}` : ""}
-            {v.return.status === "REJECTED" && v.return.rejectReason ? `: ${v.return.rejectReason}` : ""}
-            {v.return.status === "REFUNDED" && v.return.refundAmount ? ` · ₹${v.return.refundAmount.toLocaleString("en-IN")}` : ""}
-          </p>
+      {v.deliveryCode ? (
+        <div className="rounded-2xl border border-navy bg-white px-4 py-3 text-[14px]">
+          <p className="font-bold text-ink">{hi ? "डिलीवरी कोड" : "Your delivery code"}: <span className="font-mono text-[18px] tracking-[0.2em]">{v.deliveryCode}</span></p>
+          <p className="mt-1 text-[13px] text-muted">{hi ? "पार्सल हाथ में आने के बाद ही यह कोड डिलीवरी वाले को बताएं." : "Give it to the delivery person only once the parcel is in your hands. Nobody from us will ask for it on a call."}</p>
         </div>
       ) : null}
+      {v.return ? <ReturnBox r={v.return} hi={hi} /> : null}
+      {v.canRate ? <Rate token={token} hi={hi} onDone={onDone} /> : null}
       {v.addressCheck ? (
         <div className="rounded-2xl border border-brand-amber bg-brand-amber-soft px-4 py-3 text-[14px] text-[#8a4b00]">
           <p className="font-bold">Please confirm your address before we ship</p>
@@ -530,6 +530,9 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
                       </option>
                     ))}
                   </select>
+                ) : null}
+                {o.kind === "RETURN" ? (
+                  <input className={input} value={swap} onChange={(e) => setSwap(e.target.value)} maxLength={80} placeholder={hi ? "बदलना है? नया साइज़ या रंग लिखें (वरना पैसे वापस)" : "Want an exchange? Write the size or colour (leave empty for a refund)"} aria-label="Exchange for" />
                 ) : null}
                 {o.kind === "ADDRESS" ? (
                   <>
@@ -563,5 +566,84 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** The return or exchange, step by step, with the refund's bank reference once it is paid. */
+function ReturnBox({ r, hi }: { r: NonNullable<View["return"]>; hi: boolean }) {
+  const exchange = r.kind === "EXCHANGE";
+  const steps = exchange
+    ? [
+        { done: true, label: hi ? `बदलाव माँगा: ${r.exchangeFor}` : `Exchange asked: ${r.exchangeFor}` },
+        { done: ["PICKUP_BOOKED", "PICKED_UP", "RECEIVED"].includes(r.status), label: r.exchangeAwb ? (hi ? `नया सामान भेजा: AWB ${r.exchangeAwb}` : `New item shipped: AWB ${r.exchangeAwb}`) : hi ? "मंज़ूरी के बाद नया सामान भेजा जाएगा" : "New item ships once approved" },
+        { done: ["PICKED_UP", "RECEIVED"].includes(r.status), label: hi ? `पुराना सामान लिया गया${r.reverseAwb ? ` (AWB ${r.reverseAwb})` : ""}` : `Old item collected${r.reverseAwb ? ` (AWB ${r.reverseAwb})` : ""}` },
+      ]
+    : [
+        { done: true, label: hi ? "वापसी माँगी" : "Return asked" },
+        { done: r.status !== "REQUESTED" && r.status !== "REJECTED", label: hi ? `मंज़ूर, पिकअप बुक${r.reverseAwb ? ` (AWB ${r.reverseAwb})` : ""}` : `Approved, pickup booked${r.reverseAwb ? ` (AWB ${r.reverseAwb})` : ""}` },
+        { done: ["PICKED_UP", "RECEIVED", "REFUNDED"].includes(r.status), label: hi ? "आपसे लिया गया" : "Picked up from you" },
+        { done: ["RECEIVED", "REFUNDED"].includes(r.status), label: hi ? "हमें मिला और जाँचा गया" : "Received and checked" },
+        {
+          done: r.status === "REFUNDED",
+          label:
+            r.status === "REFUNDED"
+              ? `${hi ? "पैसे भेजे" : "Refunded"}${r.refundAmount ? ` ₹${r.refundAmount.toLocaleString("en-IN")}` : ""}${r.refundRef ? ` · ${hi ? "बैंक रेफ़" : "bank ref"} ${r.refundRef}` : ""}${r.refundedAt ? ` · ${new Date(r.refundedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}`
+              : r.status === "RECEIVED" && r.refundAmount === 0
+                ? hi ? "हमारी टीम आपसे बात करेगी" : "Our team will talk to you about it"
+                : hi ? "पैसे वापस (3-5 कार्यदिवस में खाते में)" : "Refund (shows in 3-5 working days)",
+        },
+      ];
+  return (
+    <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
+      <p className="font-bold text-ink">{exchange ? (hi ? "आपका बदलाव" : "Your exchange") : hi ? "आपकी वापसी" : "Your return"}</p>
+      {r.status === "REJECTED" ? (
+        <p className="mt-1 text-muted">{RETURN_STATUS.REJECTED}{r.rejectReason ? `: ${r.rejectReason}` : ""}</p>
+      ) : (
+        <ol className="mt-2 space-y-1">
+          {steps.map((x, i) => (
+            <li key={i} className={clsx("flex items-center gap-2", x.done ? "text-ink" : "text-muted")}>
+              <span className={clsx("grid h-5 w-5 place-items-center rounded-full text-[11px]", x.done ? "bg-brand-green text-white" : "border border-line")}>{x.done ? <Check size={12} /> : i + 1}</span>
+              {x.label}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/** One tap after delivery: stars, and whether the delivery person called first. */
+function Rate({ token, hi, onDone }: { token: string; hi: boolean; onDone: () => void }) {
+  const [stars, setStars] = useState(0);
+  const [called, setCalled] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    await call("rate", { method: "POST", token, body: JSON.stringify({ stars, calledFirst: called ?? undefined }) }).catch(() => null);
+    setBusy(false);
+    onDone();
+  };
+  return (
+    <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
+      <p className="font-bold text-ink">{hi ? "डिलीवरी कैसी रही?" : "How was the delivery?"}</p>
+      <div className="mt-2 flex gap-1" role="radiogroup" aria-label="Stars">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button key={n} type="button" role="radio" aria-checked={stars === n} aria-label={`${n} of 5`} onClick={() => setStars(n)} className={clsx("text-[26px] leading-none", n <= stars ? "text-brand-amber" : "text-line")}>
+            ★
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center gap-2 text-[13px]">
+        <span className="text-muted">{hi ? "डिलीवरी वाले ने पहले फ़ोन किया?" : "Did the delivery person call first?"}</span>
+        {[true, false].map((b) => (
+          <button key={String(b)} type="button" aria-pressed={called === b} onClick={() => setCalled(b)} className={clsx("rounded-full border px-3 py-0.5 font-semibold", called === b ? "border-navy bg-navy text-white" : "border-line")}>
+            {b ? (hi ? "हाँ" : "Yes") : hi ? "नहीं" : "No"}
+          </button>
+        ))}
+      </div>
+      <button disabled={!stars || busy} onClick={send} className="mt-3 h-10 w-full rounded-2xl bg-brand-orange text-[14px] font-bold text-white disabled:opacity-50">
+        {hi ? "भेजें" : "Send rating"}
+      </button>
+    </div>
   );
 }

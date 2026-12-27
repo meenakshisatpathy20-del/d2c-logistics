@@ -210,6 +210,8 @@ export class DocumentsService {
     const phone = relay ? `Call ${relay}, PIN ${callPin(s.awb)}` : `Mobile ${o.customerPhone}${o.altPhone ? ` / ${o.altPhone}` : ''}`;
     doc.font(relay ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).text(`${phone}${o.digipin ? `   DIGIPIN ${o.digipin}` : ''}`, 14, doc.y + 2);
     if (o.ewayBill) doc.font('Helvetica').fontSize(9).text(`E-way bill ${o.ewayBill}`, 14, doc.y + 1);
+    // The code itself is never printed: only the customer has it.
+    if (s.deliveryCode) doc.font('Helvetica-Bold').fontSize(9).fillColor('#B54708').text('DELIVER ONLY WITH THE CUSTOMER\'S DELIVERY CODE', 14, doc.y + 1).fillColor(NAVY);
 
     const payY = 278;
     const cod = o.paymentMode === 'COD';

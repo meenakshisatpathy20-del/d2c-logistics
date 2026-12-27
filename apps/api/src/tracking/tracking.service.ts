@@ -239,6 +239,7 @@ export class TrackingService {
         await sendCustomerUpdate(this.alerts, {
           brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
           courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
+          code: step === 'OUT_FOR_DELIVERY' ? s.deliveryCode : null,
           lang: langOf(s.order),
           attemptAt: step === 'NDR' ? lastScanAt : undefined,
           path: step === 'NDR' ? `/track/attempt?t=${encodeURIComponent(createToken('attempt-check', { shipmentId: s.id, at: lastScanAt.toISOString() }, 72 * 60, now))}` : undefined,

@@ -14,25 +14,27 @@ datasource db {
 // ---------- Tenancy and people ----------
 
 model Brand {
-  id            String   @id @default(cuid())
-  name          String
-  slug          String   @unique
-  createdAt     DateTime @default(now())
+  id                String   @id @default(cuid())
+  name              String
+  slug              String   @unique
+  createdAt         DateTime @default(now())
   /// Brands that ship on our courier contracts pay from a prepaid wallet; our own brand pays couriers directly.
-  billing       Boolean  @default(false)
-  walletBalance Decimal  @default(0) @db.Decimal(12, 2)
+  billing           Boolean  @default(false)
+  walletBalance     Decimal  @default(0) @db.Decimal(12, 2)
   /// Booking goes on even when the wallet is short, down to minus this much: packed orders never wait on a top-up.
-  graceCredit   Decimal  @default(1000) @db.Decimal(12, 2)
+  graceCredit       Decimal  @default(1000) @db.Decimal(12, 2)
   /// Number masking: the delivery number printed on labels instead of the customer's phone (null = print the phone).
-  callRelay     String?
-  platformFee   Decimal  @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
-  aggregatorFee Decimal  @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
+  callRelay         String?
+  platformFee       Decimal  @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
+  aggregatorFee     Decimal  @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
   /// Tax invoice printed with the label: the seller's registered name, GSTIN and the GST rate when an item has none.
-  legalName     String?
-  gstin         String?
-  gstRate       Decimal  @default(18) @db.Decimal(5, 2)
-  invoicePrefix String   @default("INV")
-  invoiceSeq    Int      @default(0)
+  legalName         String?
+  gstin             String?
+  gstRate           Decimal  @default(18) @db.Decimal(5, 2)
+  invoicePrefix     String   @default("INV")
+  /// Prepaid parcels worth this much or more need the customer's delivery code (OTP) at the door.
+  deliveryCodeAbove Decimal  @default(5000) @db.Decimal(12, 2)
+  invoiceSeq        Int      @default(0)
 
   users         User[]
   warehouses    Warehouse[]
@@ -260,32 +262,35 @@ enum ShipmentStatus {
 }
 
 model Shipment {
-  id               String         @id @default(cuid())
+  id               String          @id @default(cuid())
   brandId          String
-  brand            Brand          @relation(fields: [brandId], references: [id])
+  brand            Brand           @relation(fields: [brandId], references: [id])
   orderId          String
-  order            Order          @relation(fields: [orderId], references: [id])
+  order            Order           @relation(fields: [orderId], references: [id])
   courierCode      String
-  courier          Courier        @relation(fields: [courierCode], references: [code])
+  courier          Courier         @relation(fields: [courierCode], references: [code])
   awb              String
-  isDemo           Boolean        @default(true)
-  status           ShipmentStatus @default(BOOKED)
-  chargedAmount    Decimal        @db.Decimal(12, 2)
+  isDemo           Boolean         @default(true)
+  status           ShipmentStatus  @default(BOOKED)
+  chargedAmount    Decimal         @db.Decimal(12, 2)
   chargedWeightG   Int
   /// One order in several boxes: how many, and the AWB of each box after the first.
-  boxCount         Int            @default(1)
-  childAwbs        String[]       @default([])
+  boxCount         Int             @default(1)
+  childAwbs        String[]        @default([])
+  /// Delivery code (OTP) the customer gives the executive, for high-value prepaid parcels.
+  deliveryCode     String?
+  rating           DeliveryRating?
   courierWeightG   Int? // weight the courier measured at pickup; above chargedWeightG = weight dispute
-  weightExtra      Decimal?       @db.Decimal(12, 2) // extra freight the courier billed for its higher weight
+  weightExtra      Decimal?        @db.Decimal(12, 2) // extra freight the courier billed for its higher weight
   returnRequest    ReturnRequest?
   labelUrl         String?
   packingProofUrls String[]
   packedAt         DateTime? // vendor marked "packed and ready"
   photos           PackingPhoto[]
   expectedDelivery DateTime?
-  etaDays          Int            @default(3)
+  etaDays          Int             @default(3)
   pickupId         String?
-  pickup           Pickup?        @relation(fields: [pickupId], references: [id])
+  pickup           Pickup?         @relation(fields: [pickupId], references: [id])
   lastScanAt       DateTime?
   // A returned parcel (RTO) is checked at our warehouse, not only scanned by the courier.
   rtoReceivedAt    DateTime?
@@ -293,9 +298,9 @@ model Shipment {
   rtoNote          String?
   /// Weighed at our warehouse when a returned parcel comes back: compared with the weight it left at.
   returnWeightG    Int?
-  idempotencyKey   String         @unique // a retried booking never creates a second shipment
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  idempotencyKey   String          @unique // a retried booking never creates a second shipment
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   events   TrackingEvent[]
   tasks    Task[]
@@ -463,27 +468,31 @@ enum FlagSeverity {
 /// person, picked up from the customer, checked at the warehouse, refunded by
 /// finance. Never refunded automatically.
 model ReturnRequest {
-  id           String    @id @default(cuid())
-  brandId      String
-  orderId      String
-  shipmentId   String    @unique // the delivered parcel being returned
-  shipment     Shipment  @relation(fields: [shipmentId], references: [id])
-  reason       String // WRONG_SIZE, DAMAGED, WRONG_ITEM, NOT_AS_SHOWN, CHANGED_MIND
-  note         String?
-  status       String    @default("REQUESTED") // REQUESTED, PICKUP_BOOKED, REJECTED, PICKED_UP, RECEIVED, REFUNDED
-  courierCode  String?
-  reverseAwb   String?
-  condition    String? // OK, DAMAGED, WRONG_ITEM, MISSING (checked at the warehouse)
-  refundAmount Decimal?  @db.Decimal(12, 2)
-  refundRef    String?
-  decidedBy    String?
-  rejectReason String?
-  decidedAt    DateTime?
-  pickedUpAt   DateTime?
-  receivedAt   DateTime?
-  refundedAt   DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                 String    @id @default(cuid())
+  brandId            String
+  orderId            String
+  shipmentId         String    @unique // the delivered parcel being returned
+  shipment           Shipment  @relation(fields: [shipmentId], references: [id])
+  reason             String // WRONG_SIZE, DAMAGED, WRONG_ITEM, NOT_AS_SHOWN, CHANGED_MIND
+  /// RETURN (money back) or EXCHANGE (another size or colour, sent when the return is approved).
+  kind               String    @default("RETURN")
+  exchangeFor        String? // what the customer wants instead, e.g. "Size L"
+  exchangeShipmentId String?
+  note               String?
+  status             String    @default("REQUESTED") // REQUESTED, PICKUP_BOOKED, REJECTED, PICKED_UP, RECEIVED, REFUNDED
+  courierCode        String?
+  reverseAwb         String?
+  condition          String? // OK, DAMAGED, WRONG_ITEM, MISSING (checked at the warehouse)
+  refundAmount       Decimal?  @db.Decimal(12, 2)
+  refundRef          String?
+  decidedBy          String?
+  rejectReason       String?
+  decidedAt          DateTime?
+  pickedUpAt         DateTime?
+  receivedAt         DateTime?
+  refundedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   @@index([brandId, status])
 }
@@ -975,4 +984,19 @@ model CourierInvoiceLine {
 
   @@index([invoiceId])
   @@index([awb, kind])
+}
+
+/// The customer's rating after delivery: feeds courier scorecards and the fake-attempt checks.
+model DeliveryRating {
+  id          String   @id @default(cuid())
+  brandId     String
+  shipmentId  String   @unique
+  shipment    Shipment @relation(fields: [shipmentId], references: [id])
+  courierCode String
+  stars       Int
+  calledFirst Boolean?
+  note        String?
+  createdAt   DateTime @default(now())
+
+  @@index([brandId, courierCode, createdAt])
 }

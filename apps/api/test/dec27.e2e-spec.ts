@@ -6,6 +6,10 @@ import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { PrismaService } from './../src/prisma/prisma.service.js';
 import { signedIn } from './sign-in.js';
+import { createToken } from './../src/auth/session.js';
+import { CouriersService } from './../src/couriers/couriers.service.js';
+import { ReturnsService } from './../src/returns/returns.service.js';
+import { brandContext } from './../src/common/brand-context.js';
 
 process.env.JOBS_ENABLED = 'false';
 process.env.COURIER_WEBHOOK_TOKEN_BLITZ = 'blitz-token-dec27-1234';
@@ -146,5 +150,116 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     // With the invoice: 3 labels, then one invoice for the order.
     const withInvoice = await pdf(`/api/labels.pdf?ids=${s.id}&invoice=1`).expect(200);
     expect((withInvoice.body as Buffer).toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(4);
+  });
+
+  // The customer's signed-in token (the one-time code sign-in itself is tested elsewhere; it is rate limited per IP).
+  const customer = async (orderNumber: string) => createToken('track-view', { o: (await prisma.order.findFirstOrThrow({ where: { orderNumber } })).id }, 60);
+  const ask = (tok: string, body: object) => request(app.getHttpServer()).post('/api/track/request').set('x-track-token', tok).send(body);
+  const delivered = async (n: string, extra: Record<string, unknown> = {}) => {
+    const s = await book(n, { customerPhone: `98123${String(Date.now()).slice(-5)}`, ...extra });
+    await scan(s.awb, [['Picked Up', 50], ['In Transit', 30], ['Out for Delivery', 6], ['Delivered', 4]]);
+    return s;
+  };
+
+  it('size exchange: the customer asks, a person approves, the return pickup and the new parcel are booked together; no refund', async () => {
+    const s = await delivered('X1');
+    const tok = await customer(s.order.orderNumber);
+    const r = await ask(tok, { kind: 'RETURN', reason: 'WRONG_SIZE', exchangeFor: 'Size L' }).expect(200);
+    expect(r.body.message).toMatch(/exchange request for Size L/);
+    const ret = await prisma.returnRequest.findUniqueOrThrow({ where: { shipmentId: s.id } });
+    expect(ret).toMatchObject({ kind: 'EXCHANGE', exchangeFor: 'Size L', status: 'REQUESTED' });
+    expect((await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'RETURN_REQUESTED' } })).title).toMatch(/Exchange asked: .* for Size L/);
+
+    await founder.post(`/api/returns/${ret.id}/approve`).expect(200);
+    const after = await prisma.returnRequest.findUniqueOrThrow({ where: { id: ret.id } });
+    expect(after.status).toBe('PICKUP_BOOKED');
+    expect(after.reverseAwb).toBeTruthy();
+    const swap = await prisma.shipment.findUniqueOrThrow({ where: { id: after.exchangeShipmentId! }, include: { order: true } });
+    expect(swap.order.orderNumber).toBe(`${s.order.orderNumber}-EX`);
+    expect(swap.order.paymentMode).toBe('PREPAID');
+    const view = (await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok).expect(200)).body;
+    expect(view.return).toMatchObject({ kind: 'EXCHANGE', exchangeFor: 'Size L', exchangeAwb: swap.awb });
+
+    // The old one comes back fine: an exchange owes no refund.
+    await founder.post(`/api/returns/${ret.id}/received`).send({ condition: 'OK' }).expect(200);
+    expect(Number((await prisma.returnRequest.findUniqueOrThrow({ where: { id: ret.id } })).refundAmount)).toBe(0);
+    expect(await prisma.redFlag.count({ where: { shipmentId: s.id, type: 'REFUND_DUE' } })).toBe(0);
+  });
+
+  it('refund status on the customer page: amount, then the bank reference once paid', async () => {
+    const s = await delivered('R1');
+    const tok = await customer(s.order.orderNumber);
+    await ask(tok, { kind: 'RETURN', reason: 'DAMAGED' }).expect(200);
+    const ret = await prisma.returnRequest.findUniqueOrThrow({ where: { shipmentId: s.id } });
+    await founder.post(`/api/returns/${ret.id}/approve`).expect(200);
+    await founder.post(`/api/returns/${ret.id}/received`).send({ condition: 'OK' }).expect(200);
+    let view = (await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok).expect(200)).body;
+    expect(view.return).toMatchObject({ status: 'RECEIVED', refundAmount: 899, refundRef: null });
+    await founder.post(`/api/returns/${ret.id}/refunded`).send({ reference: 'UTR123456789' }).expect(200);
+    view = (await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok).expect(200)).body;
+    expect(view.return).toMatchObject({ status: 'REFUNDED', refundRef: 'UTR123456789' });
+    expect(view.return.refundedAt).toBeTruthy();
+  });
+
+  it('a return pickup not done in 48 hours opens a case on the courier at once', async () => {
+    const s = await delivered('P1');
+    const tok = await customer(s.order.orderNumber);
+    await ask(tok, { kind: 'RETURN', reason: 'CHANGED_MIND' }).expect(200);
+    const ret = await prisma.returnRequest.findUniqueOrThrow({ where: { shipmentId: s.id } });
+    await founder.post(`/api/returns/${ret.id}/approve`).expect(200);
+    await prisma.returnRequest.update({ where: { id: ret.id }, data: { decidedAt: new Date(Date.now() - 50 * 3_600_000) } });
+    const returns = app.get(ReturnsService);
+    // The courier shows no scan at all on the return pickup (the demo courier would otherwise make one up as time passes).
+    const quiet = vi.spyOn(app.get(CouriersService).get('BLITZ'), 'track').mockResolvedValue([]);
+    await brandContext.run({ brandId: s.brandId }, () => returns.track(new Date()));
+    const f = await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'REVERSE_PICKUP_PENDING', resolvedAt: null } });
+    expect(f.waitingOn).toBe('COURIER');
+    // The next run does not raise it again.
+    await brandContext.run({ brandId: s.brandId }, () => returns.track(new Date()));
+    expect(await prisma.redFlag.count({ where: { shipmentId: s.id, type: 'REVERSE_PICKUP_PENDING' } })).toBe(1);
+    quiet.mockRestore();
+  });
+
+  it('delivery rating once per parcel; a low rating without a call first becomes a case', async () => {
+    const s = await delivered('S1');
+    const tok = await customer(s.order.orderNumber);
+    expect((await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok)).body.canRate).toBe(true);
+    await request(app.getHttpServer()).post('/api/track/rate').set('x-track-token', tok).send({ stars: 9 }).expect(400);
+    await request(app.getHttpServer()).post('/api/track/rate').set('x-track-token', tok).send({ stars: 2, calledFirst: false, note: 'Left at the gate' }).expect(200);
+    const again = await request(app.getHttpServer()).post('/api/track/rate').set('x-track-token', tok).send({ stars: 5 }).expect(200);
+    expect(again.body.message).toMatch(/already/);
+    expect(await prisma.deliveryRating.count({ where: { shipmentId: s.id } })).toBe(1);
+    expect((await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'LOW_RATING' } })).title).toMatch(/2★.*no call first/);
+    expect((await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok)).body.canRate).toBe(false);
+  });
+
+  it('high-value prepaid parcels get a delivery code: on the customer page and in the out-for-delivery message, never on the label', async () => {
+    const big = await book('D1', { orderValue: 7999, customerPhone: `98124${String(Date.now()).slice(-5)}` });
+    const small = await book('D2', { orderValue: 499 });
+    const cod = await book('D3', { orderValue: 7999, paymentMode: 'COD' });
+    expect(big.deliveryCode).toMatch(/^\d{4}$/);
+    expect(small.deliveryCode).toBeNull();
+    expect(cod.deliveryCode).toBeNull();
+    const tok = await customer(big.order.orderNumber);
+    expect((await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok)).body.deliveryCode).toBe(big.deliveryCode);
+    await scan(big.awb, [['Picked Up', 20], ['Out for Delivery', 1]]);
+    const sms = await prisma.notification.findFirstOrThrow({ where: { kind: 'CUSTOMER_OUT_FOR_DELIVERY', body: { contains: big.order.orderNumber } } });
+    expect(sms.body).toContain(`Delivery code ${big.deliveryCode}`);
+    const label = (await pdf(`/api/shipments/${big.id}/label.pdf`).expect(200)).body as Buffer;
+    expect(label.toString('latin1')).not.toContain(big.deliveryCode!);
+  });
+
+  it("a customer's third request in a week goes to a person who calls within 2 hours", async () => {
+    const s = await book('T1', { customerPhone: `98125${String(Date.now()).slice(-5)}` });
+    await scan(s.awb, [['Picked Up', 20], ['In Transit', 10]]);
+    const tok = await customer(s.order.orderNumber);
+    const one = await ask(tok, { kind: 'QUESTION', text: 'When will it come?' }).expect(200);
+    expect(one.body.person).toBeUndefined();
+    await ask(tok, { kind: 'QUESTION', text: 'Any update?' }).expect(200);
+    const three = await ask(tok, { kind: 'QUESTION', text: 'Still nothing' }).expect(200);
+    expect(three.body).toMatchObject({ person: true });
+    expect(three.body.message).toMatch(/call you within 2 hours/);
+    const f = await prisma.redFlag.findFirstOrThrow({ where: { orderId: s.orderId, title: { startsWith: 'Asked 3 times' } } });
+    expect(f).toMatchObject({ severity: 'CRITICAL', waitingOn: 'OURS' });
   });
 });
