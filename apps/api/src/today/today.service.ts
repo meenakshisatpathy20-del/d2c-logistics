@@ -2,6 +2,7 @@ import { firstTurn } from '../issues/issue-rules.js';
 import { Injectable } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { CONFIRM_LEAD_HOURS, istAt, istDayStart, istHour, slotLabel } from '../common/ist.js';
+import { attention } from './attention.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
 
@@ -126,6 +127,43 @@ export class TodayService {
         advanceOrders: advances._count,
       },
       brands,
+    };
+  }
+
+  /** The exception-first home: what needs a person today, grouped and sorted by impact; the rest summed up in one line. */
+  async attention(now: Date = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const [flags, active, nextPickup] = await Promise.all([
+      this.prisma.redFlag.findMany({
+        where: { brandId, resolvedAt: null },
+        select: { id: true, type: true, severity: true, courierCode: true, dueAt: true, action: true, orderId: true, shipmentId: true, waitingOn: true, shipment: { select: { courierCode: true, courier: { select: { name: true } }, order: { select: { paymentMode: true, codAmount: true, orderValue: true } } } }, order: { select: { paymentMode: true, codAmount: true, orderValue: true } } },
+        take: 2000,
+      }),
+      this.prisma.shipment.findMany({ where: { brandId, status: { in: ['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'NDR', 'RTO_INITIATED'] } }, select: { id: true } }),
+      this.prisma.pickup.findFirst({ where: { brandId, slotStart: { gte: now }, status: { notIn: ['CANCELLED', 'PICKED_UP'] }, parcelCount: { gt: 0 } }, orderBy: { slotStart: 'asc' }, include: { courier: { select: { name: true } }, warehouse: { select: { name: true } } } }),
+    ]);
+    const couriers = await this.prisma.courier.findMany({ select: { code: true, name: true } });
+    const name = new Map(couriers.map((c) => [c.code, c.name]));
+    const items = attention(
+      flags.map((f) => {
+        const code = f.courierCode ?? f.shipment?.courierCode ?? null;
+        const o = f.order ?? f.shipment?.order ?? null;
+        return {
+          id: f.id, type: f.type, severity: f.severity, courierCode: code, courierName: f.shipment?.courier.name ?? (code ? name.get(code) ?? code : null),
+          dueAt: f.dueAt, action: f.action, orderId: f.orderId, waitingOn: f.waitingOn,
+          cod: o?.paymentMode === 'COD' ? Number(o.codAmount) : 0, value: o ? Number(o.orderValue) : 0,
+        };
+      }),
+      now,
+    );
+    const withCase = new Set(flags.map((f) => f.shipmentId).filter(Boolean));
+    const onTrack = active.filter((s) => !withCase.has(s.id)).length;
+    return {
+      items: items.slice(0, 12),
+      more: Math.max(0, items.length - 12),
+      onTrack,
+      allClear: items.length === 0,
+      nextPickup: nextPickup ? { at: nextPickup.slotStart, label: slotLabel(nextPickup.slotStart), courier: nextPickup.courier.name, warehouse: nextPickup.warehouse.name, parcels: nextPickup.parcelCount } : null,
     };
   }
 }

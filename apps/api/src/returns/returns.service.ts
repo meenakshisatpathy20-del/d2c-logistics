@@ -5,6 +5,7 @@ import { AlertsService, fullLink } from '../alerts/alerts.service.js';
 import { BrandService } from '../common/brand.service.js';
 import { CouriersService } from '../couriers/couriers.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ShipmentsService } from '../shipments/shipments.service.js';
 
 export const RETURN_REASONS = {
   WRONG_SIZE: 'Wrong size or fit',
@@ -39,6 +40,7 @@ export class ReturnsService {
     private readonly brands: BrandService,
     private readonly couriers: CouriersService,
     private readonly alerts: AlertsService,
+    private readonly shipments: ShipmentsService,
   ) {}
 
   /** Can this delivered parcel still be returned? Null = yes. */
@@ -50,13 +52,15 @@ export class ReturnsService {
   }
 
   /** The customer's request, from the tracking page. */
-  async request(orderId: string, reason: ReturnReason, note: string | undefined, now = new Date()) {
+  /** A return (money back) or, with exchangeFor, an exchange: the new item ships once a person approves. */
+  async request(orderId: string, reason: ReturnReason, note: string | undefined, now = new Date(), exchangeFor?: string) {
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { shipments: { where: { status: { not: 'CANCELLED' } }, include: { events: true, returnRequest: true } } } });
     const s = o.shipments[0] ?? null;
     const why = ReturnsService.notReturnable(s, now);
     if (why) throw new BadRequestException(why);
     if (s!.returnRequest) throw new ConflictException('A return is already open for this order.');
-    const r = await this.prisma.returnRequest.create({ data: { brandId: o.brandId, orderId: o.id, shipmentId: s!.id, reason, note: note?.slice(0, 500) || null, createdAt: now } });
+    const exchange = exchangeFor?.trim().slice(0, 80) || null;
+    const r = await this.prisma.returnRequest.create({ data: { brandId: o.brandId, orderId: o.id, shipmentId: s!.id, reason, note: note?.slice(0, 500) || null, kind: exchange ? 'EXCHANGE' : 'RETURN', exchangeFor: exchange, createdAt: now } });
     const owner = await this.brands.ownerFor('SUPPORT');
     await this.prisma.redFlag.create({
       data: {
@@ -69,9 +73,11 @@ export class ReturnsService {
         waitingOn: 'OURS',
         waitingSince: now,
         createdAt: now,
-        title: `Return asked: #${o.orderNumber} · ${RETURN_REASONS[reason]}`,
-        message: `${o.customerName} wants to return order #${o.orderNumber} (${rupees(Number(o.orderValue))}): ${RETURN_REASONS[reason]}${note ? `. "${note.slice(0, 200)}"` : ''}. Approve to book the return pickup, or reject with a reason.`,
-        action: 'Approve or reject the return',
+        title: exchange ? `Exchange asked: #${o.orderNumber} for ${exchange}` : `Return asked: #${o.orderNumber} · ${RETURN_REASONS[reason]}`,
+        message: exchange
+          ? `${o.customerName} wants to exchange order #${o.orderNumber} for ${exchange}: ${RETURN_REASONS[reason]}${note ? `. "${note.slice(0, 200)}"` : ''}. Check ${exchange} is in stock, then approve: the return pickup and the new parcel are booked together.`
+          : `${o.customerName} wants to return order #${o.orderNumber} (${rupees(Number(o.orderValue))}): ${RETURN_REASONS[reason]}${note ? `. "${note.slice(0, 200)}"` : ''}. Approve to book the return pickup, or reject with a reason.`,
+        action: exchange ? 'Check stock, then approve or reject the exchange' : 'Approve or reject the return',
         dueAt: new Date(now.getTime() + DAY),
       },
     });
@@ -165,17 +171,54 @@ export class ReturnsService {
           await this.customerSms(o, 'CUSTOMER_RETURN_REBOOKED', `D2C: The return pickup for order ${o.orderNumber} is now with ${this.couriers.get(code).name} (AWB ${booked.awb}), as the earlier courier could not take it. Keep it packed. Track: ${fullLink('/track')}`, now);
           return updated;
         }
+        // An exchange: the new item is booked now, so it is on its way while the old one comes back.
+        const swap = r.kind === 'EXCHANGE' ? await this.bookExchange(r, o, now) : null;
         await this.prisma.redFlag.updateMany({
           where: { shipmentId: r.shipmentId, type: 'RETURN_REQUESTED', resolvedAt: null },
-          data: { waitingOn: 'COURIER', waitingSince: now, action: 'Wait for the return pickup', note: `Approved by ${actor}; return pickup ${booked.awb} with ${this.couriers.get(code).name}` },
+          data: {
+            waitingOn: 'COURIER', waitingSince: now, action: 'Wait for the return pickup',
+            note: `Approved by ${actor}; return pickup ${booked.awb} with ${this.couriers.get(code).name}${swap?.awb ? `; new ${r.exchangeFor} ships as ${swap.awb}` : swap?.error ? `; the new parcel could not be booked (${swap.error}): book it by hand` : ''}`,
+          },
         });
-        await this.customerSms(o, 'CUSTOMER_RETURN_APPROVED', `D2C: Your return for order ${o.orderNumber} is approved. ${this.couriers.get(code).name} will pick it up in 1-2 days (AWB ${booked.awb}). Keep it packed. Track: ${fullLink('/track')}`, now);
-        return updated;
+        await this.customerSms(
+          o,
+          'CUSTOMER_RETURN_APPROVED',
+          swap?.awb
+            ? `D2C: Your exchange for order ${o.orderNumber} is approved. Your ${r.exchangeFor} ships as AWB ${swap.awb}; ${this.couriers.get(code).name} will collect the old one in 1-2 days (AWB ${booked.awb}). Track: ${fullLink('/track')}`
+            : `D2C: Your return for order ${o.orderNumber} is approved. ${this.couriers.get(code).name} will pick it up in 1-2 days (AWB ${booked.awb}). Keep it packed. Track: ${fullLink('/track')}`,
+          now,
+        );
+        return swap?.awb ? { ...updated, exchangeShipmentId: swap.id } : updated;
       } catch (e) {
         errors.push(`${this.couriers.get(code).name}: ${(e as Error).message}`);
       }
     }
     throw new BadRequestException(`Return pickup could not be booked. ${errors.join('; ')}`);
+  }
+
+  /** The exchange's new parcel: prepaid (the customer already paid), same box, the new size noted on the order. */
+  private async bookExchange(
+    r: { id: string; exchangeFor: string | null },
+    o: { id: string; orderNumber: string; customerName: string; customerPhone: string; addressLine: string; city: string; state: string; pincode: string; orderValue: unknown; weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number; items: unknown; pickupWarehouse: { code: string } },
+    now: Date,
+  ): Promise<{ id?: string; awb?: string; error?: string }> {
+    try {
+      const items = (Array.isArray(o.items) ? o.items : []) as Array<{ name?: string; qty?: number; price?: number }>;
+      const b = await this.shipments.book(
+        {
+          orderNumber: `${o.orderNumber}-EX`.slice(0, 40), customerName: o.customerName, customerPhone: o.customerPhone, addressLine: o.addressLine, city: o.city, state: o.state, pincode: o.pincode,
+          warehouseCode: o.pickupWarehouse.code, paymentMode: 'PREPAID', orderValue: Number(o.orderValue), weightGrams: o.weightGrams, lengthCm: o.lengthCm, breadthCm: o.breadthCm, heightCm: o.heightCm,
+          productName: `${items[0]?.name ?? 'Exchange'} (${r.exchangeFor})`.slice(0, 120), idempotencyKey: `exchange:${r.id}`,
+        } as Parameters<ShipmentsService['book']>[0],
+        now,
+      );
+      const id = (b as { id: string }).id;
+      const awb = (b as { awb: string }).awb;
+      await this.prisma.returnRequest.update({ where: { id: r.id }, data: { exchangeShipmentId: id } });
+      return { id, awb };
+    } catch (e) {
+      return { error: (e as Error).message.slice(0, 200) };
+    }
   }
 
   async reject(id: string, reason: string, actor: string, now = new Date()) {
@@ -202,9 +245,14 @@ export class ReturnsService {
       note = `Weighed ${weightGrams} g, the order shipped at ${o.weightGrams} g${note ? `. ${note}` : ''}`;
       await checkReturnWeight(this.prisma, (await this.brands.ownerFor('OPS'))?.id, { brandId: o.brandId, orderId: o.id, orderNumber: o.orderNumber, shipmentId: r.shipmentId, awb: r.reverseAwb ?? r.shipment.awb, courierCode: r.courierCode ?? r.shipment.courierCode, courierName: this.couriers.get(r.courierCode ?? r.shipment.courierCode).name, leftAtG: o.weightGrams, weighedG: weightGrams, value: Number(o.orderValue), what: 'Customer return', now });
     }
-    const amount = condition === 'OK' ? Number(o.orderValue) : 0;
+    // An exchange is settled by the new item, not money.
+    const amount = condition === 'OK' && r.kind !== 'EXCHANGE' ? Number(o.orderValue) : 0;
     const updated = await this.prisma.returnRequest.update({ where: { id }, data: { status: 'RECEIVED', condition, receivedAt: now, refundAmount: amount, note: note ? `${r.note ?? ''} · Warehouse: ${note}`.slice(0, 500) : r.note } });
     await this.closeFlag(r.shipmentId, condition === 'OK' ? 'Received in good condition' : `Received: ${condition.toLowerCase().replace('_', ' ')}`, now);
+    if (condition === 'OK' && r.kind === 'EXCHANGE') {
+      await this.prisma.auditLog.create({ data: { brandId: r.brandId, action: 'EXCHANGE_RECEIVED', entityType: 'ReturnRequest', entityId: r.id, after: { condition, by: actor }, createdAt: now } });
+      return updated;
+    }
     const finance = await this.brands.ownerFor(condition === 'OK' ? 'FINANCE' : 'SUPPORT');
     await this.prisma.redFlag.create({
       data: {
@@ -261,8 +309,36 @@ export class ReturnsService {
         await this.pickedUp(r, picked.occurredAt, now);
         moved++;
       } else if (r.status === 'PICKUP_BOOKED' && (await this.refusedTooHeavy(r, scans, now))) moved++;
+      else if (r.status === 'PICKUP_BOOKED') await this.missedPickup(r, scans, now);
     }
     return moved;
+  }
+
+  /**
+   * A return pickup the courier missed: a failed pickup scan, or nothing 48 hours after
+   * approval. One case on the courier straight away, so the customer is not left waiting.
+   */
+  private async missedPickup(r: { id: string; brandId: string; orderId: string; shipmentId: string; courierCode: string | null; reverseAwb: string | null; decidedAt: Date | null; createdAt: Date }, scans: Array<{ status: string; remark: string }>, now: Date) {
+    const failed = scans.find((s) => s.status === 'NDR' || /pickup (failed|cancel|not done|attempt)/i.test(s.remark));
+    const since = r.decidedAt ?? r.createdAt;
+    if (!failed && now.getTime() - since.getTime() < 2 * DAY) return false;
+    if (await this.prisma.redFlag.findFirst({ where: { shipmentId: r.shipmentId, type: 'REVERSE_PICKUP_PENDING', resolvedAt: null } })) return false;
+    const courier = this.couriers.get(r.courierCode!).name;
+    const o = await this.prisma.order.findUniqueOrThrow({ where: { id: r.orderId }, select: { orderNumber: true, customerName: true } });
+    const contact = await this.prisma.courierContact.findFirst({ where: { brandId: r.brandId, courierCode: r.courierCode!, active: true, role: 'PICKUP_LEAD' } });
+    const f = await this.prisma.redFlag.create({
+      data: {
+        brandId: r.brandId, orderId: r.orderId, shipmentId: r.shipmentId, courierCode: r.courierCode, type: 'REVERSE_PICKUP_PENDING', severity: 'WARNING',
+        title: `Return pickup missed: #${o.orderNumber} (${r.reverseAwb})`,
+        message: failed
+          ? `${courier} marked the return pickup for ${o.customerName} as not done: "${failed.remark || 'pickup failed'}". Please pick it up within 24 hours and share the executive's name.`
+          : `${courier} has not picked up the return from ${o.customerName} in 48 hours (AWB ${r.reverseAwb}). Please pick it up within 24 hours and share the executive's name.`,
+        action: 'Courier picks up the return', ownerId: (await this.brands.ownerFor('SUPPORT'))?.id, courierContactId: contact?.id ?? null,
+        waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + DAY), createdAt: now,
+      },
+    });
+    await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'ASK', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: f.message, createdAt: now } });
+    return true;
   }
 
   /**

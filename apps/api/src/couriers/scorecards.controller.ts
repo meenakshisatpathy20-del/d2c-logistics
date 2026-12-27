@@ -15,6 +15,18 @@ export class ScorecardsController {
     return this.scorecards.all(period(days));
   }
 
+  /** How late each courier's updates reach us: received time minus event time, p50 and p95 per day. */
+  @Get('lag')
+  lag(@Query('days') days?: string) {
+    return this.scorecards.lag(days === '30' ? 30 : 7);
+  }
+
+  /** RTO% counted one fixed way (couriers/rto-rate.ts), with the reason codes behind it. */
+  @Get('rto-rate')
+  rtoRate(@Query('days') days?: string) {
+    return this.scorecards.rtoRate(days === '30' ? 30 : days === '180' ? 180 : 90);
+  }
+
   /** The weekly review pack for one courier: every breach with its time and proof. */
   @Get(':code/review')
   review(@Param('code') code: string, @Query('days') days?: string) {

@@ -102,7 +102,34 @@ export class VendorService {
     await this.prisma.auditLog.create({
       data: { brandId, actorId: actor.id, action: 'HANDED_OVER', entityType: 'Pickup', entityId: p.id, after: { count: h.count, to: h.name, phone: h.phone ?? null }, createdAt: now },
     });
-    return { ok: true, handedOverAt: now, waiting: p.shipments.length, handed: h.count };
+    // Fewer parcels taken than booked (the "short shipment" in the courier chat): a case on the
+    // pickup straight away, so the parcels left behind go on the next pickup and nobody argues later.
+    let caseId: string | null = null;
+    const left = p.shipments.length - h.count;
+    if (left > 0) {
+      const wh = await this.prisma.warehouse.findUniqueOrThrow({ where: { id: p.warehouseId } });
+      const courier = await this.prisma.courier.findUnique({ where: { code: p.courierCode } });
+      const open = await this.prisma.redFlag.findFirst({ where: { brandId, pickupId: p.id, type: 'MANIFEST_MISMATCH', resolvedAt: null } });
+      const message = `${p.shipments.length} parcels were booked in this pickup; the executive ${h.name}${h.phone ? ` (${h.phone})` : ''} took ${h.count}. ${left} left at ${wh.name}: put them on the next pickup, or ask ${courier?.name ?? p.courierCode} to send the executive back today.`;
+      if (open) {
+        await this.prisma.redFlag.update({ where: { id: open.id }, data: { message } });
+        caseId = open.id;
+      } else {
+        const owner = await this.brands.ownerFor('OPS');
+        const contact = await this.prisma.courierContact.findFirst({ where: { brandId, courierCode: p.courierCode, active: true, role: 'PICKUP_LEAD' } });
+        const f = await this.prisma.redFlag.create({
+          data: {
+            brandId, pickupId: p.id, type: 'MANIFEST_MISMATCH', severity: 'WARNING',
+            title: `${wh.name}: ${left} of ${p.shipments.length} parcels not taken by ${courier?.name ?? p.courierCode}`,
+            message, action: `Get the ${left} parcels picked up`, ownerId: owner?.id ?? null, courierContactId: contact?.id ?? null,
+            waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 4 * 3_600_000), createdAt: now,
+          },
+        });
+        await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'SYSTEM', actorName: `${actor.name} (vendor)`, actorParty: 'VENDOR', body: message, createdAt: now } });
+        caseId = f.id;
+      }
+    }
+    return { ok: true, handedOverAt: now, waiting: p.shipments.length, handed: h.count, left, caseId };
   }
 
   /**

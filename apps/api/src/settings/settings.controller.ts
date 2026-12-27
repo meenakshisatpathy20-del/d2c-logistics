@@ -1,8 +1,8 @@
-import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Req } from '@nestjs/common';
-import type { z } from 'zod';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Post, Req } from '@nestjs/common';
+import { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
-import { MemberPatchSchema, NewBrandSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
+import { BrandTaxSchema, MemberPatchSchema, NewBrandSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
 
 type Req = { user?: SessionUser };
 
@@ -40,6 +40,33 @@ export class SettingsController {
   @Patch('team/:id')
   updateMember(@Param('id') id: string, @Body() body: unknown, @Req() req: Req) {
     return this.settings.updateMember(req.user!.id, id, parse(MemberPatchSchema, body));
+  }
+
+  /** Name, GSTIN and GST rate printed on this brand's tax invoices. */
+  @Get('brand/tax')
+  brandTax() {
+    return this.settings.brandTax();
+  }
+
+  @Roles('ADMIN')
+  @Patch('brand/tax')
+  updateBrandTax(@Body() body: unknown, @Req() req: Req) {
+    return this.settings.updateBrandTax(req.user!.id, parse(BrandTaxSchema, body));
+  }
+
+  /** The 5-step guided setup for a new company, with what is done. */
+  @Get('setup')
+  setup() {
+    return this.settings.setup();
+  }
+
+  @Roles('ADMIN')
+  @Post('setup/:step/skip')
+  @HttpCode(200)
+  skipStep(@Param('step') step: string, @Body() body: unknown, @Req() req: Req) {
+    const b = parse(z.object({ skip: z.boolean().default(true) }), body ?? {});
+    if (!['BRAND', 'WAREHOUSE', 'STORE', 'COURIERS', 'TEST_PARCEL'].includes(step)) throw new BadRequestException('Unknown setup step');
+    return this.settings.skipSetupStep(req.user!.id, step, b.skip);
   }
 
   @Get('warehouses')

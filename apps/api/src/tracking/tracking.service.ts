@@ -1,3 +1,4 @@
+import { reasonCode, reasonText } from '../common/reason-code.js';
 import { randomUUID } from 'node:crypto';
 import { callsBefore } from '../calls/calls.js';
 import { Injectable, Logger } from '@nestjs/common';
@@ -11,8 +12,8 @@ import { CouriersService } from '../couriers/couriers.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { TrackingScan } from '../couriers/courier.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { type Conflict, statusConflict } from './truth.js';
-import { foldStatus, payloadHash, scanFingerprint } from './events.js';
+import { type Conflict, confidenceOf, statusConflict, timeDoubt } from './truth.js';
+import { canMove, foldStatus, payloadHash, scanFingerprint } from './events.js';
 
 const HOUR = 60 * 60 * 1000;
 export const NO_SCAN_HOURS = 48;
@@ -54,6 +55,7 @@ export class TrackingService {
       },
     });
     let scans = 0;
+    const batch = await this.batched(shipments);
 
     for (const s of shipments) {
       const pickedUp = s.events.find((e) => e.status === 'PICKED_UP');
@@ -62,7 +64,7 @@ export class TrackingService {
       // The demo journey puts pickup 20 hours after booking; anchor it to the real pickup time.
       const anchor = new Date(pickedUp.occurredAt.getTime() - 20 * HOUR);
       const adapter = this.couriers.get(s.courierCode);
-      const journey = await adapter.track(s.awb, anchor, s.etaDays, now);
+      const journey = batch.get(`${s.courierCode}:${s.awb}`) ?? (await adapter.track(s.awb, anchor, s.etaDays, now));
       // A live courier's full history is checked every time, so a scan it uploaded late is still saved.
       // The demo journey is made up on each call, so only its newer steps count.
       const live = adapter.mode !== 'DEMO';
@@ -77,6 +79,54 @@ export class TrackingService {
     return { checked: shipments.length, scans };
   }
 
+
+  /** Live couriers that track many AWBs in one call are asked once per 50 parcels. A failed batch falls back to one by one. */
+  private async batched(shipments: Array<{ courierCode: string; awb: string; events: { status: string }[] }>) {
+    const out = new Map<string, TrackingScan[]>();
+    const by = new Map<string, string[]>();
+    for (const s of shipments) if (s.events.some((e) => e.status === 'PICKED_UP')) by.set(s.courierCode, [...(by.get(s.courierCode) ?? []), s.awb]);
+    for (const [code, awbs] of by) {
+      const a = this.couriers.get(code);
+      if (a.mode === 'DEMO' || !a.trackMany) continue;
+      const got = await a.trackMany(awbs).catch((e: Error) => (this.log.warn({ courier: code, batch: awbs.length, error: e.message }), null));
+      for (const [awb, scans] of got ?? []) out.set(`${code}:${awb}`, scans);
+    }
+    return out;
+  }
+
+  /**
+   * Nightly reconciliation (K12): every active parcel with a live courier is checked against the
+   * courier's own record. Anything we are missing is saved with source RECON and goes through
+   * the same steps as any other scan, so a lost webhook cannot leave a parcel wrong for long.
+   */
+  async reconcile(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const shipments = await this.prisma.shipment.findMany({
+      where: { brandId, status: { in: [...ACTIVE, 'BOOKED', 'PICKUP_SCHEDULED'] } },
+      include: { courier: true, order: { include: { pickupWarehouse: true } }, events: { orderBy: { occurredAt: 'asc' } } },
+    });
+    const live = shipments.filter((s) => this.couriers.get(s.courierCode).mode !== 'DEMO');
+    const batch = new Map<string, TrackingScan[]>();
+    for (const code of new Set(live.map((s) => s.courierCode))) {
+      const a = this.couriers.get(code);
+      const awbs = live.filter((s) => s.courierCode === code).map((s) => s.awb);
+      if (a.trackMany) for (const [awb, sc] of (await a.trackMany(awbs).catch(() => new Map<string, TrackingScan[]>()))) batch.set(`${code}:${awb}`, sc);
+    }
+    let differences = 0;
+    let fixed = 0;
+    for (const s of live) {
+      const theirs = batch.get(`${s.courierCode}:${s.awb}`) ?? (await this.couriers.get(s.courierCode).track(s.awb, s.createdAt, s.etaDays, now).catch(() => null));
+      if (!theirs) continue;
+      const courierSays = foldStatus('BOOKED', theirs);
+      if (courierSays === s.status || !canMove(s.status, courierSays)) continue;
+      differences++;
+      const rawId = await this.keepRaw(brandId, s.courierCode, 'RECON', { awb: s.awb, scans: theirs });
+      const added = await this.save(s, theirs.filter((e) => !['BOOKED', 'PICKUP_SCHEDULED'].includes(e.status)), 'RECON', rawId, now);
+      if ((await this.apply(brandId, s, added, now)) > 0) fixed++;
+    }
+    await this.prisma.auditLog.create({ data: { brandId, action: 'NIGHTLY_RECON', entityType: 'Brand', entityId: brandId, after: { checked: live.length, differences, fixed }, createdAt: now } });
+    return { checked: live.length, differences, fixed };
+  }
 
   /**
    * Scans pushed by a courier's webhook, applied the moment they arrive (no
@@ -193,6 +243,7 @@ export class TrackingService {
 
     let status = s.status as Status;
     let conflict: Conflict | null = null;
+    let doubt: Conflict | null = null;
     let lastScanAt = s.lastScanAt ?? last.occurredAt;
     if (added.length) {
       // Forward only: a scan never moves the parcel back (a delivered parcel stays delivered;
@@ -212,12 +263,14 @@ export class TrackingService {
       }
       // Truth check: scans that contradict each other hold the order until someone has proof.
       conflict = statusConflict([...s.events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime()), { paymentMode: s.order.paymentMode, codAmount: Number(s.order.codAmount) });
+      doubt = status !== s.status ? timeDoubt(fresh, now) : null;
+      const confidence = confidenceOf(conflict, doubt);
       await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
       if (status !== s.status) {
-        await this.prisma.shipmentTransition.create({ data: { shipmentId: s.id, from: s.status, to: status, decision: conflict ? 'HELD' : 'APPLIED', at: now } });
+        await this.prisma.shipmentTransition.create({ data: { shipmentId: s.id, from: s.status, to: status, decision: conflict ? 'HELD' : 'APPLIED', confidence, at: now } });
       }
-      // Money moves only on scans that agree: while they contradict each other, the advance stays as it is.
-      const advanceStatus = Number(s.order.codAdvance) > 0 && !conflict ? settleAdvance(status) : null;
+      // Money moves only at the highest confidence: scans that agree and times that make sense.
+      const advanceStatus = Number(s.order.codAdvance) > 0 && confidence === 'HIGH' ? settleAdvance(status) : null;
       await this.prisma.order.update({
         where: { id: s.orderId },
         data: {
@@ -235,10 +288,11 @@ export class TrackingService {
       });
       // Tell the customer at the steps that matter to them (never for a status in conflict).
       const step = (['OUT_FOR_DELIVERY', 'NDR', 'RTO_INITIATED', 'DELIVERED'] as const).find((x) => fresh.some((e) => e.status === x) && x === status);
-      if (step && !conflict) {
+      if (step && !conflict && !doubt) {
         await sendCustomerUpdate(this.alerts, {
           brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
           courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
+          code: step === 'OUT_FOR_DELIVERY' ? s.deliveryCode : null,
           lang: langOf(s.order),
           attemptAt: step === 'NDR' ? lastScanAt : undefined,
           path: step === 'NDR' ? `/track/attempt?t=${encodeURIComponent(createToken('attempt-check', { shipmentId: s.id, at: lastScanAt.toISOString() }, 72 * 60, now))}` : undefined,
@@ -253,11 +307,15 @@ export class TrackingService {
       }
     }
 
+    // One reason code for every failed delivery and return, so the same problem is counted and fixed the same way.
+    const failScan = status === 'NDR' || status === 'RTO_INITIATED' ? [...fresh].reverse().find((e) => e.status === 'NDR' || e.status === status) : undefined;
+    const why = failScan ? reasonCode(failScan.remark, failScan.statusCode) : status === 'NDR' || status === 'RTO_INITIATED' ? ((s.failReason as ReturnType<typeof reasonCode> | null) ?? reasonCode(fresh.at(-1)?.remark)) : null;
+    if (why) await this.prisma.shipment.update({ where: { id: s.id }, data: { failReason: why } });
     if (status === 'NDR') {
       const calls = await callsBefore(this.prisma, s.id, brandId, lastScanAt);
       await this.raise(brandId, s.id, 'NDR', 'WARNING', 'SUPPORT', {
         title: 'Delivery failed',
-        message: `${s.courier.name} · ${fresh.at(-1)?.remark ?? 'customer not available'} · ${s.order.city}${calls ? ` · Call log: ${calls.text}` : ''}`,
+        message: `${s.courier.name} · ${fresh.at(-1)?.remark ?? 'customer not available'} · ${s.order.city}${calls ? ` · Call log: ${calls.text}` : ''} · Reason: ${reasonText(why ?? 'OTHER')}`,
         action: 'Confirm reattempt',
         dueAt: new Date(lastScanAt.getTime() + 24 * HOUR),
         // The customer has the one-tap "did anyone come?" question: their turn first (12 h at most, then ours).
@@ -270,7 +328,7 @@ export class TrackingService {
     if (status === 'RTO_INITIATED') {
       await this.raise(brandId, s.id, 'RTO', 'CRITICAL', 'SUPPORT', {
         title: 'Returning to seller',
-        message: `${s.courier.name} · customer refused · ${s.order.city}`,
+        message: `${s.courier.name} · ${reasonText(why ?? s.failReason ?? 'OTHER')} · ${s.order.city}`,
         action: 'Call customer',
         dueAt: new Date(now.getTime() + 4 * HOUR),
         now,
@@ -300,6 +358,16 @@ export class TrackingService {
     }
     if (status === 'RTO_DELIVERED' || status === 'DELIVERED') {
       await this.resolve(s.id, ['RTO', 'NDR', 'NO_SCAN_48H', 'NOT_AT_HUB'], now, conflict ? 'Held: the courier scans contradict each other' : status === 'DELIVERED' ? 'Delivered' : 'Returned to seller');
+    }
+    if (doubt && !conflict) {
+      await this.raise(brandId, s.id, 'SCAN_TIME_ODD', 'WARNING', 'SUPPORT', {
+        title: doubt.title,
+        message: `${s.courier.name} · AWB ${s.awb} · ${doubt.why} Applied, but no customer message or money change until it is confirmed.`,
+        action: doubt.action,
+        dueAt: new Date(now.getTime() + 12 * HOUR),
+        waitingOn: 'COURIER',
+        now,
+      });
     }
     if (conflict) {
       await this.raise(brandId, s.id, 'STATUS_CONFLICT', 'CRITICAL', 'SUPPORT', {
@@ -339,7 +407,7 @@ export class TrackingService {
     type: string,
     severity: 'WARNING' | 'CRITICAL',
     role: 'OPS' | 'SUPPORT',
-    f: { title: string; message: string; action: string; dueAt: Date; now: Date; waitingOn?: 'CUSTOMER' },
+    f: { title: string; message: string; action: string; dueAt: Date; now: Date; waitingOn?: 'CUSTOMER' | 'COURIER' },
   ) {
     // "Not at hub" and "no scan" are one problem (the parcel went quiet): one issue per parcel, not two.
     const silentTypes = ['NO_SCAN_48H', 'NOT_AT_HUB'];

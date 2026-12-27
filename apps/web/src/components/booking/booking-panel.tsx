@@ -144,6 +144,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
   const [warehouse, setWarehouse] = useState(warehouses[0].code);
   const [pincode, setPincode] = useState("");
   const [weight, setWeight] = useState("");
+  const [boxes, setBoxes] = useState("1");
   const [typicalGrams, setTypicalGrams] = useState<number | null>(null);
   const [dims, setDims] = useState({ l: "", b: "", h: "" });
   const [payment, setPayment] = useState<"PREPAID" | "COD">("COD");
@@ -276,6 +277,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
         breadthCm: box.b,
         heightCm: box.h,
         ewayBill: ewayBill || undefined,
+        boxes: Number(boxes) > 1 ? Math.min(10, Number(boxes)) : undefined,
         // The recommended courier is not a hand pick: if its booking fails, the next one is used.
         courierCode: chosenQuote.recommended ? undefined : chosenQuote.courierCode,
         slot: chosenSlot.day === "auto" ? undefined : { day: chosenSlot.day, startHour: chosenSlot.start },
@@ -300,6 +302,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
     setCity("");
     setPincode("");
     setWeight("");
+    setBoxes("1");
     setDims({ l: "", b: "", h: "" });
     setOrderValue("");
     setEwayBill("");
@@ -441,6 +444,15 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                 onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 onBlur={() => touch("pincode")}
                 placeholder="6 digits"
+                inputMode="numeric"
+                className={inputClass}
+              />
+            </Field>
+            <Field label="Boxes">
+              <input
+                value={boxes}
+                onChange={(e) => setBoxes(e.target.value.replace(/\D/g, "").slice(0, 2))}
+                title="One order in several boxes: each box gets its own AWB and label. Weight and size are for all boxes together."
                 inputMode="numeric"
                 className={inputClass}
               />

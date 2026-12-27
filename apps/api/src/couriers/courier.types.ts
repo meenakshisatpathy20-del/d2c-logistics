@@ -88,6 +88,8 @@ export interface BookingRequest extends RateRequest {
   productName?: string;
   /** GST e-way bill for parcels worth ₹50,000 or more. */
   ewayBill?: string;
+  /** One order in several boxes (MPS). Weight and size are for all boxes together. */
+  boxes?: number;
 }
 
 export const BookingRequestSchema = RateRequestSchema.extend({
@@ -102,6 +104,8 @@ export interface BookingResult {
   chargedWeightGrams: number;
   expectedDelivery: Date;
   labelUrl: string | null;
+  /** Multi-box: an AWB for each box after the first (the first box carries the main AWB). */
+  childAwbs?: string[];
 }
 
 export type ScanStatus =
@@ -128,9 +132,13 @@ export interface CourierAdapter {
   readonly code: string;
   readonly name: string;
   readonly mode: CourierMode;
+  /** Takes one order in several boxes, each with its own AWB (MPS). */
+  readonly multiBox?: boolean;
   quote(req: RateRequest): RateQuote;
   book(req: BookingRequest, now?: Date): Promise<BookingResult>;
   /** etaDays should be the quote's etaDays, so tracking matches the expected delivery date. */
+  /** Many AWBs in one call, where the courier allows it (live couriers). */
+  trackMany?(awbs: string[]): Promise<Map<string, TrackingScan[]>>;
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
   cancel(awb: string): Promise<{ cancelled: boolean }>;
@@ -140,6 +148,8 @@ export interface CourierAdapter {
   updateConsignee?(awb: string, c: { phone?: string; address?: string }): Promise<{ updated: boolean }>;
   /** We want the parcel back: ask the courier to stop delivery and return it (RTO). */
   requestRto?(awb: string): Promise<{ requested: boolean }>;
+  /** A failed delivery: ask the courier to try again, on a date if given (NDR reattempt). */
+  reattempt?(awb: string, on?: Date): Promise<{ requested: boolean }>;
   /** The customer paid online: change the booking to prepaid so the executive collects no cash. */
   toPrepaid?(awb: string): Promise<{ updated: boolean }>;
   /** Return pickup: the courier collects from the customer (consignee) and brings it to our warehouse. */

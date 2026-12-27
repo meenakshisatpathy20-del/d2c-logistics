@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { statusConflict } from './truth.js';
+import { confidenceOf, statusConflict, timeDoubt } from './truth.js';
 
 const t = (h: number) => new Date(Date.UTC(2026, 10, 29, h));
 const cod = { paymentMode: 'COD', codAmount: 1299 };
@@ -27,5 +27,19 @@ describe('truth check', () => {
 
   it('RTO then returned to seller is a normal return', () => {
     expect(statusConflict([{ status: 'RTO_INITIATED', occurredAt: t(3) }, { status: 'RTO_DELIVERED', occurredAt: t(30) }], cod)).toBeNull();
+  });
+
+  it('delivered before picked up is impossible: held', () => {
+    expect(statusConflict([{ status: 'DELIVERED', occurredAt: t(2) }, { status: 'PICKED_UP', occurredAt: t(5) }], cod)?.title).toBe('Delivered before it was picked up');
+  });
+
+  it('scan times in the future or over 30 days old lower the confidence to medium', () => {
+    const now = new Date('2026-12-27T06:00:00Z');
+    expect(timeDoubt([{ status: 'DELIVERED', occurredAt: new Date(now.getTime() + 60 * 60_000) }], now)?.title).toMatch(/future/);
+    expect(timeDoubt([{ status: 'DELIVERED', occurredAt: new Date(now.getTime() + 5 * 60_000) }], now)).toBeNull();
+    expect(timeDoubt([{ status: 'IN_TRANSIT', occurredAt: new Date(now.getTime() - 31 * 86_400_000) }], now)?.title).toMatch(/30 days/);
+    expect(confidenceOf(null, null)).toBe('HIGH');
+    expect(confidenceOf(null, { title: '', why: '', action: '' })).toBe('MEDIUM');
+    expect(confidenceOf({ title: '', why: '', action: '' }, null)).toBe('LOW');
   });
 });

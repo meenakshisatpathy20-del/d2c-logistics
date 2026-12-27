@@ -93,6 +93,11 @@ export class ConsigneeService {
    * to return it, and the case stays open until a return scan. A "delivered"
    * scan after this is a claim, not a quiet close.
    */
+  /** The brand the request is for. */
+  brandId() {
+    return this.brands.currentBrandId();
+  }
+
   async requestRto(shipmentId: string, reason: string, by: { id?: string; name: string }, now = new Date()) {
     const brandId = await this.brands.currentBrandId();
     const s = await this.prisma.shipment.findFirst({ where: { id: shipmentId, brandId }, include: { order: true, courier: true } });
@@ -120,6 +125,40 @@ export class ConsigneeService {
     });
     await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'ASK', actorName: by.name, actorParty: 'SYSTEM', body: flag.message, createdAt: now } });
     await this.prisma.auditLog.create({ data: { brandId, actorId: by.id, action: 'RTO_REQUESTED', entityType: 'Shipment', entityId: s.id, after: { reason, byApi }, createdAt: now } });
+    return { id: flag.id, byApi, already: false };
+  }
+
+  /**
+   * A failed delivery our team wants tried again (the NDR "reattempt"): the courier is asked,
+   * by API where it has one, and a case waits on the courier until the parcel moves.
+   */
+  async requestReattempt(shipmentId: string, note: string, by: { id?: string; name: string }, on: Date | null = null, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const s = await this.prisma.shipment.findFirst({ where: { id: shipmentId, brandId }, include: { order: true, courier: true } });
+    if (!s) throw new NotFoundException('Parcel not found');
+    if (s.status !== 'NDR') throw new BadRequestException(`AWB ${s.awb} has no failed delivery to try again.`);
+    const open = await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'REATTEMPT_REQUESTED', resolvedAt: null } });
+    if (open) return { id: open.id, byApi: false, already: true };
+    let byApi = false;
+    try {
+      byApi = (await this.couriers.get(s.courierCode).reattempt?.(s.awb, on ?? undefined))?.requested ?? false;
+    } catch (e) {
+      this.log.warn(`Reattempt request for ${s.awb}: ${(e as Error).message}`);
+    }
+    const when = on ? on.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }) : 'on the next run';
+    const flag = await this.prisma.redFlag.create({
+      data: {
+        brandId, orderId: s.orderId, shipmentId: s.id, courierCode: s.courierCode, type: 'REATTEMPT_REQUESTED', severity: 'WARNING',
+        title: `${s.awb}: deliver again ${when}`,
+        message: `Please attempt AWB ${s.awb} again ${when}${s.order.paymentMode === 'COD' ? `, collect Rs. ${Number(s.order.codAmount)}` : ''}. ${note}`.trim(),
+        action: 'Courier reattempts and shares the result',
+        ownerId: (await this.brands.ownerFor('OPS'))?.id,
+        waitingOn: 'COURIER', waitingSince: now, dueAt: on ?? new Date(now.getTime() + 24 * HOUR), createdAt: now,
+        note: byApi ? `Asked on ${s.courier.name}'s system by API` : null,
+      },
+    });
+    await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'ASK', actorName: by.name, actorParty: 'SYSTEM', body: flag.message, createdAt: now } });
+    await this.prisma.auditLog.create({ data: { brandId, actorId: by.id, action: 'REATTEMPT_REQUESTED', entityType: 'Shipment', entityId: s.id, after: { note, on, byApi }, createdAt: now } });
     return { id: flag.id, byApi, already: false };
   }
 }

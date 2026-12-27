@@ -39,6 +39,7 @@
 | Consensus export CSV 2 (20 papers, 17 new) | Control tower, alert grouping, failed-delivery prediction, low-literacy UI, AI oversight | §4 H, I, J and §7 rows 40–56 |
 | Consensus export CSV 3 (20 papers) | Idempotency, outbox, provenance, ordering, India logistics | §4 K and §7 rows 57–76 |
 | 26 Dec senior-architect prompt | Research-based evaluation of our carrier event reconciliation, with code evidence | [carrier-reconciliation-evaluation-26-dec.md](carrier-reconciliation-evaluation-26-dec.md) |
+| 27 Dec: mam wants Velocity's standard features as well as ours | Every standard Velocity feature listed, marked built or not, with a day | §4 M |
 | 26 Dec request: UI/UX and frontend | A plan from the research to make both portals easy for our team and for any company to use | §4 L |
 
 ## 2. Where we are going wrong
@@ -347,6 +348,50 @@ The aim is that a new brand signs up, connects its store and books its first par
 | L15 | **One design system** for both portals: the same buttons, colours, spacing and words everywhere, so a person who learns one screen knows them all. The customer side uses the brand's own logo and colour, so each company's customers see their brand, not ours. | Consistency heuristic (Nielsen); same-service-per-brand rule (25 Dec) | Screens using shared components |
 | L16 | **Usability check with real people before 29 Dec:** 5 tasks (book an order, chase a late pickup, approve an agent draft, set up a new brand, a customer reschedules) done by Sakshi's team and 3 customers, timed, with every point where someone got stuck fixed. | 5-user usability testing (Nielsen) | Task success rate; time per task |
 
+### M. Velocity-style features (asked for by mam on 27 Dec)
+
+Mam wants the standard features a brand gets on Velocity, as well as everything we designed ourselves (group autopilot, Jarvis, the Proof agent, money protection, courier-event checks, the customer portal). These are added; nothing of ours is replaced. ✅ = built and tested, 🔶 = partly built, ⬜ = not built.
+
+| # | Velocity feature | Here today | Status | When |
+|---|---|---|---|---|
+| M1 | Compare courier rates; recommended courier | Rate calculator; booking panel picks by price and our own delivery record | ✅ | Done |
+| M2 | Pincode serviceability check | Before booking, with embargoes | ✅ | Done |
+| M3 | Store connections | Shopify, WooCommerce, order API, CSV upload | 🔶 Amazon, Flipkart and Magento not connected | CSV covers them now; direct connectors after 29 Dec |
+| M4 | Bulk order upload (CSV) | Orders → upload | ✅ | Done |
+| M5 | Bulk booking | Select orders → Book | ✅ | Done |
+| M6 | Bulk cancel and bulk NDR actions (reattempt, new address, return) | One at a time | ⬜ | 27 Dec (B2) |
+| M7 | Shipping labels, 4×6 thermal | Printed from the order | ✅ | Done |
+| M8 | A4 sheet, 4 labels a page | — | ⬜ | 27 Dec (B3) |
+| M9 | Pickup manifest | Per pickup, PDF | ✅ | Done |
+| M10 | GST tax invoice with the label | — | ⬜ | 27 Dec (B1) |
+| M11 | Multi-box shipments (one order, several boxes) | — | ⬜ | 27 Dec (B4) |
+| M12 | Several pickup addresses and warehouses | Settings → warehouses | ✅ | Done |
+| M13 | Pickup scheduling | Pickups, with the courier asked automatically | ✅ | Done |
+| M14 | Branded tracking page | Customer portal per brand | 🔶 brand logo and colour not yet | 28 Dec (L15) |
+| M15 | Customer updates by SMS and email | SMS (MSG91); email for staff | 🔶 customer email updates | 28 Dec |
+| M16 | NDR panel | Issues → Delivery & NDR; customer answers on the portal | ✅ | Done |
+| M17 | RTO management | Returns, warehouse check-in, damage claims | ✅ | Done |
+| M18 | RTO risk score before shipping | Address check and risky-COD confirmation | 🔶 one score per order | 28 Dec (D4) |
+| M19 | Address verification | Address check holds the booking | ✅ | Done |
+| M20 | COD order confirmation | Risky COD confirmed by the customer | ✅ | Done |
+| M21 | COD remittance tracking | Matched parcel by parcel; short and late chased | ✅ | Done |
+| M22 | Early COD (paid in 1–2 days) | — | ⬜ needs a finance partner (it is a loan) | After 29 Dec |
+| M23 | Wallet, recharge and billing | Shipping wallet with grace credit | ✅ | Done |
+| M24 | Weight discrepancy disputes with photos | Packing photo and size kept as proof | ✅ | Done |
+| M25 | Customer returns (reverse pickup) with check | Returns with weight check | ✅ | Done |
+| M26 | Exchange (another size) | — | ⬜ | 27 Dec (C1) |
+| M27 | Delivery code (OTP) for high-value parcels | — | ⬜ | 27 Dec (C5) |
+| M28 | Shipment insurance | Warning when the value is above the courier's claim limit | 🔶 no insure option yet | 28 Dec: "insure" tick with the cost shown, value kept for the claim |
+| M29 | Developer API with keys, and webhooks | Order and courier webhooks with per-brand secrets | 🔶 no self-serve API keys or docs page | 28 Dec: API key per brand in Settings, docs page |
+| M30 | Team members with roles | Founder, ops, finance, support, vendor, courier partner | ✅ | Done |
+| M31 | Reports and downloads | Reports, scorecards, money saved | 🔶 not every list downloads | 28 Dec: "Download CSV" on every list |
+| M32 | Support tickets | Issues, with owner, clock and promise | ✅ | Done |
+| M33 | Heavy and B2B (cargo) shipping | — | ⬜ | After 29 Dec |
+| M34 | International shipping | — | ⬜ | After 29 Dec |
+| M35 | Same-day and hyperlocal delivery | — | ⬜ | After 29 Dec |
+
+**Count:** 20 built, 7 partly built, 8 not built. The 6 not built that matter every day (M6, M8, M10, M11, M26, M27) are on 27 Dec; the 7 partial ones are finished on 28 Dec; early COD, cargo, international and hyperlocal need partners or real volume and come after 29 Dec. The help page's "Compared with Velocity" table is updated on 29 Dec to show all 35.
+
 ## 5. Chat recheck: every problem in the courier chat
 
 Each row has a test, marked pass or fail on 26 Dec and again on 29 Dec. Run on 26 Dec on a fresh database, in India time and in UTC: unit 150/150, e2e 192/192.
@@ -366,8 +411,8 @@ Each row has a test, marked pass or fail on 26 Dec and again on 29 Dec. Run on 2
 | Delivered without collecting COD ₹614 | COD reconciliation mismatch → claim | `dec24-money`, `day26-27` | ✅ Pass |
 | Customer address missing → RTO | Address check holds booking until the customer confirms | `dec7` | ✅ Pass |
 | Pincode 560064 embargo | Embargo list blocks booking and picks another courier | `dec23-routing` | ✅ Pass |
-| Short shipments | Weight check at return check-in (built). Count check at the forward handover is not built yet | `dec24-money` (returns only) | ⚠️ Partial → 27 Dec |
-| Pickup executive harassing a customer | EXECUTIVE_CONDUCT case type, critical. No test yet for the escalation to the courier manager | none | ⚠️ Partial → 27 Dec |
+| Short shipments | The executive takes fewer parcels than booked → a case on the pickup with how many were left (27 Dec); weight check at return check-in | `dec27`, `dec24-money` | ✅ Pass (27 Dec) |
+| Pickup executive harassing a customer | Critical case sent straight to the courier's regional manager (27 Dec) | `dec27` | ✅ Pass (27 Dec) |
 | BD 5 kg rate card missing | Rate card check before booking | `dec23-routing` | ✅ Pass |
 | GST input and invoices | B1 tax invoice; courier invoice check | `dec24-money` | ✅ Pass |
 | Aggregator offline on 24 Dec | Direct couriers keep booking; Velocity bookings never repeated | `dec5` | ✅ Pass |
@@ -377,7 +422,7 @@ Each row has a test, marked pass or fail on 26 Dec and again on 29 Dec. Run on 2
 | "In transit" after "delivered" | Status stays delivered; a case for a person | `dec26-events` | ✅ Pass |
 | Courier time without a zone | Read as India time on any server | `dec26-events`, `events.spec` | ✅ Pass |
 
-**Result:** 21 pass, 2 partial, 0 fail. The two partial rows are first on 27 Dec.
+**Result:** 21 pass, 2 partial, 0 fail on 26 Dec; the 2 partial rows passed on 27 Dec, so 23 of 23 pass.
 
 **Busy day (26 Dec):** 160 store orders in with 0 errors (p95 193 ms); 160 one-click bookings with 0 errors (p95 435 ms); every screen p95 under 0.25 s. Then 480 courier messages for the 160 parcels, with duplicates sent at the same moment: 0 failed, in 3 seconds, exactly one "in transit" row per parcel, 0 duplicate rows, and all 480 messages kept with repeats counted.
 
@@ -424,8 +469,41 @@ The order is fixed: first what can lose money or data, then what customers and t
 1. **Booking team (B1–B5):** GST invoice, bulk actions, A4 labels, multi-box, the side-by-side walkthrough.
 2. **D1 reason codes and D2 fixed RTO counting**, because the later items are measured through them.
 3. **Customer (C1–C6):** exchange, refund status, the two-reply limit, rating, delivery code, missed reverse pickup.
-4. **UI/UX, first half (L1–L4, L6):** exception-first home, plain status with the next step, guided 5-step setup for a new company, one-screen and bulk booking, role-based menus.
-5. Tests for each. Commit, push, CI.
+4. **Velocity-style features due today (M6, M8, M10, M11, M26, M27)** come with B1–B4 and C1, C5 above.
+5. **UI/UX, first half (L1–L4, L6):** exception-first home, plain status with the next step, guided 5-step setup for a new company, one-screen and bulk booking, role-based menus.
+6. Tests for each. Commit, push, CI.
+
+**Status at the end of 27 Dec** (all tested on a fresh database, 209 end-to-end and 175 unit tests passing in India time and UTC):
+
+| Item | State | Where |
+|---|---|---|
+| Short handover, conduct case to the regional manager (§5 rows) | ✅ Done | `vendor.service.ts`, `issue-rules.ts` |
+| B1 GST invoice, B2 bulk actions, B3 A4 labels, B4 multi-box | ✅ Done (live Delhivery refuses multi-box until tested on staging) | `invoice.ts`, `documents.service.ts`, `shipments.controller.ts` |
+| B5 booking-day walkthrough | ✅ Done as a desk check against the published Shiprocket and Velocity flows (table below); no live accounts used | this section |
+| C1 exchange, C2 refund status with bank reference, C3 third ask goes to a person, C4 rating, C5 delivery code, C6 missed return pickup | ✅ Done | `returns.service.ts`, `track.service.ts`, `track-view.tsx` |
+| D1 one reason code per failed delivery and return (8 codes, Delhivery codes first) | ✅ Done | `common/reason-code.ts` |
+| D2 RTO% one fixed way (window ends 14 days ago, in-transit left out, Oct–Nov apart, by pin prefix and value band) | ✅ Done | `couriers/rto-rate.ts`, `GET /scorecards/rto-rate` |
+| K4 courier lag p50 and p95 per day | ✅ Done | `GET /scorecards/lag` |
+| K5 confidence on every status change (HIGH / MEDIUM / LOW) | ✅ Done: medium = applied, no customer message, no money, case on the courier | `truth.ts`, `ShipmentTransition.confidence` |
+| K6 more contradiction rules | 🟡 Delivered before pickup, future time, over 30 days old added; far-city jump in minutes not built (needs hub coordinates) | `truth.ts` |
+| K8 message only on a real change | 🟡 One message per step per parcel, a new failed attempt asks again; no message yet when only the expected date changes | `customer-updates.ts` |
+| K10 outbox with lock, confirmation, 3 tries, dead letter and replay | ✅ Done; the bridge now confirms each send | `room.service.ts`, `bridge/index.mjs` |
+| K12 nightly reconciliation at 2 am | ✅ Done (live couriers only) | `tracking.service.ts` reconcile() |
+| #12 batched tracking (50 AWBs per Delhivery call) | ✅ Done | `delhivery.adapter.ts` trackMany() |
+| L1 exception-first home, L2 plain status with next step, L3 5-step setup, L4 one-screen and bulk booking with reasons and keys, L6 role menus | ✅ Done | `needs-you.tsx`, `plain-status.ts`, `/setup`, `orders-view.tsx`, `app-shell.tsx` |
+
+**B5 booking-day walkthrough, side by side:**
+
+| Step | Shiprocket / Velocity | Ours |
+|---|---|---|
+| New orders | Orders list, filters, bulk select | Same, plus RTO risk and payment check on each row, and the next step in words |
+| Ready to ship | Pick courier per order from a rate list | Recommended courier filled in with the reason; bulk ship with one preview and one summary; keys j/k/x/b |
+| Labels and manifest | 4×6 or A4 labels, manifest PDF | 4×6 or A4 (4 per page), GST invoice in the same print, one label per box |
+| Pickups | Pickup request per warehouse | Pickup slots from warehouse hours, vendor handover code, short-handover case on the courier |
+| In transit | Tracking timeline | Same, plus lag per courier, nightly check against the courier and confidence on each change |
+| NDR | NDR list with reattempt or RTO | Reason code with its fix, customer one-tap "did anyone come?", bulk reattempt / return with a reason |
+| RTO | RTO list | RTO% counted one fixed way with reasons; delivered-after-return held as a conflict |
+| COD | Remittance report | Order-by-order COD match, short remittance cases, money moves only at high confidence |
 
 ### 28 Dec (Mon): control tower, agent oversight, research features
 
@@ -443,7 +521,8 @@ The order is fixed: first what can lose money or data, then what customers and t
 5. **K9 hash-chained history, K14 courier data quality score, K15 retention.**
 6. **KPI page (G)**, adding courier data quality, incidents by cause, agent reversal rate and approvals per hour.
 7. Audit P2 #13–#18.
-8. **UI/UX, second half (L5, L7–L15):** approval cards, help in place, search everything, safe money buttons, customer picture-and-voice screens, step trackers, marketplace-style timeline, speed on a cheap phone, accessibility, one design system with each brand's own logo.
+8. **Velocity-style features, partial ones finished (M14, M15, M18, M28, M29, M31)**, with M3 noted as CSV until direct connectors.
+8a. **UI/UX, second half (L5, L7–L15):** approval cards, help in place, search everything, safe money buttons, customer picture-and-voice screens, step trackers, marketplace-style timeline, speed on a cheap phone, accessibility, one design system with each brand's own logo.
 9. Tests for each. Commit, push, CI.
 
 ### 29 Dec (Tue): publish run
@@ -462,6 +541,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 3. **Agent run (F4)** through every chat pattern, with the oversight checks (J).
 4. **Busy day** at 100s of orders, including a burst of repeated webhooks.
 5. **Walk every role** (founder, ops, ops manager, finance, vendor, courier), then the customer portal on a phone in Hindi and English. Customers see no backend detail.
+5b. **Help page "Compared with Velocity"** updated to all 35 features in §4 M.
 5a. **Usability check (L16):** the 5 timed tasks with Sakshi's team and 3 customers, including a new company setting itself up alone; fix every point where someone got stuck.
 6. **Fix and repeat** until a full run is clean.
 7. **Update the docs:**
@@ -569,7 +649,7 @@ These items need weeks of our own data, so building them now would only be guess
 
 - §3 checks pass on a fresh database and in CI.
 - Every §5 row passes.
-- Every A–L item planned up to 29 Dec is built, tested and visible to the right role, and hidden from customers where it is backend. Items under "After 29 Dec" are listed in the README as next.
+- Every A–M item planned up to 29 Dec is built, tested and visible to the right role, and hidden from customers where it is backend. Items under "After 29 Dec" are listed in the README as next.
 - Courier events: zero duplicate scans, zero dropped late scans, zero status reversals and zero money changes on held orders in the busy-day and burst tests.
 - Agent: every write goes through a tool, every action has a mode and a log row, and the random check is running.
 - UI/UX: a new company sets up and books its first parcel alone in under 15 minutes; every screen loads in under 2.5 s on a mid-range phone and passes the accessibility check with 0 serious issues.

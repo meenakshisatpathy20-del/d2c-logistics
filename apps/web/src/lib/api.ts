@@ -117,6 +117,8 @@ export type BookOrderInput = {
   slot?: { day: "today" | "next"; startHour: number };
   /** GST e-way bill, for orders of ₹50,000 or more. */
   ewayBill?: string;
+  /** One order in several boxes (each gets its own AWB). */
+  boxes?: number;
 };
 
 export type BookedShipment = {
@@ -234,6 +236,14 @@ export type TodayData = {
 };
 
 export const getToday = () => request<TodayData>("/api/today");
+export type Attention = {
+  items: Array<{ key: string; type: string; group: string; courierCode: string | null; count: number; overdue: number; level: "critical" | "urgent" | "normal"; headline: string; action: string; waitingOnUs: number; waitingOn: string | null; score: number; ids: string[] }>;
+  more: number;
+  onTrack: number;
+  allClear: boolean;
+  nextPickup: { at: string; label: string; courier: string; warehouse: string; parcels: number } | null;
+};
+export const getAttention = () => request<Attention>("/api/today/attention");
 
 // ---------- Sign-in ----------
 
@@ -365,7 +375,18 @@ export const cancelOrder = (id: string, scope: "shipment" | "order", reason: str
   request<OrderDetail>(`/api/orders/${id}/cancel`, { method: "POST", body: JSON.stringify({ scope, reason }) });
 
 /** One PDF with every selected label, one per page. */
-export const labelsUrl = (shipmentIds: string[]) => `${API_URL}/api/labels.pdf?ids=${shipmentIds.join(",")}`;
+/** One PDF for many parcels: 4x6 thermal (default) or an A4 sheet of 4, optionally with each GST invoice. */
+export const labelsUrl = (shipmentIds: string[], opts: { a4?: boolean; invoice?: boolean } = {}) =>
+  `${API_URL}/api/labels.pdf?ids=${shipmentIds.join(",")}${opts.a4 ? "&format=a4" : ""}${opts.invoice ? "&invoice=1" : ""}`;
+export const invoiceUrl = (shipmentId: string) => `${API_URL}/api/shipments/${shipmentId}/invoice.pdf`;
+
+export type BulkAction = "REATTEMPT" | "RTO" | "CANCEL";
+/** One action on many parcels; each is reported on its own, so one failure never stops the rest. */
+export const bulkAction = (action: BulkAction, ids: string[], reason: string, on?: string) =>
+  request<{ done: number; failed: number; results: { id: string; ok: boolean; result: string }[] }>("/api/shipments/bulk-action", {
+    method: "POST",
+    body: JSON.stringify({ action, ids, reason, ...(on ? { on } : {}) }),
+  });
 
 // ---------- Needs you ----------
 
@@ -426,6 +447,19 @@ export const addWarehouse = (w: Omit<WarehouseFull, "placeholder" | "vendorLogin
 export const updateWarehouse = (code: string, patch: Partial<Omit<WarehouseFull, "code" | "placeholder" | "vendorLogin" | "hours">>) =>
   request<WarehouseFull>(`/api/settings/warehouses/${code}`, { method: "PATCH", body: JSON.stringify(patch) });
 export const getCouriers = () => request<CourierInfo[]>("/api/couriers");
+export type SetupState = {
+  brand: string;
+  slug: string;
+  steps: Array<{ key: "BRAND" | "WAREHOUSE" | "STORE" | "COURIERS" | "TEST_PARCEL"; title: string; done: boolean; skipped: boolean; detail: string }>;
+  done: number;
+  total: number;
+  complete: boolean;
+  current: number;
+};
+export const getSetup = () => request<SetupState>("/api/settings/setup");
+export const skipSetupStep = (step: string, skip: boolean) => request<SetupState>(`/api/settings/setup/${step}/skip`, { method: "POST", body: JSON.stringify({ skip }) });
+export const saveBrandTax = (b: { legalName?: string; gstin?: string; gstRate?: number; invoicePrefix?: string; deliveryCodeAbove?: number }) =>
+  request<unknown>("/api/settings/brand/tax", { method: "PATCH", body: JSON.stringify(b) });
 
 // ---------- Payments ----------
 

@@ -23,7 +23,10 @@ const Request = z.object({
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
   digipin: z.string().trim().max(14).optional(),
+  /** With a return: the size or colour wanted instead (an exchange). */
+  exchangeFor: z.string().trim().min(1).max(80).optional(),
 });
+const Rate = z.object({ stars: z.number().int().min(1).max(5), calledFirst: z.boolean().optional(), note: z.string().trim().max(300).optional() });
 const Attempt = z.object({ token: z.string().min(10).max(800), came: z.boolean(), note: z.string().trim().max(300).optional() });
 const Lang = z.object({ language: z.enum(['en', 'hi']) });
 type Req = { ip?: string };
@@ -88,6 +91,14 @@ export class TrackController {
   @HttpCode(200)
   request(@Body() body: unknown, @Headers('x-track-token') token?: string) {
     return this.track.request(token, parse(Request, body));
+  }
+
+  /** After delivery: 1 to 5 stars and whether the delivery person called first. Once per parcel. */
+  @Public()
+  @Post('rate')
+  @HttpCode(200)
+  rate(@Body() body: unknown, @Headers('x-track-token') token?: string) {
+    return this.track.rate(token, parse(Rate, body));
   }
 
   /** Messages and the page in English or Hindi. */

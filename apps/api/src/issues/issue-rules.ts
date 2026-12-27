@@ -78,6 +78,8 @@ export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party
   RETURN_REQUESTED: { label: 'Customer asked to return a delivered order', group: 'RETURNS', turn: 'OURS' },
   REFUND_DUE: { label: 'Return received: refund the customer', group: 'MONEY', turn: 'OURS' },
   RETURN_PROBLEM: { label: 'Return came back damaged, wrong or missing', group: 'RETURNS', turn: 'OURS' },
+  SCAN_TIME_ODD: { label: 'Courier scan time cannot be right (future or over 30 days old)', group: 'TRANSIT', turn: 'COURIER' },
+  LOW_RATING: { label: 'Customer rated the delivery 1 or 2 stars', group: 'DELIVERY', turn: 'OURS' },
   RTO_NOT_RECEIVED: { label: 'Courier says returned, not checked in at our warehouse in 2 days', group: 'RETURNS', turn: 'OURS' },
   RTO_DAMAGED: { label: 'Returned parcel came back damaged, wrong or empty: claim from the courier', group: 'RETURNS', turn: 'COURIER' },
   RETURN_SHORT: { label: 'Returned parcel is much lighter than it left: empty box or swapped item, claim it', group: 'RETURNS', turn: 'COURIER' },
@@ -121,7 +123,8 @@ export function firstTurn(type: string): Party {
 }
 
 /** Which courier person an issue goes to first. */
-export const contactRoleFor = (type: string) => (groupOf(type) === 'PICKUPS' ? 'PICKUP_LEAD' : 'ACCOUNT_MANAGER');
+// Misconduct by a courier's own staff goes straight to their manager, not the person they report to.
+export const contactRoleFor = (type: string) => (type === 'EXECUTIVE_CONDUCT' ? 'REGIONAL_MANAGER' : groupOf(type) === 'PICKUPS' ? 'PICKUP_LEAD' : 'ACCOUNT_MANAGER');
 
 /** Closing needs one of these real outcomes, not just "done". */
 export const OUTCOMES: Record<Group, string[]> = {

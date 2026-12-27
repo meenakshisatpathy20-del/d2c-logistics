@@ -73,6 +73,9 @@ export class DemoCourierAdapter implements CourierAdapter {
     };
   }
 
+  /** The demo takes multi-box orders, like most large couriers. */
+  readonly multiBox = true;
+
   async book(req: BookingRequest, now: Date = new Date()): Promise<BookingResult> {
     const q = this.quote(req);
     if (!q.serviceable) {
@@ -80,8 +83,13 @@ export class DemoCourierAdapter implements CourierAdapter {
     }
     const digits = hashNumber(`${this.code}:${req.idempotencyKey}`).toString().padStart(18, '0');
     const awb = (this.profile.awbPrefix + digits).slice(0, this.profile.awbLength);
+    const boxes = Math.max(1, req.boxes ?? 1);
+    const childAwbs = Array.from({ length: boxes - 1 }, (_, i) =>
+      (this.profile.awbPrefix + hashNumber(`${this.code}:${req.idempotencyKey}:box${i + 2}`).toString().padStart(18, '0')).slice(0, this.profile.awbLength),
+    );
     return {
       awb,
+      ...(childAwbs.length ? { childAwbs } : {}),
       chargedAmount: q.total,
       chargedWeightGrams: q.chargedWeightGrams,
       // One day for pickup, then the zone's delivery days.
@@ -114,6 +122,10 @@ export class DemoCourierAdapter implements CourierAdapter {
   }
 
   async requestRto(awb: string): Promise<{ requested: boolean }> {
+    return { requested: awb.startsWith(this.profile.awbPrefix) && this.code === 'DELHIVERY' };
+  }
+
+  async reattempt(awb: string): Promise<{ requested: boolean }> {
     return { requested: awb.startsWith(this.profile.awbPrefix) && this.code === 'DELHIVERY' };
   }
 

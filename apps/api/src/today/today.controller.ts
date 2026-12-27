@@ -5,6 +5,11 @@ import { TodayService } from './today.service.js';
 export class TodayController {
   constructor(private readonly todayService: TodayService) {}
 
+  @Get('attention')
+  attention() {
+    return this.todayService.attention();
+  }
+
   @Get()
   today() {
     return this.todayService.today();

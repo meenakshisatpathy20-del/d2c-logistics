@@ -226,7 +226,23 @@ export class TrackService {
       canReturn: !!s && !s.returnRequest && ReturnsService.notReturnable(s, now) === null,
       returnDays: returnDays(),
       returnReasons: RETURN_REASONS,
-      return: s?.returnRequest ? { status: s.returnRequest.status, reverseAwb: s.returnRequest.reverseAwb, refundAmount: s.returnRequest.refundAmount === null ? null : Number(s.returnRequest.refundAmount), rejectReason: s.returnRequest.rejectReason } : null,
+      return: s?.returnRequest
+        ? {
+            status: s.returnRequest.status,
+            kind: s.returnRequest.kind,
+            exchangeFor: s.returnRequest.exchangeFor,
+            exchangeAwb: s.returnRequest.exchangeShipmentId ? ((await this.prisma.shipment.findUnique({ where: { id: s.returnRequest.exchangeShipmentId }, select: { awb: true } }))?.awb ?? null) : null,
+            reverseAwb: s.returnRequest.reverseAwb,
+            refundAmount: s.returnRequest.refundAmount === null ? null : Number(s.returnRequest.refundAmount),
+            // Refund status as the customer sees it: asked, approved by a person, paid with the bank reference.
+            refundRef: s.returnRequest.refundRef,
+            refundedAt: s.returnRequest.refundedAt,
+            rejectReason: s.returnRequest.rejectReason,
+          }
+        : null,
+      // Shown only to the customer, until delivered: they give it to the delivery person.
+      deliveryCode: s?.deliveryCode && !['DELIVERED', 'CANCELLED', 'RTO_INITIATED', 'RTO_DELIVERED'].includes(status) ? s.deliveryCode : null,
+      canRate: status === 'DELIVERED' && !!s && !(await this.prisma.deliveryRating.findUnique({ where: { shipmentId: s.id }, select: { id: true } })),
       requests: o.redFlags.map((f) => ({ title: f.type === 'DETAILS_CHANGED' ? `New ${/phone and address/.test(f.title) ? 'phone and address' : /phone/.test(f.title) ? 'phone number' : 'address'} sent to the courier` : CUSTOMER_TITLE[f.type] ?? f.title, at: f.createdAt, open: !f.resolvedAt, outcome: customerOutcome(f.outcome) })),
       language: o.language === 'hi' ? 'hi' : 'en',
       altPhone: o.altPhone ? `••••••${o.altPhone.slice(-4)}` : null,
@@ -239,12 +255,39 @@ export class TrackService {
     };
   }
 
-  async request(token: string | undefined, body: { kind: RequestKind; date?: string; address?: string; pincode?: string; text?: string; reason?: ReturnReason; phone?: string; lat?: number; lng?: number; digipin?: string }, now = new Date()) {
+  /** The customer's delivery rating: once per parcel, after delivery. A low one with "did not call" is a case. */
+  async rate(token: string | undefined, b: { stars: number; calledFirst?: boolean; note?: string }, now = new Date()) {
+    const id = this.orderIdFrom(token, now);
+    const o = await this.prisma.order.findUniqueOrThrow({ where: { id }, include: { shipments: { where: { status: 'DELIVERED' }, orderBy: { createdAt: 'desc' }, take: 1 } } });
+    const s = o.shipments[0];
+    if (!s) throw new BadRequestException('You can rate the delivery once it is delivered.');
+    if (await this.prisma.deliveryRating.findUnique({ where: { shipmentId: s.id } })) return { ok: true, message: 'Thank you, we already have your rating.' };
+    await this.prisma.deliveryRating.create({ data: { brandId: o.brandId, shipmentId: s.id, courierCode: s.courierCode, stars: b.stars, calledFirst: b.calledFirst ?? null, note: b.note?.slice(0, 300) || null, createdAt: now } });
+    if (b.stars <= 2) {
+      const owner = await this.brands.ownerFor('SUPPORT', o.brandId);
+      await this.prisma.redFlag.create({
+        data: {
+          brandId: o.brandId, orderId: o.id, shipmentId: s.id, courierCode: s.courierCode, type: 'LOW_RATING', severity: 'WARNING',
+          title: `${b.stars}★ delivery: #${o.orderNumber}${b.calledFirst === false ? ', no call first' : ''}`,
+          message: `${o.customerName} rated the delivery ${b.stars} of 5${b.calledFirst === false ? ' and says the delivery person did not call' : ''}${b.note ? `: "${b.note.slice(0, 200)}"` : ''}.`,
+          action: 'Call the customer; tell the courier if it was the executive', ownerId: owner?.id, waitingOn: 'OURS', waitingSince: now, dueAt: new Date(now.getTime() + 24 * HOUR), createdAt: now,
+        },
+      });
+    }
+    return { ok: true, message: 'Thank you for rating your delivery.' };
+  }
+
+  async request(token: string | undefined, body: { kind: RequestKind; date?: string; address?: string; pincode?: string; text?: string; reason?: ReturnReason; phone?: string; lat?: number; lng?: number; digipin?: string; exchangeFor?: string }, now = new Date()) {
     const id = this.orderIdFrom(token, now);
     if (body.kind === 'RETURN') {
       if (!body.reason) throw new BadRequestException('Tell us why you are returning it.');
-      await this.returns.request(id, body.reason, body.text, now);
-      return { ok: true, message: 'Your return request is with our team. We will message you once it is approved, with the pickup details.' };
+      await this.returns.request(id, body.reason, body.text, now, body.exchangeFor);
+      return {
+        ok: true,
+        message: body.exchangeFor
+          ? `Your exchange request for ${body.exchangeFor} is with our team. Once approved, the new item ships and the courier collects the old one; we will message you both AWBs.`
+          : 'Your return request is with our team. We will message you once it is approved, with the pickup details.',
+      };
     }
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id }, include: { shipments: { orderBy: { createdAt: 'desc' } } } });
     const s = o.shipments.find((x) => x.status !== 'CANCELLED') ?? o.shipments[0] ?? null;
@@ -312,6 +355,9 @@ export class TrackService {
     }
     if (body.kind === 'CONFIRM_ADDRESS') throw new BadRequestException('Nothing to confirm on this order.');
     const text = [detail, body.text?.trim()].filter(Boolean).join(' ').slice(0, 1000) || r.title;
+    // Two automatic answers at most: asking about the same thing a third time in a week goes to a person, who calls.
+    const asks = await this.prisma.issueEvent.count({ where: { via: 'TRACKING_PAGE', actorParty: 'CUSTOMER', flag: { orderId: o.id, type: r.type }, createdAt: { gte: new Date(now.getTime() - 7 * 24 * HOUR) } } });
+    const toPerson = asks >= 2;
     const owner = await this.brands.ownerFor('SUPPORT', o.brandId);
     const flag = await this.prisma.redFlag.create({
       data: {
@@ -320,14 +366,14 @@ export class TrackService {
         shipmentId: s?.id ?? null,
         courierCode: s?.courierCode ?? null,
         type: r.type,
-        severity: r.severity,
-        title: r.title,
+        severity: toPerson ? 'CRITICAL' : r.severity,
+        title: toPerson ? `Asked ${asks + 1} times: call the customer · ${r.title}` : r.title,
         message: `Order ${o.orderNumber} · ${text}`,
         ownerId: owner?.id,
-        dueAt: new Date(now.getTime() + (r.severity === 'CRITICAL' ? 2 : 4) * HOUR),
+        dueAt: new Date(now.getTime() + (toPerson || r.severity === 'CRITICAL' ? 2 : 4) * HOUR),
         action: body.kind === 'QUESTION' ? 'Reply to the customer' : body.kind === 'PAY_ONLINE' ? 'Send the customer a payment link; once paid, tell the courier not to collect cash' : body.kind === 'DAMAGED' ? 'Ask the customer for photos, then claim from the courier' : body.kind === 'REATTEMPT' ? 'Tell the courier to stop the return' : body.kind === 'NOT_RECEIVED' || body.kind === 'NOBODY_CAME' ? 'Ask the courier for proof' : 'Pass it to the courier',
         // The courier's turn for delivery problems, so the agents chase it in the WhatsApp group.
-        waitingOn: body.kind === 'DAMAGED' ? 'OURS' : firstTurn(r.type),
+        waitingOn: body.kind === 'DAMAGED' || toPerson ? 'OURS' : firstTurn(r.type),
         waitingSince: now,
         createdAt: now,
       },
@@ -348,6 +394,9 @@ export class TrackService {
       LATE: 'Sorry for the wait. We have asked the courier for the reason and a delivery date, and will update you here.',
       DAMAGED: 'Sorry about this. Our team will contact you for photos and sort out a replacement or refund.',
     };
+    if (toPerson) {
+      return { ok: true, reference: ref, person: true, message: `Sorry you have had to ask again. A person from our team will call you within 2 hours on your order's number. Your reference is ${ref}.` };
+    }
     return { ok: true, reference: ref, message: `${said[body.kind] ?? 'Thank you. Our team has it and will update you here.'} Your reference is ${ref}; you will hear from us within 48 hours.` };
   }
 

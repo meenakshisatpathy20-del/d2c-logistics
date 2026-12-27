@@ -54,9 +54,21 @@ const RECORDS = [
   { href: "/rates", label: "Rate calculator", icon: Calculator },
   { href: "/triage", label: "Chat import", icon: MessagesSquare },
   { href: "/agent", label: "Ask AI", icon: Sparkles },
+  { href: "/setup", label: "Company setup", icon: Settings },
   { href: "/settings", label: "Settings", icon: Settings },
   { href: "/help", label: "How to use", icon: CircleHelp },
 ] as const;
+
+/**
+ * Role-based menus (L6): each person sees their own work, nothing more to learn.
+ * The founder (ADMIN) sees everything. The API checks roles again on every call.
+ */
+const ROLE_MENU: Record<string, string[]> = {
+  OPS: ["/", "/orders", "/pickups", "/issues", "/payments", "/room", "/returns", "/incidents", "/overview", "/rates", "/triage", "/agent", "/settings", "/help"],
+  FINANCE: ["/", "/orders", "/issues", "/payments", "/returns", "/overview", "/reports", "/help"],
+  SUPPORT: ["/", "/orders", "/issues", "/room", "/returns", "/incidents", "/agent", "/help"],
+  WAREHOUSE: ["/", "/orders", "/pickups", "/returns", "/help"],
+};
 
 /** The team, each with its own colour everywhere in the product. */
 export const TEAM = [
@@ -70,7 +82,7 @@ export const TEAM = [
 export const SHIPPER_ROLES = ["ADMIN", "OPS", "WAREHOUSE"];
 const MONEY_ROLES = ["ADMIN", "FINANCE", "OPS"];
 const hiddenFor = (href: string, role: string | undefined) =>
-  !!role && href === "/payments" && !MONEY_ROLES.includes(role);
+  !!role && ((href === "/payments" && !MONEY_ROLES.includes(role)) || (!!ROLE_MENU[role] && !ROLE_MENU[role].includes(href)));
 
 type ShellActions = { openBooking: (mode?: "single" | "bulk") => void; me: Me | null; canShip: boolean };
 const ShellContext = createContext<ShellActions>({ openBooking: () => {}, me: null, canShip: false });
@@ -114,7 +126,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <CommandBar />
             <span className="ml-auto" />
             <TeamFaces />
-            <RecordsMenu />
+            <RecordsMenu role={me?.role} />
             <BellMenu />
             <UserMenu me={me} />
           </div>
@@ -265,7 +277,7 @@ function TeamFaces() {
   );
 }
 
-function RecordsMenu() {
+function RecordsMenu({ role }: { role?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
@@ -285,7 +297,7 @@ function RecordsMenu() {
               className="absolute right-0 top-12 z-50 w-[260px] overflow-hidden rounded-2xl border border-line bg-white p-2 shadow-xl"
             >
               <p className="px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-faint">More</p>
-              {RECORDS.map((r) => {
+              {RECORDS.filter((r) => !hiddenFor(r.href, role)).map((r) => {
                 const Icon = r.icon;
                 return (
                   <Link key={r.href} href={r.href} onClick={() => setOpen(false)} className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium text-ink hover:bg-page">

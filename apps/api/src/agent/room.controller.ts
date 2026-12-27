@@ -47,6 +47,30 @@ export class RoomController {
     return this.room.outbox();
   }
 
+  /** The bridge confirms what it really sent (or why it could not). Only then is a message SENT. */
+  @Public()
+  @Post('bridge/ack')
+  @HttpCode(200)
+  ack(@Body() body: unknown, @Headers('x-agent-token') token?: string) {
+    if (!tokenOk(token)) throw new UnauthorizedException();
+    const r = z.object({ items: z.array(z.object({ id: z.string().min(1).max(40), gen: z.number().int().min(1), ok: z.boolean(), error: z.string().max(300).optional() })).max(50) }).safeParse(body);
+    if (!r.success) throw new BadRequestException('items: [{ id, gen, ok }]');
+    return this.room.ack(r.data.items);
+  }
+
+  /** Group messages the bridge could not send after 3 tries, with the reason. */
+  @Get('bridge/dead')
+  dead() {
+    return this.room.dead();
+  }
+
+  @Roles('ADMIN', 'OPS')
+  @Post('bridge/dead/:id/replay')
+  @HttpCode(200)
+  replay(@Param('id') id: string, @Req() req: { user?: { name?: string } }) {
+    return this.room.replay(id, req.user?.name ?? 'Team');
+  }
+
   @Get('stats')
   stats() {
     return this.room.stats();

@@ -1,16 +1,17 @@
 "use client";
 
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, Columns3, Download, Flag, Loader2, Printer, Rows3, Search, Send, X } from "lucide-react";
+import { Ban, ChevronLeft, ChevronRight, Columns3, Download, Flag, Loader2, Printer, RotateCcw, Rows3, Search, Send, Undo2, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { JourneyBoard } from "@/app/(app)/shipments/journey-board";
 import { Badge, Card, DemoBadge, type Tone } from "@/components/ui/primitives";
-import { getOrderFilters, getOrders, labelsUrl, ORDER_TABS, type OrderRow, type OrderTab } from "@/lib/api";
+import { type BulkAction, bulkAction, getOrderFilters, getOrders, labelsUrl, ORDER_TABS, type OrderRow, type OrderTab } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { previewShipments, type ShipPreviewRow, shipOrders } from "@/lib/ship-orders";
 import { useShell } from "@/components/shell/app-shell";
+import { nextStep } from "@/lib/plain-status";
 import { useLive } from "@/lib/use-live";
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -22,8 +23,8 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   OUT_FOR_DELIVERY: { label: "Out for delivery", tone: "green" },
   DELIVERED: { label: "Delivered", tone: "green" },
   NDR: { label: "Delivery failed", tone: "red" },
-  RTO_INITIATED: { label: "RTO in transit", tone: "red" },
-  RTO_DELIVERED: { label: "RTO delivered", tone: "grey" },
+  RTO_INITIATED: { label: "Coming back to us", tone: "red" },
+  RTO_DELIVERED: { label: "Back with us", tone: "grey" },
   CANCELLED: { label: "Cancelled", tone: "grey" },
 };
 
@@ -95,9 +96,41 @@ export function OrdersView({
   const visibleSelected = rows.filter((r) => selected.has(r.id));
   const printable = visibleSelected.filter((r) => r.shipmentId).map((r) => r.shipmentId!);
   const shippable = visibleSelected.filter((r) => r.status === "UNBOOKED");
+  // Bulk actions, as on the aggregators' NDR and order lists: each only on the parcels it fits.
+  const forAction: Record<BulkAction, string[]> = {
+    REATTEMPT: visibleSelected.filter((r) => r.shipmentId && r.status === "NDR").map((r) => r.shipmentId!),
+    RTO: visibleSelected.filter((r) => r.shipmentId && ["PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "NDR"].includes(r.status)).map((r) => r.shipmentId!),
+    CANCEL: visibleSelected.filter((r) => r.shipmentId && ["BOOKED", "PICKUP_SCHEDULED"].includes(r.status)).map((r) => r.shipmentId!),
+  };
+  const [acting, setActing] = useState<BulkAction | null>(null);
+
+  async function runBulk(action: BulkAction) {
+    const ids = forAction[action];
+    const what = action === "REATTEMPT" ? `Ask the courier to deliver ${ids.length} parcel(s) again` : action === "RTO" ? `Ask the courier to return ${ids.length} parcel(s) to us` : `Cancel ${ids.length} parcel(s) not yet picked up`;
+    // Every bulk change needs a reason: it goes to the courier and the history.
+    const reason = window.prompt(`${what}. Reason:`);
+    if (!reason || reason.trim().length < 3) return;
+    setActing(action);
+    setNotice(null);
+    try {
+      const r = await bulkAction(action, ids, reason.trim());
+      const failed = r.results.filter((x) => !x.ok);
+      setNotice({
+        tone: failed.length ? "red" : "green",
+        text: `${r.done} done${failed.length ? `, ${failed.length} not done: ${failed.map((f) => f.result).join("; ")}` : ""}.`,
+      });
+      setSelected(new Set());
+      refresh();
+    } catch (e) {
+      setNotice({ tone: "red", text: (e as Error).message });
+    } finally {
+      setActing(null);
+    }
+  }
 
   const { canShip } = useShell();
   const [preview, setPreview] = useState<ShipPreviewRow[] | null>(null);
+  const [cursor, setCursor] = useState(-1);
 
   /** Step 1: show what will be booked. Nothing books until Confirm. */
   async function openPreview() {
@@ -137,6 +170,30 @@ export function OrdersView({
       setShipping(false);
     }
   }
+
+  // Keyboard (L4): j/k move, x selects, Enter opens, b books the selected orders.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || preview || (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)))) return;
+      if (e.key === "j") setCursor((c) => Math.min(rows.length - 1, c + 1));
+      else if (e.key === "k") setCursor((c) => Math.max(0, c - 1));
+      else if (e.key === "x" && rows[cursor]) {
+        const id = rows[cursor].id;
+        setSelected((cur) => {
+          const n = new Set(cur);
+          if (n.has(id)) n.delete(id);
+          else n.add(id);
+          return n;
+        });
+      } else if (e.key === "Enter" && rows[cursor]) router.push(`/orders/${rows[cursor].id}`);
+      else if (e.key === "b" && canShip && shippable.length && !shipping) void openPreview();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   return (
     <>
@@ -250,6 +307,34 @@ export function OrdersView({
                   {shipping && !preview ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Ship {shippable.length} with best courier
                 </button>
               ) : null}
+              {canShip
+                ? ([
+                    ["REATTEMPT", "Deliver again", RotateCcw],
+                    ["RTO", "Return", Undo2],
+                    ["CANCEL", "Cancel", Ban],
+                  ] as const).map(([k, label, Icon]) =>
+                    forAction[k].length ? (
+                      <button
+                        key={k}
+                        onClick={() => runBulk(k)}
+                        disabled={!!acting}
+                        className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-page disabled:opacity-60"
+                      >
+                        {acting === k ? <Loader2 size={14} className="animate-spin" /> : <Icon size={14} />} {label} {forAction[k].length}
+                      </button>
+                    ) : null,
+                  )
+                : null}
+              {printable.length ? (
+                <>
+                  <a href={labelsUrl(printable, { a4: true })} target="_blank" rel="noreferrer" title="4 labels on each A4 sheet, for an ordinary printer" className="flex h-9 items-center rounded-lg border border-line bg-white px-2.5 text-[13px] font-medium text-ink-2 hover:bg-page">
+                    A4
+                  </a>
+                  <a href={labelsUrl(printable, { invoice: true })} target="_blank" rel="noreferrer" title="Each label followed by its GST tax invoice" className="flex h-9 items-center rounded-lg border border-line bg-white px-2.5 text-[13px] font-medium text-ink-2 hover:bg-page">
+                    + Invoice
+                  </a>
+                </>
+              ) : null}
               <a
                 href={printable.length ? labelsUrl(printable) : undefined}
                 target="_blank"
@@ -313,6 +398,7 @@ export function OrdersView({
                   })
                 }
                 onToggleAll={(all) => setSelected(all ? new Set(rows.map((r) => r.id)) : new Set())}
+                cursor={cursor}
               />
             )}
 
@@ -375,9 +461,12 @@ function ShipPreview({ rows, busy, onCancel, onConfirm }: { rows: ShipPreviewRow
                   </td>
                   <td className="py-2.5 pr-3">
                     {r.quote ? (
-                      <span className="flex items-center gap-1.5 text-ink">
-                        {r.quote.courierName} {r.quote.mode === "DEMO" ? <DemoBadge /> : null}
-                      </span>
+                      <>
+                        <span className="flex items-center gap-1.5 text-ink">
+                          {r.quote.courierName} {r.quote.mode === "DEMO" ? <DemoBadge /> : null}
+                        </span>
+                        {r.why ? <span className="mt-0.5 block text-[11.5px] text-muted">{r.why}</span> : null}
+                      </>
                     ) : (
                       <span className="text-xs font-medium text-flag-red">{r.problem}</span>
                     )}
@@ -417,11 +506,13 @@ function OrdersTable({
   selected,
   onToggle,
   onToggleAll,
+  cursor = -1,
 }: {
   rows: OrderRow[];
   selected: Set<string>;
   onToggle: (id: string) => void;
   onToggleAll: (all: boolean) => void;
+  cursor?: number;
 }) {
   const router = useRouter();
   const all = rows.every((r) => selected.has(r.id));
@@ -444,7 +535,7 @@ function OrdersTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {rows.map((r, idx) => {
             const st = STATUS[r.status] ?? { label: r.status, tone: "grey" as const };
             const problem = !!r.flag || r.status === "NDR";
             const open = () => router.push(`/orders/${r.id}`);
@@ -452,7 +543,9 @@ function OrdersTable({
               <tr
                 key={r.id}
                 onClick={open}
-                className={clsx("cursor-pointer border-b border-line/70 align-top transition-colors hover:bg-page/70", problem && "bg-flag-red-soft/40")}
+                aria-current={idx === cursor ? "true" : undefined}
+                ref={idx === cursor ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                className={clsx("cursor-pointer border-b border-line/70 align-top transition-colors hover:bg-page/70", problem && "bg-flag-red-soft/40", idx === cursor && "outline outline-2 -outline-offset-2 outline-brand-orange")}
               >
                 <td className="py-3 pl-4" onClick={(e) => e.stopPropagation()}>
                   <input type="checkbox" aria-label={`Select order ${r.orderNumber}`} checked={selected.has(r.id)} onChange={() => onToggle(r.id)} className="size-4 accent-brand-orange" />
@@ -510,6 +603,11 @@ function OrdersTable({
                     ) : null}
                   </div>
                   {r.note && r.note !== r.flag?.title ? <div className="mt-1 max-w-[220px] truncate text-xs text-muted">{r.note}</div> : null}
+                  {r.status !== "DELIVERED" && r.status !== "CANCELLED" ? (
+                    <div className="mt-1 max-w-[240px] truncate text-xs font-medium text-ink-2" title="What to do next">
+                      → {nextStep(r.status, r.flag?.action)}
+                    </div>
+                  ) : null}
                 </td>
                 <td className="py-3 pr-3">
                   {r.flag?.owner ? (

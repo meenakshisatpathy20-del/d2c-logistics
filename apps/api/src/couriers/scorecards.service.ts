@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { istAt, slotLabel } from '../common/ist.js';
+import { rtoRate, rtoWindow } from './rto-rate.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CouriersService } from './couriers.service.js';
 import { DEMO_COURIERS } from './demo/profiles.js';
@@ -247,5 +248,33 @@ export class ScorecardsService {
           outcome: f.outcome,
         })),
     };
+  }
+
+  async rtoRate(days: number, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const { from, to } = rtoWindow(now, days);
+    const ships = await this.prisma.shipment.findMany({
+      where: { brandId, createdAt: { gte: from, lt: to } },
+      select: { status: true, failReason: true, createdAt: true, order: { select: { paymentMode: true, pincode: true, orderValue: true } } },
+    });
+    return rtoRate(ships.map((s) => ({ status: s.status, failReason: s.failReason, bookedAt: s.createdAt, paymentMode: s.order.paymentMode, pincode: s.order.pincode, orderValue: Number(s.order.orderValue) })), now, days);
+  }
+
+  /** Courier lag (K4): webhook and API scans only, per courier per IST day, in minutes. */
+  async lag(days: number, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const since = new Date(now.getTime() - days * 86_400_000);
+    const rows = await this.prisma.$queryRaw<Array<{ courierCode: string; day: string; scans: bigint; p50: number | null; p95: number | null }>>`
+      SELECT s."courierCode", to_char((e."receivedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day,
+        count(*) AS scans,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY e."lagMs") / 60000.0 AS p50,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY e."lagMs") / 60000.0 AS p95
+      FROM "TrackingEvent" e JOIN "Shipment" s ON s.id = e."shipmentId"
+      WHERE s."brandId" = ${brandId} AND e."receivedAt" >= ${since} AND e."lagMs" IS NOT NULL AND e."lagMs" >= 0
+        AND e.source IN ('WEBHOOK', 'API_PULL', 'RECON')
+      GROUP BY 1, 2 ORDER BY 1, 2`;
+    const by = new Map<string, Array<{ day: string; scans: number; p50Min: number | null; p95Min: number | null }>>();
+    for (const r of rows) by.set(r.courierCode, [...(by.get(r.courierCode) ?? []), { day: r.day, scans: Number(r.scans), p50Min: r.p50 === null ? null : Math.round(Number(r.p50)), p95Min: r.p95 === null ? null : Math.round(Number(r.p95)) }]);
+    return [...by.entries()].map(([code, d]) => ({ courierCode: code, name: this.couriers.list().find((c) => c.code === code)?.name ?? code, days: d, p95Min: Math.max(...d.map((x) => x.p95Min ?? 0)) }));
   }
 }

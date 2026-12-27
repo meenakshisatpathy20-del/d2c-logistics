@@ -113,6 +113,8 @@ export class JobsService implements OnApplicationBootstrap {
   async runOnce(now: Date) {
     const pickups = await this.pickups.run(now);
     const tracking = await this.tracking.sync(now);
+    // 2 am India time: every live parcel checked against the courier's own record, once a night.
+    const recon = await this.nightlyRecon(now);
     // Every open order and parcel against its deadline.
     const watchdog = await this.watchdog.run(now);
     // After the rules: alert owners of new problems, escalate overdue ones, daily messages.
@@ -144,6 +146,15 @@ export class JobsService implements OnApplicationBootstrap {
     const jarvis = await this.jarvis.morning(now);
     // 8 am courier connection check; email when WhatsApp is down or a contact is silent.
     const reach = await this.reach.run(now);
-    return { pickups, tracking, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach };
+    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach };
+  }
+
+  private async nightlyRecon(now: Date) {
+    const ist = new Date(now.getTime() + 330 * 60_000);
+    if (ist.getUTCHours() !== 2) return null;
+    const brandId = brandContext.getStore()?.brandId;
+    const dayStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - 330 * 60_000);
+    if (await this.prisma.auditLog.findFirst({ where: { action: 'NIGHTLY_RECON', ...(brandId ? { brandId } : {}), createdAt: { gte: dayStart } } })) return null;
+    return this.tracking.reconcile(now);
   }
 }
