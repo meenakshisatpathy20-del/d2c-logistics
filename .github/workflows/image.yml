@@ -23,6 +23,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/d2c-logistics:latest
+          # Only main is "latest" (what Azure runs); the work branch gets its own tag, so unmerged work never goes live.
+          tags: ghcr.io/${{ github.repository_owner }}/d2c-logistics:${{ github.ref == 'refs/heads/main' && 'latest' || 'branch' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
