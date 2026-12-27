@@ -14,33 +14,39 @@ datasource db {
 // ---------- Tenancy and people ----------
 
 model Brand {
-  id        String   @id @default(cuid())
-  name      String
-  slug      String   @unique
-  createdAt DateTime @default(now())
+  id            String   @id @default(cuid())
+  name          String
+  slug          String   @unique
+  createdAt     DateTime @default(now())
   /// Brands that ship on our courier contracts pay from a prepaid wallet; our own brand pays couriers directly.
-  billing       Boolean @default(false)
-  walletBalance Decimal @default(0) @db.Decimal(12, 2)
+  billing       Boolean  @default(false)
+  walletBalance Decimal  @default(0) @db.Decimal(12, 2)
   /// Booking goes on even when the wallet is short, down to minus this much: packed orders never wait on a top-up.
-  graceCredit   Decimal @default(1000) @db.Decimal(12, 2)
+  graceCredit   Decimal  @default(1000) @db.Decimal(12, 2)
   /// Number masking: the delivery number printed on labels instead of the customer's phone (null = print the phone).
   callRelay     String?
-  platformFee   Decimal @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
-  aggregatorFee Decimal @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
+  platformFee   Decimal  @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
+  aggregatorFee Decimal  @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
+  /// Tax invoice printed with the label: the seller's registered name, GSTIN and the GST rate when an item has none.
+  legalName     String?
+  gstin         String?
+  gstRate       Decimal  @default(18) @db.Decimal(5, 2)
+  invoicePrefix String   @default("INV")
+  invoiceSeq    Int      @default(0)
 
-  users      User[]
-  warehouses Warehouse[]
-  orders     Order[]
-  shipments  Shipment[]
-  pickups    Pickup[]
-  tasks      Task[]
-  redFlags   RedFlag[]
-  auditLogs  AuditLog[]
+  users         User[]
+  warehouses    Warehouse[]
+  orders        Order[]
+  shipments     Shipment[]
+  pickups       Pickup[]
+  tasks         Task[]
+  redFlags      RedFlag[]
+  auditLogs     AuditLog[]
   notifications Notification[]
   summaries     DailySummary[]
   // Our own accounts money may be paid into (UPI IDs, QR merchant names, bank
   // accounts). A payment into anything else is a wrong-QR payment, not ours.
-  payees        String[]     @default([])
+  payees        String[]       @default([])
 }
 
 enum Role {
@@ -54,27 +60,27 @@ enum Role {
 }
 
 model User {
-  id           String    @id @default(cuid())
-  brandId      String
-  brand        Brand     @relation(fields: [brandId], references: [id])
-  name         String
-  phone        String
-  email        String?   @unique // sign-in: email + password, then a one-time code
-  role         Role
-  managerId    String?
-  manager      User?     @relation("ManagerReports", fields: [managerId], references: [id])
-  reports      User[]    @relation("ManagerReports")
-  warehouseId  String? // set for VENDOR users
-  courierCode  String? // set for COURIER users
-  active       Boolean   @default(true)
-  passwordHash String? // scrypt; mobile + password until SMS OTP is connected
-  lastLoginAt  DateTime?
+  id                String    @id @default(cuid())
+  brandId           String
+  brand             Brand     @relation(fields: [brandId], references: [id])
+  name              String
+  phone             String
+  email             String?   @unique // sign-in: email + password, then a one-time code
+  role              Role
+  managerId         String?
+  manager           User?     @relation("ManagerReports", fields: [managerId], references: [id])
+  reports           User[]    @relation("ManagerReports")
+  warehouseId       String? // set for VENDOR users
+  courierCode       String? // set for COURIER users
+  active            Boolean   @default(true)
+  passwordHash      String? // scrypt; mobile + password until SMS OTP is connected
+  lastLoginAt       DateTime?
   passwordChangedAt DateTime? // sign-ins from before this are no longer valid
-  createdAt    DateTime  @default(now())
+  createdAt         DateTime  @default(now())
 
-  ownedTasks Task[]    @relation("TaskOwner")
-  ownedFlags RedFlag[] @relation("FlagOwner")
-  challenges LoginChallenge[]
+  ownedTasks    Task[]           @relation("TaskOwner")
+  ownedFlags    RedFlag[]        @relation("FlagOwner")
+  challenges    LoginChallenge[]
   notifications Notification[]
 
   @@unique([brandId, phone])
@@ -97,25 +103,25 @@ model LoginChallenge {
 // ---------- Places ----------
 
 model Warehouse {
-  id            String   @id @default(cuid())
-  brandId       String
-  brand         Brand    @relation(fields: [brandId], references: [id])
-  code          String // e.g. WHFQFV, the warehouse ID the brand already uses
-  name          String // e.g. Star India
-  address       String
-  city          String
-  state         String
-  pincode       String
-  contactName   String
-  contactPhone  String
-  cluster       String? // pickup cluster, e.g. "Mumbai West - Malad"
-  isRtoLocation Boolean  @default(true)
+  id               String   @id @default(cuid())
+  brandId          String
+  brand            Brand    @relation(fields: [brandId], references: [id])
+  code             String // e.g. WHFQFV, the warehouse ID the brand already uses
+  name             String // e.g. Star India
+  address          String
+  city             String
+  state            String
+  pincode          String
+  contactName      String
+  contactPhone     String
+  cluster          String? // pickup cluster, e.g. "Mumbai West - Malad"
+  isRtoLocation    Boolean  @default(true)
   // Declared working hours (IST, whole hours). Pickup slots fall inside them, and a
   // courier's "warehouse closed" claim inside them is checked against them.
   opensAt          Int      @default(10)
   closesAt         Int      @default(19)
   saturdayClosesAt Int?     @default(16) // null = closed on Saturday
-  createdAt     DateTime @default(now())
+  createdAt        DateTime @default(now())
 
   pickupOrders Order[]  @relation("PickupWarehouse")
   rtoOrders    Order[]  @relation("RtoWarehouse")
@@ -132,22 +138,22 @@ enum CourierMode {
 }
 
 model Courier {
-  code      String      @id // DELHIVERY, EKART, SHADOWFAX, BLUEDART, XPRESSBEES, AMAZON, BLITZ, PIKNDEL
-  name      String
-  mode      CourierMode @default(DEMO)
-  active    Boolean     @default(true)
-  isBackup  Boolean     @default(false)
+  code          String      @id // DELHIVERY, EKART, SHADOWFAX, BLUEDART, XPRESSBEES, AMAZON, BLITZ, PIKNDEL
+  name          String
+  mode          CourierMode @default(DEMO)
+  active        Boolean     @default(true)
+  isBackup      Boolean     @default(false)
   // Connection health: last booking that worked, last that failed and why.
   lastBookedAt  DateTime?
   lastFailedAt  DateTime?
   lastError     String?
-  failures24h   Int       @default(0)
+  failures24h   Int         @default(0)
   simulateError String? // demo only: makes every booking with this courier fail with this message
   // Morning connection check: the courier's login tested before the day's bookings.
   lastCheckAt   DateTime?
   lastCheckOk   Boolean?
   lastCheckNote String?
-  createdAt DateTime    @default(now())
+  createdAt     DateTime    @default(now())
 
   shipments Shipment[]
   pickups   Pickup[]
@@ -198,42 +204,46 @@ model Order {
   state         String
   pincode       String
 
-  paymentMode   PaymentMode
-  orderValue    Decimal     @db.Decimal(12, 2)
-  codAmount     Decimal     @default(0) @db.Decimal(12, 2)
-  codAdvance    Decimal     @default(0) @db.Decimal(12, 2) // paid online at checkout; the courier collects codAmount
-  advanceStatus String? // PAID, ADJUSTED, FORFEITED, REFUNDED
-  codConfirmed  Boolean? // null = not asked yet
-  altPhone      String? // a second number the customer gave for delivery
-  addressLat    Float? // map pin dropped by the customer
-  addressLng    Float?
-  digipin       String? // India Post DIGIPIN for the pin, printed on the label and sent to the courier
-  language      String? // customer's language for messages: en (default) or hi
-  weightGrams   Int
-  lengthCm      Int
-  breadthCm     Int
-  heightCm      Int
-  items         Json // [{ name, sku, qty, price }]
-  rtoRisk       Int? // 0-100, rule-based first
+  paymentMode      PaymentMode
+  orderValue       Decimal     @db.Decimal(12, 2)
+  codAmount        Decimal     @default(0) @db.Decimal(12, 2)
+  codAdvance       Decimal     @default(0) @db.Decimal(12, 2) // paid online at checkout; the courier collects codAmount
+  advanceStatus    String? // PAID, ADJUSTED, FORFEITED, REFUNDED
+  codConfirmed     Boolean? // null = not asked yet
+  altPhone         String? // a second number the customer gave for delivery
+  addressLat       Float? // map pin dropped by the customer
+  addressLng       Float?
+  digipin          String? // India Post DIGIPIN for the pin, printed on the label and sent to the courier
+  language         String? // customer's language for messages: en (default) or hi
+  weightGrams      Int
+  lengthCm         Int
+  breadthCm        Int
+  heightCm         Int
+  items            Json // [{ name, sku, qty, price }]
+  /// GST invoice number, given once when first printed (prefix/financial year/running number).
+  invoiceNumber    String?
+  invoiceAt        DateTime?
+  rtoRisk          Int? // 0-100, rule-based first
   // Payment guard: null = not checked (booked before the guard), VERIFIED,
   // PENDING (no money seen yet), MISMATCH (paid to an account that is not ours),
   // REFUNDED (money went back to the customer), NOT_NEEDED (COD with no advance).
   paymentStatus    String?
   paymentNote      String?
   paymentCheckedAt DateTime?
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
 
   shipments Shipment[]
   messages  Message[]
   redFlags  RedFlag[]
+  /// GST e-way bill number (12 digits), required for parcels worth ₹50,000 or more.
+  ewayBill  String?
 
   // Duplicate-booking lock: one order number per brand.
   @@unique([brandId, orderNumber])
+  @@unique([brandId, invoiceNumber])
   @@index([brandId, status])
   @@index([customerPhone])
-  /// GST e-way bill number (12 digits), required for parcels worth ₹50,000 or more.
-  ewayBill          String?
 }
 
 enum ShipmentStatus {
@@ -287,23 +297,23 @@ model Shipment {
   events   TrackingEvent[]
   tasks    Task[]
   redFlags RedFlag[]
+  calls    CallLog[]
 
   @@unique([courierCode, awb])
   @@index([brandId, status])
   @@index([orderId])
   @@index([pickupId])
-  calls            CallLog[]
 }
 
 model TrackingEvent {
-  id          String         @id @default(cuid())
+  id          String           @id @default(cuid())
   shipmentId  String
-  shipment    Shipment       @relation(fields: [shipmentId], references: [id])
+  shipment    Shipment         @relation(fields: [shipmentId], references: [id])
   status      ShipmentStatus
   location    String?
   remark      String?
   occurredAt  DateTime // the courier's time for the scan (read as India time when it has no zone)
-  receivedAt  DateTime       @default(now()) // our time
+  receivedAt  DateTime         @default(now()) // our time
   /// Where the scan came from: WEBHOOK, API_PULL, MANUAL, SYSTEM (our own booking entries).
   source      String?
   /// The courier's own status code (e.g. Delhivery EOD-74), kept for reasons and disputes.
@@ -312,9 +322,9 @@ model TrackingEvent {
   rawId       String?
   raw         CarrierEventRaw? @relation(fields: [rawId], references: [id])
   /// Hash of courier, AWB, status, minute and place: the same scan is saved once, however often it arrives.
-  fingerprint String?        @unique
+  fingerprint String?          @unique
   /// Arrived after a newer scan: kept in the history, but it does not move the status.
-  late        Boolean        @default(false)
+  late        Boolean          @default(false)
   lagMs       Int?
 
   @@index([shipmentId, occurredAt])
@@ -489,48 +499,48 @@ model BookedElsewhere {
 }
 
 model RedFlag {
-  id         String       @id @default(cuid())
-  brandId    String
-  brand      Brand        @relation(fields: [brandId], references: [id])
-  shipmentId String?
-  shipment   Shipment?    @relation(fields: [shipmentId], references: [id])
-  pickupId   String?
-  pickup     Pickup?      @relation(fields: [pickupId], references: [id])
-  orderId    String? // for problems about an order before it has a shipment
-  order      Order?       @relation(fields: [orderId], references: [id])
-  courierCode String? // the courier an account-level issue is about
+  id               String          @id @default(cuid())
+  brandId          String
+  brand            Brand           @relation(fields: [brandId], references: [id])
+  shipmentId       String?
+  shipment         Shipment?       @relation(fields: [shipmentId], references: [id])
+  pickupId         String?
+  pickup           Pickup?         @relation(fields: [pickupId], references: [id])
+  orderId          String? // for problems about an order before it has a shipment
+  order            Order?          @relation(fields: [orderId], references: [id])
+  courierCode      String? // the courier an account-level issue is about
   /// The last day to file this claim with the courier (lost, damaged, short, overcharged): after it, the money is gone.
-  claimBy     DateTime?
+  claimBy          DateTime?
   /// Money this case is about (a promised credit note, an overcharge), matched against courier invoices.
-  amount      Decimal?     @db.Decimal(12, 2)
-  type       String // PICKUP_UNCONFIRMED, PICKUP_MISSED, NO_SCAN_48H, NDR, RTO, WEIGHT_DISPUTE, or a raised type
-  severity   FlagSeverity
-  title      String
-  message    String
-  ownerId    String?
-  owner      User?        @relation("FlagOwner", fields: [ownerId], references: [id])
-  dueAt      DateTime?
-  action     String? // the one-tap fix shown in "Needs you"
-  note       String? // what was done, e.g. 'RCA sent to Ekart'
-  escalationLevel Int       @default(0) // 0 owner, 1 manager, 2 courier account manager, 3 founder
-  escalatedAt     DateTime?
+  amount           Decimal?        @db.Decimal(12, 2)
+  type             String // PICKUP_UNCONFIRMED, PICKUP_MISSED, NO_SCAN_48H, NDR, RTO, WEIGHT_DISPUTE, or a raised type
+  severity         FlagSeverity
+  title            String
+  message          String
+  ownerId          String?
+  owner            User?           @relation("FlagOwner", fields: [ownerId], references: [id])
+  dueAt            DateTime?
+  action           String? // the one-tap fix shown in "Needs you"
+  note             String? // what was done, e.g. 'RCA sent to Ekart'
+  escalationLevel  Int             @default(0) // 0 owner, 1 manager, 2 courier account manager, 3 founder
+  escalatedAt      DateTime?
   // Issue room: whose turn it is, reminders, promises, outcome.
-  waitingOn       String? // OURS, COURIER, VENDOR, CUSTOMER
-  waitingSince    DateTime?
-  reminderCount   Int       @default(0) // reminders sent with no reply since the turn passed to them
-  lastReminderAt  DateTime?
-  promiseAt       DateTime? // a time the other side committed to
-  promiseText     String?
-  promisesBroken  Int       @default(0)
+  waitingOn        String? // OURS, COURIER, VENDOR, CUSTOMER
+  waitingSince     DateTime?
+  reminderCount    Int             @default(0) // reminders sent with no reply since the turn passed to them
+  lastReminderAt   DateTime?
+  promiseAt        DateTime? // a time the other side committed to
+  promiseText      String?
+  promisesBroken   Int             @default(0)
   courierContactId String?
-  courierContact  CourierContact? @relation(fields: [courierContactId], references: [id])
-  outcome         String? // what actually solved it: Picked up, Delivered, Credited...
-  faultParty      String? // COURIER, VENDOR, CUSTOMER, OURS, NONE
-  raisedById      String? // a person, when raised by hand
-  events          IssueEvent[]
-  actedAt    DateTime?
-  resolvedAt DateTime?
-  createdAt  DateTime     @default(now())
+  courierContact   CourierContact? @relation(fields: [courierContactId], references: [id])
+  outcome          String? // what actually solved it: Picked up, Delivered, Credited...
+  faultParty       String? // COURIER, VENDOR, CUSTOMER, OURS, NONE
+  raisedById       String? // a person, when raised by hand
+  events           IssueEvent[]
+  actedAt          DateTime?
+  resolvedAt       DateTime?
+  createdAt        DateTime        @default(now())
 
   @@index([type, shipmentId, pickupId])
   @@index([brandId, resolvedAt])
@@ -653,7 +663,9 @@ model IssueEvent {
   @@index([flagId, createdAt])
 }
 
-/** Proof photos taken in the partner app (warehouse shutter, parcel, POD), with when and where. */
+/**
+ * Proof photos taken in the partner app (warehouse shutter, parcel, POD), with when and where.
+ */
 model IssuePhoto {
   id           String   @id @default(cuid())
   brandId      String
@@ -671,7 +683,7 @@ model IssuePhoto {
 
 /// Named people at each courier, so every issue reaches a person, not a group.
 model CourierContact {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   brandId     String
   courierCode String
   name        String
@@ -679,14 +691,16 @@ model CourierContact {
   phone       String
   email       String?
   region      String?
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
   flags       RedFlag[]
 
   @@index([brandId, courierCode])
 }
 
-/** The ops agent's conversation with our team: what was asked, what it did. */
+/**
+ * The ops agent's conversation with our team: what was asked, what it did.
+ */
 model AgentMessage {
   id        String   @id @default(cuid())
   brandId   String
@@ -699,7 +713,9 @@ model AgentMessage {
   @@index([brandId, createdAt])
 }
 
-/** Work the agent will do only after a person says yes (switching a courier, money). */
+/**
+ * Work the agent will do only after a person says yes (switching a courier, money).
+ */
 model AgentApproval {
   id          String    @id @default(cuid())
   brandId     String
@@ -750,7 +766,7 @@ model Payment {
  * (a chat export pasted again) is recognised and skipped.
  */
 model ChatMessage {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   brandId     String
   source      String // WHATSAPP_EXPORT, PASTE, WEBHOOK
   courierCode String? // the courier's group it came from
@@ -768,12 +784,12 @@ model ChatMessage {
   hash        String
   // Resolve Hub room: agents post here too. toGroup = it goes out to the WhatsApp group.
   agent       String? // TRIAGE, CHASER, PROOF, PAYMENT, CLOCK
-  toGroup     Boolean  @default(false)
+  toGroup     Boolean   @default(false)
   outbox      String? // PENDING (waiting for the bridge), SENT, PANEL (no bridge: shown in the app only)
   reason      String? // why the agent did what it did, shown beside the message
   confidence  String? // HIGH, MEDIUM, NOT_SURE
   photoId     String?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
   @@unique([brandId, hash])
   @@index([brandId, sentAt])
@@ -781,7 +797,9 @@ model ChatMessage {
   @@index([brandId, outbox])
 }
 
-/** A photo sent in a courier group (a "warehouse closed" shutter, a parcel), with the time the camera took it. */
+/**
+ * A photo sent in a courier group (a "warehouse closed" shutter, a parcel), with the time the camera took it.
+ */
 model ChatPhoto {
   id        String    @id @default(cuid())
   brandId   String

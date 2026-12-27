@@ -365,7 +365,18 @@ export const cancelOrder = (id: string, scope: "shipment" | "order", reason: str
   request<OrderDetail>(`/api/orders/${id}/cancel`, { method: "POST", body: JSON.stringify({ scope, reason }) });
 
 /** One PDF with every selected label, one per page. */
-export const labelsUrl = (shipmentIds: string[]) => `${API_URL}/api/labels.pdf?ids=${shipmentIds.join(",")}`;
+/** One PDF for many parcels: 4x6 thermal (default) or an A4 sheet of 4, optionally with each GST invoice. */
+export const labelsUrl = (shipmentIds: string[], opts: { a4?: boolean; invoice?: boolean } = {}) =>
+  `${API_URL}/api/labels.pdf?ids=${shipmentIds.join(",")}${opts.a4 ? "&format=a4" : ""}${opts.invoice ? "&invoice=1" : ""}`;
+export const invoiceUrl = (shipmentId: string) => `${API_URL}/api/shipments/${shipmentId}/invoice.pdf`;
+
+export type BulkAction = "REATTEMPT" | "RTO" | "CANCEL";
+/** One action on many parcels; each is reported on its own, so one failure never stops the rest. */
+export const bulkAction = (action: BulkAction, ids: string[], reason: string, on?: string) =>
+  request<{ done: number; failed: number; results: { id: string; ok: boolean; result: string }[] }>("/api/shipments/bulk-action", {
+    method: "POST",
+    body: JSON.stringify({ action, ids, reason, ...(on ? { on } : {}) }),
+  });
 
 // ---------- Needs you ----------
 

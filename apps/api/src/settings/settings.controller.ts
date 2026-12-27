@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Req } f
 import type { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
-import { MemberPatchSchema, NewBrandSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
+import { BrandTaxSchema, MemberPatchSchema, NewBrandSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
 
 type Req = { user?: SessionUser };
 
@@ -40,6 +40,18 @@ export class SettingsController {
   @Patch('team/:id')
   updateMember(@Param('id') id: string, @Body() body: unknown, @Req() req: Req) {
     return this.settings.updateMember(req.user!.id, id, parse(MemberPatchSchema, body));
+  }
+
+  /** Name, GSTIN and GST rate printed on this brand's tax invoices. */
+  @Get('brand/tax')
+  brandTax() {
+    return this.settings.brandTax();
+  }
+
+  @Roles('ADMIN')
+  @Patch('brand/tax')
+  updateBrandTax(@Body() body: unknown, @Req() req: Req) {
+    return this.settings.updateBrandTax(req.user!.id, parse(BrandTaxSchema, body));
   }
 
   @Get('warehouses')

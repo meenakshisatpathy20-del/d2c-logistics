@@ -36,6 +36,19 @@ export const WarehouseSchema = z.object({
   closesAt: z.number().int().min(8).max(23).optional(),
   saturdayClosesAt: z.number().int().min(8).max(23).nullable().optional(),
 });
+/** The brand's own tax details, printed on its GST invoices. */
+export const BrandTaxSchema = z.object({
+  legalName: z.string().trim().min(2).max(120).optional(),
+  gstin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, 'GSTIN is 15 characters, like 27ABCDE1234F1Z5')
+    .optional(),
+  gstRate: z.number().refine((v) => [0, 3, 5, 12, 18, 28].includes(v), 'GST rate is 0, 3, 5, 12, 18 or 28').optional(),
+  invoicePrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,10}$/, 'Prefix: 2 to 10 letters or numbers').optional(),
+});
+
 export const NewBrandSchema = z.object({
   name: z.string().trim().min(2).max(80),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9-]{2,40}$/, 'Short name: 2–40 small letters, digits or dashes'),
@@ -99,6 +112,19 @@ export class SettingsService {
   }
 
   /** Every brand on the platform with its volume this month. */
+  async brandTax() {
+    const brandId = await this.brands.currentBrandId();
+    return this.prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, legalName: true, gstin: true, gstRate: true, invoicePrefix: true, invoiceSeq: true } });
+  }
+
+  async updateBrandTax(actorId: string, input: z.infer<typeof BrandTaxSchema>) {
+    const brandId = await this.brands.currentBrandId();
+    const before = await this.brandTax();
+    const after = await this.prisma.brand.update({ where: { id: brandId }, data: input, select: { name: true, legalName: true, gstin: true, gstRate: true, invoicePrefix: true, invoiceSeq: true } });
+    await this.prisma.auditLog.create({ data: { brandId, actorId, action: 'BRAND_TAX_UPDATED', entityType: 'Brand', entityId: brandId, before: { ...before, gstRate: Number(before.gstRate) }, after: { ...after, gstRate: Number(after.gstRate) } } });
+    return after;
+  }
+
   async brandList(actor: { brandId: string; role: string }) {
     await this.platformAdmin(actor);
     const since = new Date(Date.now() - 30 * 24 * 3600_000);

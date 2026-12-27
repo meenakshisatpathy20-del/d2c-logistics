@@ -1,13 +1,13 @@
 "use client";
 
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, Columns3, Download, Flag, Loader2, Printer, Rows3, Search, Send, X } from "lucide-react";
+import { Ban, ChevronLeft, ChevronRight, Columns3, Download, Flag, Loader2, Printer, RotateCcw, Rows3, Search, Send, Undo2, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { JourneyBoard } from "@/app/(app)/shipments/journey-board";
 import { Badge, Card, DemoBadge, type Tone } from "@/components/ui/primitives";
-import { getOrderFilters, getOrders, labelsUrl, ORDER_TABS, type OrderRow, type OrderTab } from "@/lib/api";
+import { type BulkAction, bulkAction, getOrderFilters, getOrders, labelsUrl, ORDER_TABS, type OrderRow, type OrderTab } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { previewShipments, type ShipPreviewRow, shipOrders } from "@/lib/ship-orders";
 import { useShell } from "@/components/shell/app-shell";
@@ -95,6 +95,37 @@ export function OrdersView({
   const visibleSelected = rows.filter((r) => selected.has(r.id));
   const printable = visibleSelected.filter((r) => r.shipmentId).map((r) => r.shipmentId!);
   const shippable = visibleSelected.filter((r) => r.status === "UNBOOKED");
+  // Bulk actions, as on the aggregators' NDR and order lists: each only on the parcels it fits.
+  const forAction: Record<BulkAction, string[]> = {
+    REATTEMPT: visibleSelected.filter((r) => r.shipmentId && r.status === "NDR").map((r) => r.shipmentId!),
+    RTO: visibleSelected.filter((r) => r.shipmentId && ["PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "NDR"].includes(r.status)).map((r) => r.shipmentId!),
+    CANCEL: visibleSelected.filter((r) => r.shipmentId && ["BOOKED", "PICKUP_SCHEDULED"].includes(r.status)).map((r) => r.shipmentId!),
+  };
+  const [acting, setActing] = useState<BulkAction | null>(null);
+
+  async function runBulk(action: BulkAction) {
+    const ids = forAction[action];
+    const what = action === "REATTEMPT" ? `Ask the courier to deliver ${ids.length} parcel(s) again` : action === "RTO" ? `Ask the courier to return ${ids.length} parcel(s) to us` : `Cancel ${ids.length} parcel(s) not yet picked up`;
+    // Every bulk change needs a reason: it goes to the courier and the history.
+    const reason = window.prompt(`${what}. Reason:`);
+    if (!reason || reason.trim().length < 3) return;
+    setActing(action);
+    setNotice(null);
+    try {
+      const r = await bulkAction(action, ids, reason.trim());
+      const failed = r.results.filter((x) => !x.ok);
+      setNotice({
+        tone: failed.length ? "red" : "green",
+        text: `${r.done} done${failed.length ? `, ${failed.length} not done: ${failed.map((f) => f.result).join("; ")}` : ""}.`,
+      });
+      setSelected(new Set());
+      refresh();
+    } catch (e) {
+      setNotice({ tone: "red", text: (e as Error).message });
+    } finally {
+      setActing(null);
+    }
+  }
 
   const { canShip } = useShell();
   const [preview, setPreview] = useState<ShipPreviewRow[] | null>(null);
@@ -249,6 +280,34 @@ export function OrdersView({
                 >
                   {shipping && !preview ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Ship {shippable.length} with best courier
                 </button>
+              ) : null}
+              {canShip
+                ? ([
+                    ["REATTEMPT", "Deliver again", RotateCcw],
+                    ["RTO", "Return", Undo2],
+                    ["CANCEL", "Cancel", Ban],
+                  ] as const).map(([k, label, Icon]) =>
+                    forAction[k].length ? (
+                      <button
+                        key={k}
+                        onClick={() => runBulk(k)}
+                        disabled={!!acting}
+                        className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-ink-2 hover:bg-page disabled:opacity-60"
+                      >
+                        {acting === k ? <Loader2 size={14} className="animate-spin" /> : <Icon size={14} />} {label} {forAction[k].length}
+                      </button>
+                    ) : null,
+                  )
+                : null}
+              {printable.length ? (
+                <>
+                  <a href={labelsUrl(printable, { a4: true })} target="_blank" rel="noreferrer" title="4 labels on each A4 sheet, for an ordinary printer" className="flex h-9 items-center rounded-lg border border-line bg-white px-2.5 text-[13px] font-medium text-ink-2 hover:bg-page">
+                    A4
+                  </a>
+                  <a href={labelsUrl(printable, { invoice: true })} target="_blank" rel="noreferrer" title="Each label followed by its GST tax invoice" className="flex h-9 items-center rounded-lg border border-line bg-white px-2.5 text-[13px] font-medium text-ink-2 hover:bg-page">
+                    + Invoice
+                  </a>
+                </>
               ) : null}
               <a
                 href={printable.length ? labelsUrl(printable) : undefined}

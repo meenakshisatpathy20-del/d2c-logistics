@@ -8,6 +8,7 @@ import { PrismaService } from './../src/prisma/prisma.service.js';
 import { signedIn } from './sign-in.js';
 
 process.env.JOBS_ENABLED = 'false';
+process.env.COURIER_WEBHOOK_TOKEN_BLITZ = 'blitz-token-dec27-1234';
 const run = `Q${Date.now().toString(36).toUpperCase()}`;
 
 describe('27 Dec: short handovers, misconduct to the manager, booking-team tools, customer exchange (e2e)', () => {
@@ -69,5 +70,67 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     expect(to).toMatchObject({ courierCode: 'BLITZ', role: 'REGIONAL_MANAGER' });
     await prisma.redFlag.update({ where: { id: f.id }, data: { resolvedAt: new Date(), outcome: 'Executive warned or changed' } });
     await prisma.courierContact.updateMany({ where: { name: { endsWith: run } }, data: { active: false } });
+  });
+
+  const pdf = (url: string) => founder.get(url).buffer(true).parse((res, cb) => { const c: Buffer[] = []; res.on('data', (d: Buffer) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c))); });
+
+  it('GST invoice: tax details from settings, one number per order that never changes, printed with the labels', async () => {
+    await founder.patch('/api/settings/brand/tax').send({ gstin: 'BAD' }).expect(400);
+    await founder.patch('/api/settings/brand/tax').send({ gstRate: 7 }).expect(400);
+    const tax = await founder.patch('/api/settings/brand/tax').send({ legalName: 'D2C Ecommerce Pvt Ltd', gstin: '27abcde1234f1z5', gstRate: 5 }).expect(200);
+    expect(tax.body).toMatchObject({ gstin: '27ABCDE1234F1Z5', legalName: 'D2C Ecommerce Pvt Ltd' });
+
+    const s = await book('I1', { items: [{ name: 'Cotton kurta', qty: 2, price: 449.5 }] });
+    const r = await pdf(`/api/shipments/${s.id}/invoice.pdf`).expect(200).expect('content-type', /pdf/);
+    expect((r.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    const first = (await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } })).invoiceNumber;
+    expect(first).toMatch(/^INV\/20\d\d-\d\d\/\d{5}$/);
+    await pdf(`/api/shipments/${s.id}/invoice.pdf`).expect(200);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } })).invoiceNumber).toBe(first);
+
+    // Another order gets the next number; both print on one A4 sheet, invoices included.
+    const t = await book('I2');
+    const sheet = await pdf(`/api/labels.pdf?ids=${s.id},${t.id}&format=a4&invoice=1`).expect(200);
+    expect((sheet.body as Buffer).length).toBeGreaterThan(2000);
+    const second = (await prisma.order.findUniqueOrThrow({ where: { id: t.orderId } })).invoiceNumber!;
+    expect(Number(second.slice(-5))).toBeGreaterThan(Number(first!.slice(-5)));
+    // A label-only print gives no new number.
+    const u = await book('I3');
+    await pdf(`/api/labels.pdf?ids=${u.id}`).expect(200);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: u.orderId } })).invoiceNumber).toBeNull();
+  });
+
+  const scan = (awb: string, list: Array<[string, number]>) =>
+    request(app.getHttpServer()).post('/api/couriers/BLITZ/webhook').set('x-courier-token', 'blitz-token-dec27-1234')
+      .send({ scans: list.map(([status, h]) => ({ awb, status, location: 'Mumbai hub', at: new Date(Date.now() - h * 3_600_000).toISOString() })) }).expect(200);
+
+  it('bulk actions: reattempt failed deliveries, return parcels, cancel unpicked ones, each reported on its own', async () => {
+    const f1 = await book('B1', { paymentMode: 'COD' });
+    const f2 = await book('B2');
+    const moving = await book('B3');
+    const fresh = await book('B4');
+    for (const s of [f1, f2]) await scan(s.awb, [['Picked Up', 30], ['Out for Delivery', 6], ['Undelivered - Customer not available', 5]]);
+    await scan(moving.awb, [['Picked Up', 30], ['In Transit', 10]]);
+
+    await founder.post('/api/shipments/bulk-action').send({ action: 'REATTEMPT', ids: [], reason: 'x' }).expect(400);
+    const tomorrow = new Date(Date.now() + 24 * 3_600_000);
+    const re = await founder.post('/api/shipments/bulk-action').send({ action: 'REATTEMPT', ids: [f1.id, f2.id, moving.id], reason: 'Customer confirmed on call', on: tomorrow.toISOString() }).expect(201);
+    expect(re.body).toMatchObject({ done: 2, failed: 1 });
+    expect(re.body.results.find((r: { id: string }) => r.id === moving.id).result).toMatch(/no failed delivery/);
+    const flag = await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: f1.id, type: 'REATTEMPT_REQUESTED', resolvedAt: null } });
+    expect(flag.waitingOn).toBe('COURIER');
+    expect(flag.message).toMatch(/collect Rs\. 899/);
+    // Asked again: no second case.
+    const again = await founder.post('/api/shipments/bulk-action').send({ action: 'REATTEMPT', ids: [f1.id], reason: 'Customer confirmed on call' }).expect(201);
+    expect(again.body.results[0].result).toBe('Already asked');
+
+    const back = await founder.post('/api/shipments/bulk-action').send({ action: 'RTO', ids: [moving.id, fresh.id], reason: 'Customer cancelled' }).expect(201);
+    expect(back.body).toMatchObject({ done: 1, failed: 1 });
+    expect(await prisma.redFlag.count({ where: { shipmentId: moving.id, type: 'RTO_REQUESTED' } })).toBe(1);
+
+    const cancel = await founder.post('/api/shipments/bulk-action').send({ action: 'CANCEL', ids: [fresh.id, moving.id], reason: 'Out of stock' }).expect(201);
+    expect(cancel.body.results.find((r: { id: string }) => r.id === fresh.id)).toMatchObject({ ok: true, result: 'Cancelled' });
+    expect(cancel.body.results.find((r: { id: string }) => r.id === moving.id).ok).toBe(false);
+    expect((await prisma.shipment.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe('CANCELLED');
   });
 });

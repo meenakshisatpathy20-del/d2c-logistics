@@ -11,6 +11,7 @@ import { WeightService } from './weight.service.js';
 import { RtoCheckSchema, RtoService } from './rto.service.js';
 import { ConsigneeService } from './consignee.service.js';
 import { z } from 'zod';
+import { PrismaService } from '../prisma/prisma.service.js';
 
 const RtoRequestSchema = z.object({ reason: z.string().trim().min(3, 'Say why it should come back').max(200) });
 
@@ -20,17 +21,58 @@ function parse<T>(schema: { safeParse: (v: unknown) => { success: true; data: T 
   return r.data;
 }
 
+const BulkActionSchema = z.object({
+  action: z.enum(['REATTEMPT', 'RTO', 'CANCEL']),
+  ids: z.array(z.string().min(5)).min(1, 'Pick at least one parcel').max(500),
+  reason: z.string().trim().min(3, 'Give a reason').max(200),
+  on: z.coerce.date().optional(),
+});
+
 @Controller()
 export class ShipmentsController {
   constructor(
     private readonly shipments: ShipmentsService,
     private readonly documents: DocumentsService,
     private readonly orders: OrdersService,
+    private readonly prisma: PrismaService,
     private readonly flags: FlagsService,
     private readonly weight: WeightService,
     private readonly rto: RtoService,
     private readonly consignee: ConsigneeService,
   ) {}
+
+  /**
+   * One action on many parcels at once, as on the aggregators' NDR and order lists:
+   * reattempt failed deliveries, return them, or cancel parcels not yet picked up.
+   * Each parcel is done on its own, so one that cannot be done does not stop the rest;
+   * the answer lists what happened to each.
+   */
+  @Roles(...SHIPPERS)
+  @Post('shipments/bulk-action')
+  async bulkAction(@Body() body: unknown, @Req() req: { user?: SessionUser }) {
+    const a = parse(BulkActionSchema, body);
+    const by = { id: req.user?.id, name: req.user?.name ?? 'Our team' };
+    const results: Array<{ id: string; ok: boolean; result: string }> = [];
+    for (const id of [...new Set(a.ids)]) {
+      try {
+        if (a.action === 'REATTEMPT') {
+          const r = await this.consignee.requestReattempt(id, a.reason, by, a.on ?? null);
+          results.push({ id, ok: true, result: r.already ? 'Already asked' : r.byApi ? 'Asked by API' : 'Asked in the case' });
+        } else if (a.action === 'RTO') {
+          const r = await this.consignee.requestRto(id, a.reason, by);
+          results.push({ id, ok: true, result: r.already ? 'Already asked' : r.byApi ? 'Return asked by API' : 'Return asked in the case' });
+        } else {
+          const s = await this.prisma.shipment.findFirst({ where: { id, brandId: await this.consignee.brandId() }, select: { orderId: true } });
+          if (!s) throw new BadRequestException('Parcel not found');
+          await this.orders.cancel(s.orderId, 'shipment', a.reason, by.id);
+          results.push({ id, ok: true, result: 'Cancelled' });
+        }
+      } catch (e) {
+        results.push({ id, ok: false, result: (e as Error).message });
+      }
+    }
+    return { done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
+  }
 
   /** We want this parcel back: the courier is asked to return it, and a later "delivered" becomes a claim. */
   @Roles(...SHIPPERS)
@@ -112,13 +154,24 @@ export class ShipmentsController {
     return this.orders.cancel(id, scope, reason, req.user?.id);
   }
 
-  /** One PDF with a label per page: /api/labels.pdf?ids=a,b,c */
+  /**
+   * One PDF for many parcels: /api/labels.pdf?ids=a,b,c
+   * &format=a4 for 4 labels on an A4 sheet; &invoice=1 to add each parcel's GST invoice.
+   */
   @Get('labels.pdf')
   @Header('Content-Type', 'application/pdf')
-  async labels(@Query('ids') ids?: string) {
+  async labels(@Query('ids') ids?: string, @Query('format') format?: string, @Query('invoice') invoice?: string) {
     const list = (ids ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 500);
     if (!list.length) throw new BadRequestException('Pick at least one shipment');
-    return new StreamableFile(await this.documents.labels(list), { disposition: `inline; filename="labels-${list.length}.pdf"` });
+    const opts = { a4: format === 'a4', invoice: invoice === '1' || invoice === 'true' };
+    return new StreamableFile(await this.documents.labels(list, opts), { disposition: `inline; filename="labels-${list.length}.pdf"` });
+  }
+
+  /** The GST tax invoice for one parcel. */
+  @Get('shipments/:id/invoice.pdf')
+  @Header('Content-Type', 'application/pdf')
+  async invoice(@Param('id') id: string) {
+    return new StreamableFile(await this.documents.invoice(id), { disposition: `inline; filename="invoice-${id}.pdf"` });
   }
 
   // ---------- Needs you ----------
