@@ -12,6 +12,7 @@ import { SetupChecklist } from "@/app/(app)/setup/setup-wizard";
 import { ParcelJourney } from "@/components/home/parcel-journey";
 import { getAgentsToday, getRoom, getRooms, getSetup, playDemoChat, type RoomMessage } from "@/lib/api";
 import { useLive } from "@/lib/use-live";
+import { useViewMode } from "@/lib/view-mode";
 
 const TEAM = {
   TRIAGE: { name: "Triage", job: "Reads every courier message and photo, finds the AWBs, files the ask, promise or excuse.", face: "bg-brand-orange text-white", soft: "bg-brand-orange-soft", bar: "bg-brand-orange" },
@@ -55,10 +56,36 @@ function CountUp({ to }: { to: number }) {
 }
 
 export function MissionControl() {
+  const { data: setup } = useLive(getSetup, 60_000);
+  const [mode, setMode] = useViewMode();
+
+  return (
+    <div className="space-y-6">
+      {/* A new company: the setup checklist stays until all 5 steps are done. */}
+      {setup ? <SetupChecklist s={setup} /> : null}
+      {/* First: only what needs a person today, grouped by cause, costliest first. */}
+      <NeedsYou />
+      {/* Simple view stops here: a new user sees only what to do. */}
+      {mode === "simple" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-dashed border-line bg-white/70 px-6 py-4">
+          <p className="text-[13.5px] text-ink-2">
+            Simple view shows only what needs you. The AI team, the founder&apos;s briefing, courier scores and live numbers are in the full view.
+          </p>
+          <button type="button" onClick={() => setMode("full")} className="flex h-10 items-center gap-2 rounded-full bg-navy px-4 text-[13px] font-semibold text-white">
+            Show everything <ArrowRight size={15} />
+          </button>
+        </div>
+      ) : (
+        <FullHome />
+      )}
+    </div>
+  );
+}
+
+function FullHome() {
   const router = useRouter();
   const { data: stats } = useLive(getAgentsToday, 15_000);
   const { data: feed, refresh } = useLive(loadFeed, 8_000);
-  const { data: setup } = useLive(getSetup, 60_000);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -86,11 +113,7 @@ export function MissionControl() {
   ];
 
   return (
-    <div className="space-y-6">
-      {/* A new company: the setup checklist stays until all 5 steps are done. */}
-      {setup ? <SetupChecklist s={setup} /> : null}
-      {/* First: only what needs a person today, grouped by cause, costliest first. */}
-      <NeedsYou />
+    <>
       {/* Then the founder's briefing, with the money at stake. */}
       <JarvisCard />
 
@@ -294,6 +317,6 @@ export function MissionControl() {
           ))}
         </div>
       </section>
-    </div>
+    </>
   );
 }

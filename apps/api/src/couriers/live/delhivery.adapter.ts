@@ -17,6 +17,14 @@ export interface DelhiveryScan {
   Instructions?: string;
 }
 
+/** One parcel in Delhivery's tracking answer. */
+export interface DelhiveryShipment {
+  AWB?: string | number;
+  Scans?: { ScanDetail: DelhiveryScan }[];
+  ExpectedDeliveryDate?: string;
+  PromisedDeliveryDate?: string;
+}
+
 const FAILED_ATTEMPT = /consignee|refused|unavailable|not available|door locked|address|cod (amount )?not ready|reschedul|out of delivery area|no such/i;
 
 /** Delhivery's scan words to ours. null = nothing to record (cancelled, data-only scans). */
@@ -150,8 +158,17 @@ export class DelhiveryAdapter implements CourierAdapter {
   }
 
   async track(awb: string): Promise<TrackingScan[]> {
-    const r = await this.call<{ ShipmentData?: { Shipment?: { Scans?: { ScanDetail: DelhiveryScan }[] } }[] }>(`/api/v1/packages/json/?waybill=${encodeURIComponent(awb)}`);
-    return DelhiveryAdapter.scans(r.ShipmentData?.[0]?.Shipment?.Scans ?? []);
+    const r = await this.call<{ ShipmentData?: { Shipment?: DelhiveryShipment }[] }>(`/api/v1/packages/json/?waybill=${encodeURIComponent(awb)}`);
+    return DelhiveryAdapter.withDate(r.ShipmentData?.[0]?.Shipment);
+  }
+
+  /** The scans, with Delhivery's current expected date on the newest one (it moves when the parcel is late). */
+  static withDate(sh: DelhiveryShipment | undefined): TrackingScan[] {
+    const out = DelhiveryAdapter.scans(sh?.Scans ?? []);
+    const raw = sh?.ExpectedDeliveryDate || sh?.PromisedDeliveryDate;
+    const edd = raw ? courierTime(raw) : null;
+    if (edd && !Number.isNaN(edd.getTime()) && out.length) out[out.length - 1] = { ...out[out.length - 1], expectedDelivery: edd };
+    return out;
   }
 
   /** Up to 50 AWBs in one call (Delhivery takes a comma-separated list), so a busy day is a few calls, not hundreds. */
@@ -160,10 +177,10 @@ export class DelhiveryAdapter implements CourierAdapter {
     const out = new Map<string, TrackingScan[]>();
     for (let i = 0; i < awbs.length; i += this.trackBatch) {
       const part = awbs.slice(i, i + this.trackBatch);
-      const r = await this.call<{ ShipmentData?: { Shipment?: { AWB?: string | number; Scans?: { ScanDetail: DelhiveryScan }[] } }[] }>(`/api/v1/packages/json/?waybill=${part.map(encodeURIComponent).join(',')}`);
+      const r = await this.call<{ ShipmentData?: { Shipment?: DelhiveryShipment }[] }>(`/api/v1/packages/json/?waybill=${part.map(encodeURIComponent).join(',')}`);
       for (const sd of r.ShipmentData ?? []) {
         const awb = String(sd.Shipment?.AWB ?? '');
-        if (awb) out.set(awb, DelhiveryAdapter.scans(sd.Shipment?.Scans ?? []));
+        if (awb) out.set(awb, DelhiveryAdapter.withDate(sd.Shipment));
       }
     }
     return out;

@@ -401,6 +401,39 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     expect((await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'SCAN_TIME_ODD' } })).waitingOn).toBe('COURIER');
   });
 
+  it('the courier moves the delivery date: saved, the customer told once per new day, never during a contradiction', async () => {
+    const s = await book('ND1', { customerPhone: `98127${String(Date.now()).slice(-5)}` });
+    const hook = (scans: Array<Record<string, unknown>>) =>
+      request(app.getHttpServer()).post('/api/couriers/BLITZ/webhook').set('x-courier-token', 'blitz-token-dec27-1234').send({ scans }).expect(200);
+    const was = (await prisma.shipment.findUniqueOrThrow({ where: { id: s.id } })).expectedDelivery!;
+    const later = new Date(was.getTime() + 2 * 86_400_000);
+    const iso = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    await hook([{ awb: s.awb, status: 'Picked Up', location: 'Mumbai hub', at: iso(20) }]);
+    await hook([{ awb: s.awb, status: 'In Transit', location: 'Mumbai hub', at: iso(10), edd: later.toISOString() }]);
+    expect((await prisma.shipment.findUniqueOrThrow({ where: { id: s.id } })).expectedDelivery?.toISOString()).toBe(later.toISOString());
+    const sent = await prisma.notification.findMany({ where: { kind: 'CUSTOMER_NEW_DATE', body: { contains: s.order.orderNumber } } });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toMatch(/will now arrive by .*\(earlier .*\)/);
+    // The same date again (another scan, a pull): nothing more.
+    await hook([{ awb: s.awb, status: 'In Transit', location: 'Mumbai hub', at: iso(8), edd: new Date(later.getTime() + 3_600_000).toISOString() }]);
+    expect(await prisma.notification.count({ where: { kind: 'CUSTOMER_NEW_DATE', body: { contains: s.order.orderNumber } } })).toBe(1);
+  });
+
+  it('a parcel that jumps between far-apart cities in minutes: applied with medium confidence, a case on the courier', async () => {
+    const s = await book('JMP1');
+    const iso = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    await request(app.getHttpServer()).post('/api/couriers/BLITZ/webhook').set('x-courier-token', 'blitz-token-dec27-1234')
+      .send({ scans: [
+        { awb: s.awb, status: 'Picked Up', location: 'Delhi hub', at: iso(20) },
+        { awb: s.awb, status: 'In Transit', location: 'Gurgaon_Bilaspur_HB (Haryana)', at: iso(10) },
+        { awb: s.awb, status: 'In Transit', location: 'Kolkata_Hub (West Bengal)', at: iso(9.5) },
+      ] }).expect(200);
+    const f = await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'SCAN_PLACE_ODD' } });
+    expect(f.waitingOn).toBe('COURIER');
+    expect(f.message).toMatch(/km in 30 minutes/);
+    expect(await prisma.redFlag.count({ where: { shipmentId: s.id, type: 'SCAN_TIME_ODD' } })).toBe(0);
+  });
+
   it('exception-first home: open cases grouped by cause and courier, costliest first, the rest summed up', async () => {
     const r = (await founder.get('/api/today/attention').expect(200)).body;
     expect(r.items.length).toBeGreaterThan(0);

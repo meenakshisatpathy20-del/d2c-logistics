@@ -11,6 +11,7 @@ import { type BulkAction, bulkAction, getOrderFilters, getOrders, labelsUrl, ORD
 import { formatINR } from "@/lib/format";
 import { previewShipments, type ShipPreviewRow, shipOrders } from "@/lib/ship-orders";
 import { useShell } from "@/components/shell/app-shell";
+import { useViewMode } from "@/lib/view-mode";
 import { nextStep } from "@/lib/plain-status";
 import { useLive } from "@/lib/use-live";
 
@@ -516,21 +517,24 @@ function OrdersTable({
 }) {
   const router = useRouter();
   const all = rows.every((r) => selected.has(r.id));
+  // Simple view: brand and product under the order, no owner column, so the row fits without scrolling.
+  const [mode] = useViewMode();
+  const simple = mode === "simple";
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[1040px] text-left text-[13px]">
+      <table className={clsx("w-full text-left text-[13px]", simple ? "min-w-[820px]" : "min-w-[1040px]")}>
         <thead className="border-y border-line bg-page/60 text-[11.5px] font-semibold uppercase tracking-wide text-muted">
           <tr>
             <th className="w-10 py-2.5 pl-4">
               <input type="checkbox" aria-label="Select all on this page" checked={all} onChange={(e) => onToggleAll(e.target.checked)} className="size-4 accent-brand-orange" />
             </th>
             <th className="py-2.5 pr-3">Order</th>
-            <th className="py-2.5 pr-3">Brand / product</th>
+            {simple ? null : <th className="py-2.5 pr-3">Brand / product</th>}
             <th className="py-2.5 pr-3">Customer</th>
             <th className="py-2.5 pr-3">Payment</th>
             <th className="py-2.5 pr-3">Courier</th>
             <th className="py-2.5 pr-3">Status</th>
-            <th className="py-2.5 pr-3">Owner</th>
+            {simple ? null : <th className="py-2.5 pr-3">Owner</th>}
             <th className="py-2.5 pr-4 text-right">Action</th>
           </tr>
         </thead>
@@ -555,14 +559,17 @@ function OrdersTable({
                     #{r.orderNumber}
                   </Link>
                   <div className="mt-0.5 text-xs text-muted">{fmtDate(r.createdAt)}</div>
+                  {simple ? <div className="mt-0.5 max-w-[170px] truncate text-xs text-muted">{r.brand} · {r.product}</div> : null}
                 </td>
-                <td className="py-3 pr-3">
-                  <div className="font-medium text-ink">{r.brand}</div>
-                  <div className="mt-0.5 max-w-[160px] truncate text-xs text-muted">{r.product}</div>
-                </td>
+                {simple ? null : (
+                  <td className="py-3 pr-3">
+                    <div className="font-medium text-ink">{r.brand}</div>
+                    <div className="mt-0.5 max-w-[160px] truncate text-xs text-muted">{r.product}</div>
+                  </td>
+                )}
                 <td className="py-3 pr-3">
                   <div className="text-ink">{r.customer}</div>
-                  <div className="mt-0.5 whitespace-nowrap text-xs text-muted">{r.phone}</div>
+                  {simple ? null : <div className="mt-0.5 whitespace-nowrap text-xs text-muted">{r.phone}</div>}
                   <div className="whitespace-nowrap text-xs text-muted">
                     {r.city || "—"} {r.pincode}
                   </div>
@@ -602,14 +609,14 @@ function OrdersTable({
                       <Badge tone={RISK_TONE[r.rtoRisk]}>RTO risk {r.rtoRisk.toLowerCase()}</Badge>
                     ) : null}
                   </div>
-                  {r.note && r.note !== r.flag?.title ? <div className="mt-1 max-w-[220px] truncate text-xs text-muted">{r.note}</div> : null}
+                  {!simple && r.note && r.note !== r.flag?.title ? <div className="mt-1 max-w-[220px] truncate text-xs text-muted">{r.note}</div> : null}
                   {r.status !== "DELIVERED" && r.status !== "CANCELLED" ? (
                     <div className="mt-1 max-w-[240px] truncate text-xs font-medium text-ink-2" title="What to do next">
                       → {nextStep(r.status, r.flag?.action)}
                     </div>
                   ) : null}
                 </td>
-                <td className="py-3 pr-3">
+                {simple ? null : <td className="py-3 pr-3">
                   {r.flag?.owner ? (
                     <span className="inline-grid size-7 place-items-center rounded-full bg-page text-[11px] font-semibold text-ink-2 ring-1 ring-line" title={r.flag.owner}>
                       {r.flag.owner.split(" ").map((w) => w[0]).join("").slice(0, 2)}
@@ -617,7 +624,7 @@ function OrdersTable({
                   ) : (
                     <span className="text-xs text-faint">—</span>
                   )}
-                </td>
+                </td>}
                 <td className="py-3 pr-4 text-right" onClick={(e) => e.stopPropagation()}>
                   <RowAction row={r} onOpen={open} />
                 </td>

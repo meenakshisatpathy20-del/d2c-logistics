@@ -126,6 +126,8 @@ export interface TrackingScan {
   occurredAt: Date;
   /** The courier's own status code (e.g. Delhivery "EOD-74"), when it sends one. */
   statusCode?: string;
+  /** The delivery date the courier promises as of this scan, when it sends one (it can move). */
+  expectedDelivery?: Date;
 }
 
 export interface CourierAdapter {
