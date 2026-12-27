@@ -274,4 +274,43 @@ export class SettingsService {
     await this.audit(brandId, actorId, 'WAREHOUSE_UPDATED', 'Warehouse', w.id, patch);
     return (await this.warehouses()).find((x) => x.code === updated.code);
   }
+
+  /**
+   * Guided setup for a new company (L3), in 5 steps. Each step is worked out from real data,
+   * so it shows done the moment the thing exists; a skipped step stays on the checklist.
+   */
+  async setup() {
+    const brandId = await this.brands.currentBrandId();
+    const [brand, warehouses, storeOrders, anyOrders, shipments] = await Promise.all([
+      this.prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, slug: true, legalName: true, gstin: true, setupSkipped: true } }),
+      this.prisma.warehouse.count({ where: { brandId } }),
+      this.prisma.order.count({ where: { brandId, source: { in: ['API', 'CSV', 'OMS_GURU'] } } }),
+      this.prisma.order.count({ where: { brandId } }),
+      this.prisma.shipment.count({ where: { brandId } }),
+    ]);
+    const live = this.couriersLive();
+    const steps = [
+      { key: 'BRAND', title: 'Brand name and GST', done: !!(brand.legalName && brand.gstin), detail: brand.gstin ? `${brand.legalName ?? brand.name} · GSTIN ${brand.gstin}` : 'Your legal name and GSTIN go on every invoice and e-way bill.' },
+      { key: 'WAREHOUSE', title: 'Pickup warehouse', done: warehouses > 0, detail: warehouses ? `${warehouses} warehouse${warehouses > 1 ? 's' : ''}` : 'Where couriers collect your parcels, with its working hours.' },
+      { key: 'STORE', title: 'Connect your store', done: storeOrders > 0, detail: storeOrders ? `${storeOrders} orders came in from your store` : 'Shopify or WooCommerce webhook, or a CSV of orders. A test order shows up here live.' },
+      { key: 'COURIERS', title: 'Choose couriers', done: true, detail: `${live.length ? `${live.join(', ')} live` : 'No live courier yet'}; the others run in demo until their keys are added.` },
+      { key: 'TEST_PARCEL', title: 'Book a test parcel', done: shipments > 0, detail: shipments ? `${shipments} booked` : anyOrders ? 'Pick one order and book it: the label and pickup are made for you.' : 'Add one order first (step 3), then book it.' },
+    ].map((x) => ({ ...x, skipped: !x.done && brand.setupSkipped.includes(x.key) }));
+    const done = steps.filter((x) => x.done).length;
+    const current = steps.findIndex((x) => !x.done && !x.skipped);
+    return { brand: brand.name, slug: brand.slug, steps, done, total: steps.length, complete: done === steps.length, current: current === -1 ? steps.findIndex((x) => !x.done) : current };
+  }
+
+  async skipSetupStep(actorId: string, key: string, skip: boolean) {
+    const brandId = await this.brands.currentBrandId();
+    const b = await this.prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { setupSkipped: true } });
+    const next = skip ? [...new Set([...b.setupSkipped, key])] : b.setupSkipped.filter((k) => k !== key);
+    await this.prisma.brand.update({ where: { id: brandId }, data: { setupSkipped: next } });
+    await this.prisma.auditLog.create({ data: { brandId, actorId, action: skip ? 'SETUP_STEP_SKIPPED' : 'SETUP_STEP_RESUMED', entityType: 'Brand', entityId: brandId, after: { step: key } } });
+    return this.setup();
+  }
+
+  private couriersLive() {
+    return ['DELHIVERY'].filter((c) => !!process.env[`${c}_API_TOKEN`]).map((c) => c.charAt(0) + c.slice(1).toLowerCase());
+  }
 }

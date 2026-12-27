@@ -34,6 +34,8 @@ model Brand {
   invoicePrefix     String   @default("INV")
   /// Prepaid parcels worth this much or more need the customer's delivery code (OTP) at the door.
   deliveryCodeAbove Decimal  @default(5000) @db.Decimal(12, 2)
+  /// Guided setup steps the company chose to skip for now (they stay on the checklist).
+  setupSkipped      String[] @default([])
   invoiceSeq        Int      @default(0)
 
   users         User[]

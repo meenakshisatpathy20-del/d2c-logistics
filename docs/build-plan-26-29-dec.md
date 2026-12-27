@@ -473,6 +473,38 @@ The order is fixed: first what can lose money or data, then what customers and t
 5. **UI/UX, first half (L1–L4, L6):** exception-first home, plain status with the next step, guided 5-step setup for a new company, one-screen and bulk booking, role-based menus.
 6. Tests for each. Commit, push, CI.
 
+**Status at the end of 27 Dec** (all tested on a fresh database, 209 end-to-end and 175 unit tests passing in India time and UTC):
+
+| Item | State | Where |
+|---|---|---|
+| Short handover, conduct case to the regional manager (§5 rows) | ✅ Done | `vendor.service.ts`, `issue-rules.ts` |
+| B1 GST invoice, B2 bulk actions, B3 A4 labels, B4 multi-box | ✅ Done (live Delhivery refuses multi-box until tested on staging) | `invoice.ts`, `documents.service.ts`, `shipments.controller.ts` |
+| B5 booking-day walkthrough | ✅ Done as a desk check against the published Shiprocket and Velocity flows (table below); no live accounts used | this section |
+| C1 exchange, C2 refund status with bank reference, C3 third ask goes to a person, C4 rating, C5 delivery code, C6 missed return pickup | ✅ Done | `returns.service.ts`, `track.service.ts`, `track-view.tsx` |
+| D1 one reason code per failed delivery and return (8 codes, Delhivery codes first) | ✅ Done | `common/reason-code.ts` |
+| D2 RTO% one fixed way (window ends 14 days ago, in-transit left out, Oct–Nov apart, by pin prefix and value band) | ✅ Done | `couriers/rto-rate.ts`, `GET /scorecards/rto-rate` |
+| K4 courier lag p50 and p95 per day | ✅ Done | `GET /scorecards/lag` |
+| K5 confidence on every status change (HIGH / MEDIUM / LOW) | ✅ Done: medium = applied, no customer message, no money, case on the courier | `truth.ts`, `ShipmentTransition.confidence` |
+| K6 more contradiction rules | 🟡 Delivered before pickup, future time, over 30 days old added; far-city jump in minutes not built (needs hub coordinates) | `truth.ts` |
+| K8 message only on a real change | 🟡 One message per step per parcel, a new failed attempt asks again; no message yet when only the expected date changes | `customer-updates.ts` |
+| K10 outbox with lock, confirmation, 3 tries, dead letter and replay | ✅ Done; the bridge now confirms each send | `room.service.ts`, `bridge/index.mjs` |
+| K12 nightly reconciliation at 2 am | ✅ Done (live couriers only) | `tracking.service.ts` reconcile() |
+| #12 batched tracking (50 AWBs per Delhivery call) | ✅ Done | `delhivery.adapter.ts` trackMany() |
+| L1 exception-first home, L2 plain status with next step, L3 5-step setup, L4 one-screen and bulk booking with reasons and keys, L6 role menus | ✅ Done | `needs-you.tsx`, `plain-status.ts`, `/setup`, `orders-view.tsx`, `app-shell.tsx` |
+
+**B5 booking-day walkthrough, side by side:**
+
+| Step | Shiprocket / Velocity | Ours |
+|---|---|---|
+| New orders | Orders list, filters, bulk select | Same, plus RTO risk and payment check on each row, and the next step in words |
+| Ready to ship | Pick courier per order from a rate list | Recommended courier filled in with the reason; bulk ship with one preview and one summary; keys j/k/x/b |
+| Labels and manifest | 4×6 or A4 labels, manifest PDF | 4×6 or A4 (4 per page), GST invoice in the same print, one label per box |
+| Pickups | Pickup request per warehouse | Pickup slots from warehouse hours, vendor handover code, short-handover case on the courier |
+| In transit | Tracking timeline | Same, plus lag per courier, nightly check against the courier and confidence on each change |
+| NDR | NDR list with reattempt or RTO | Reason code with its fix, customer one-tap "did anyone come?", bulk reattempt / return with a reason |
+| RTO | RTO list | RTO% counted one fixed way with reasons; delivered-after-return held as a conflict |
+| COD | Remittance report | Order-by-order COD match, short remittance cases, money moves only at high confidence |
+
 ### 28 Dec (Mon): control tower, agent oversight, research features
 
 1. **Control tower (H1–H7):**

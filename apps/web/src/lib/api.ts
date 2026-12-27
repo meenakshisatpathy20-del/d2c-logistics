@@ -236,6 +236,14 @@ export type TodayData = {
 };
 
 export const getToday = () => request<TodayData>("/api/today");
+export type Attention = {
+  items: Array<{ key: string; type: string; group: string; courierCode: string | null; count: number; overdue: number; level: "critical" | "urgent" | "normal"; headline: string; action: string; waitingOnUs: number; waitingOn: string | null; score: number; ids: string[] }>;
+  more: number;
+  onTrack: number;
+  allClear: boolean;
+  nextPickup: { at: string; label: string; courier: string; warehouse: string; parcels: number } | null;
+};
+export const getAttention = () => request<Attention>("/api/today/attention");
 
 // ---------- Sign-in ----------
 
@@ -439,6 +447,19 @@ export const addWarehouse = (w: Omit<WarehouseFull, "placeholder" | "vendorLogin
 export const updateWarehouse = (code: string, patch: Partial<Omit<WarehouseFull, "code" | "placeholder" | "vendorLogin" | "hours">>) =>
   request<WarehouseFull>(`/api/settings/warehouses/${code}`, { method: "PATCH", body: JSON.stringify(patch) });
 export const getCouriers = () => request<CourierInfo[]>("/api/couriers");
+export type SetupState = {
+  brand: string;
+  slug: string;
+  steps: Array<{ key: "BRAND" | "WAREHOUSE" | "STORE" | "COURIERS" | "TEST_PARCEL"; title: string; done: boolean; skipped: boolean; detail: string }>;
+  done: number;
+  total: number;
+  complete: boolean;
+  current: number;
+};
+export const getSetup = () => request<SetupState>("/api/settings/setup");
+export const skipSetupStep = (step: string, skip: boolean) => request<SetupState>(`/api/settings/setup/${step}/skip`, { method: "POST", body: JSON.stringify({ skip }) });
+export const saveBrandTax = (b: { legalName?: string; gstin?: string; gstRate?: number; invoicePrefix?: string; deliveryCodeAbove?: number }) =>
+  request<unknown>("/api/settings/brand/tax", { method: "PATCH", body: JSON.stringify(b) });
 
 // ---------- Payments ----------
 

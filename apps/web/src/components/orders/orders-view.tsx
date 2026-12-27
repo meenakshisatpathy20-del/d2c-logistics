@@ -11,6 +11,7 @@ import { type BulkAction, bulkAction, getOrderFilters, getOrders, labelsUrl, ORD
 import { formatINR } from "@/lib/format";
 import { previewShipments, type ShipPreviewRow, shipOrders } from "@/lib/ship-orders";
 import { useShell } from "@/components/shell/app-shell";
+import { nextStep } from "@/lib/plain-status";
 import { useLive } from "@/lib/use-live";
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -22,8 +23,8 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   OUT_FOR_DELIVERY: { label: "Out for delivery", tone: "green" },
   DELIVERED: { label: "Delivered", tone: "green" },
   NDR: { label: "Delivery failed", tone: "red" },
-  RTO_INITIATED: { label: "RTO in transit", tone: "red" },
-  RTO_DELIVERED: { label: "RTO delivered", tone: "grey" },
+  RTO_INITIATED: { label: "Coming back to us", tone: "red" },
+  RTO_DELIVERED: { label: "Back with us", tone: "grey" },
   CANCELLED: { label: "Cancelled", tone: "grey" },
 };
 
@@ -129,6 +130,7 @@ export function OrdersView({
 
   const { canShip } = useShell();
   const [preview, setPreview] = useState<ShipPreviewRow[] | null>(null);
+  const [cursor, setCursor] = useState(-1);
 
   /** Step 1: show what will be booked. Nothing books until Confirm. */
   async function openPreview() {
@@ -168,6 +170,30 @@ export function OrdersView({
       setShipping(false);
     }
   }
+
+  // Keyboard (L4): j/k move, x selects, Enter opens, b books the selected orders.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || preview || (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)))) return;
+      if (e.key === "j") setCursor((c) => Math.min(rows.length - 1, c + 1));
+      else if (e.key === "k") setCursor((c) => Math.max(0, c - 1));
+      else if (e.key === "x" && rows[cursor]) {
+        const id = rows[cursor].id;
+        setSelected((cur) => {
+          const n = new Set(cur);
+          if (n.has(id)) n.delete(id);
+          else n.add(id);
+          return n;
+        });
+      } else if (e.key === "Enter" && rows[cursor]) router.push(`/orders/${rows[cursor].id}`);
+      else if (e.key === "b" && canShip && shippable.length && !shipping) void openPreview();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   return (
     <>
@@ -372,6 +398,7 @@ export function OrdersView({
                   })
                 }
                 onToggleAll={(all) => setSelected(all ? new Set(rows.map((r) => r.id)) : new Set())}
+                cursor={cursor}
               />
             )}
 
@@ -434,9 +461,12 @@ function ShipPreview({ rows, busy, onCancel, onConfirm }: { rows: ShipPreviewRow
                   </td>
                   <td className="py-2.5 pr-3">
                     {r.quote ? (
-                      <span className="flex items-center gap-1.5 text-ink">
-                        {r.quote.courierName} {r.quote.mode === "DEMO" ? <DemoBadge /> : null}
-                      </span>
+                      <>
+                        <span className="flex items-center gap-1.5 text-ink">
+                          {r.quote.courierName} {r.quote.mode === "DEMO" ? <DemoBadge /> : null}
+                        </span>
+                        {r.why ? <span className="mt-0.5 block text-[11.5px] text-muted">{r.why}</span> : null}
+                      </>
                     ) : (
                       <span className="text-xs font-medium text-flag-red">{r.problem}</span>
                     )}
@@ -476,11 +506,13 @@ function OrdersTable({
   selected,
   onToggle,
   onToggleAll,
+  cursor = -1,
 }: {
   rows: OrderRow[];
   selected: Set<string>;
   onToggle: (id: string) => void;
   onToggleAll: (all: boolean) => void;
+  cursor?: number;
 }) {
   const router = useRouter();
   const all = rows.every((r) => selected.has(r.id));
@@ -503,7 +535,7 @@ function OrdersTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {rows.map((r, idx) => {
             const st = STATUS[r.status] ?? { label: r.status, tone: "grey" as const };
             const problem = !!r.flag || r.status === "NDR";
             const open = () => router.push(`/orders/${r.id}`);
@@ -511,7 +543,9 @@ function OrdersTable({
               <tr
                 key={r.id}
                 onClick={open}
-                className={clsx("cursor-pointer border-b border-line/70 align-top transition-colors hover:bg-page/70", problem && "bg-flag-red-soft/40")}
+                aria-current={idx === cursor ? "true" : undefined}
+                ref={idx === cursor ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                className={clsx("cursor-pointer border-b border-line/70 align-top transition-colors hover:bg-page/70", problem && "bg-flag-red-soft/40", idx === cursor && "outline outline-2 -outline-offset-2 outline-brand-orange")}
               >
                 <td className="py-3 pl-4" onClick={(e) => e.stopPropagation()}>
                   <input type="checkbox" aria-label={`Select order ${r.orderNumber}`} checked={selected.has(r.id)} onChange={() => onToggle(r.id)} className="size-4 accent-brand-orange" />
@@ -569,6 +603,11 @@ function OrdersTable({
                     ) : null}
                   </div>
                   {r.note && r.note !== r.flag?.title ? <div className="mt-1 max-w-[220px] truncate text-xs text-muted">{r.note}</div> : null}
+                  {r.status !== "DELIVERED" && r.status !== "CANCELLED" ? (
+                    <div className="mt-1 max-w-[240px] truncate text-xs font-medium text-ink-2" title="What to do next">
+                      → {nextStep(r.status, r.flag?.action)}
+                    </div>
+                  ) : null}
                 </td>
                 <td className="py-3 pr-3">
                   {r.flag?.owner ? (

@@ -400,4 +400,32 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     expect(await prisma.notification.count({ where: { kind: 'CUSTOMER_OUT_FOR_DELIVERY', body: { contains: s.order.orderNumber } } })).toBe(0);
     expect((await prisma.redFlag.findFirstOrThrow({ where: { shipmentId: s.id, type: 'SCAN_TIME_ODD' } })).waitingOn).toBe('COURIER');
   });
+
+  it('exception-first home: open cases grouped by cause and courier, costliest first, the rest summed up', async () => {
+    const r = (await founder.get('/api/today/attention').expect(200)).body;
+    expect(r.items.length).toBeGreaterThan(0);
+    const scores = r.items.map((i: { score: number }) => i.score);
+    expect([...scores].sort((a: number, b: number) => b - a)).toEqual(scores);
+    const keys = r.items.map((i: { key: string }) => i.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(r.items[0].headline).toMatch(/^\d+ /);
+    expect(typeof r.onTrack).toBe('number');
+    expect(r.allClear).toBe(false);
+  });
+
+  it('guided setup: 5 steps worked out from real data, skip and resume', async () => {
+    let r = (await founder.get('/api/settings/setup').expect(200)).body;
+    expect(r.total).toBe(5);
+    expect(r.steps.map((x: { key: string }) => x.key)).toEqual(['BRAND', 'WAREHOUSE', 'STORE', 'COURIERS', 'TEST_PARCEL']);
+    expect(r.steps.find((x: { key: string }) => x.key === 'WAREHOUSE').done).toBe(true);
+    expect(r.steps.find((x: { key: string }) => x.key === 'TEST_PARCEL').done).toBe(true);
+    const open = r.steps.find((x: { done: boolean }) => !x.done);
+    if (open) {
+      r = (await founder.post(`/api/settings/setup/${open.key}/skip`).send({ skip: true }).expect(200)).body;
+      expect(r.steps.find((x: { key: string }) => x.key === open.key).skipped).toBe(true);
+      r = (await founder.post(`/api/settings/setup/${open.key}/skip`).send({ skip: false }).expect(200)).body;
+      expect(r.steps.find((x: { key: string }) => x.key === open.key).skipped).toBe(false);
+    }
+    await founder.post('/api/settings/setup/NOPE/skip').send({}).expect(400);
+  });
 });

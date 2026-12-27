@@ -7,8 +7,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { JarvisCard } from "@/components/home/jarvis-card";
+import { NeedsYou } from "@/components/home/needs-you";
+import { SetupChecklist } from "@/app/(app)/setup/setup-wizard";
 import { ParcelJourney } from "@/components/home/parcel-journey";
-import { getAgentsToday, getRoom, getRooms, playDemoChat, type RoomMessage } from "@/lib/api";
+import { getAgentsToday, getRoom, getRooms, getSetup, playDemoChat, type RoomMessage } from "@/lib/api";
 import { useLive } from "@/lib/use-live";
 
 const TEAM = {
@@ -56,6 +58,7 @@ export function MissionControl() {
   const router = useRouter();
   const { data: stats } = useLive(getAgentsToday, 15_000);
   const { data: feed, refresh } = useLive(loadFeed, 8_000);
+  const { data: setup } = useLive(getSetup, 60_000);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -84,7 +87,11 @@ export function MissionControl() {
 
   return (
     <div className="space-y-6">
-      {/* First: what needs the founder today, with the money at stake. */}
+      {/* A new company: the setup checklist stays until all 5 steps are done. */}
+      {setup ? <SetupChecklist s={setup} /> : null}
+      {/* First: only what needs a person today, grouped by cause, costliest first. */}
+      <NeedsYou />
+      {/* Then the founder's briefing, with the money at stake. */}
       <JarvisCard />
 
       {/* The AI team at work */}
