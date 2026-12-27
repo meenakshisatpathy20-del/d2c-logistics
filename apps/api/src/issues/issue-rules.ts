@@ -121,7 +121,8 @@ export function firstTurn(type: string): Party {
 }
 
 /** Which courier person an issue goes to first. */
-export const contactRoleFor = (type: string) => (groupOf(type) === 'PICKUPS' ? 'PICKUP_LEAD' : 'ACCOUNT_MANAGER');
+// Misconduct by a courier's own staff goes straight to their manager, not the person they report to.
+export const contactRoleFor = (type: string) => (type === 'EXECUTIVE_CONDUCT' ? 'REGIONAL_MANAGER' : groupOf(type) === 'PICKUPS' ? 'PICKUP_LEAD' : 'ACCOUNT_MANAGER');
 
 /** Closing needs one of these real outcomes, not just "done". */
 export const OUTCOMES: Record<Group, string[]> = {
