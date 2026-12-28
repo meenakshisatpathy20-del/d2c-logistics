@@ -1,3 +1,4 @@
+import { DeliveryDayService } from './delivery-day.service.js';
 import { GuardService } from '../agent/guard.service.js';
 import { ProofService } from '../control/proof.service.js';
 import { ControlService } from '../control/control.service.js';
@@ -45,6 +46,7 @@ export class JobsService implements OnApplicationBootstrap {
   private running = false;
 
   constructor(
+    private readonly deliveryDay: DeliveryDayService,
     private readonly pickups: PickupsService,
     private readonly tracking: TrackingService,
     private readonly alerts: AlertsService,
@@ -150,6 +152,8 @@ export class JobsService implements OnApplicationBootstrap {
     const alerts = await this.alerts.run(now);
     // 9 am: the J.A.R.V.I.S. briefing to the founder and the ops team.
     const jarvis = await this.jarvis.morning(now);
+    // 8 am: "will you be home today?" to every customer whose parcel is due (A4).
+    const deliveryDay = await this.deliveryDay.morning(now);
     // 8 am courier connection check; email when WhatsApp is down or a contact is silent.
     const reach = await this.reach.run(now);
     // Each courier against its own normal (lag, silence, failing calls, unreadable scans), every 15 minutes.
@@ -158,7 +162,7 @@ export class JobsService implements OnApplicationBootstrap {
     const oversight = await this.guard.hourly(now);
     // After 1 am India time: seal yesterday's scans with one hash, and clear data past its keep time.
     const proof = await this.proof.daily(now);
-    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, health, oversight, proof };
+    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, deliveryDay, health, oversight, proof };
   }
 
   private async nightlyRecon(now: Date) {

@@ -1,3 +1,4 @@
+import { RiskService } from '../shipments/risk.service.js';
 import { ewayMessage, needsEway } from '../common/eway.js';
 import { courierTime } from '../tracking/events.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -6,7 +7,7 @@ import { BrandService } from '../common/brand.service.js';
 import type { ScanStatus, TrackingScan } from '../couriers/courier.types.js';
 import { sameOrder } from '../common/order-number.js';
 import { checkAddress } from '../common/address-check.js';
-import { riskLevel, rtoRisk } from '../common/rto-risk.js';
+import { riskLevel } from '../common/rto-risk.js';
 import { brandContext } from '../common/brand-context.js';
 import { AlertsService, fullLink } from '../alerts/alerts.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -139,6 +140,7 @@ export class InboundService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly risk: RiskService,
     private readonly brands: BrandService,
     private readonly shipments: ShipmentsService,
     private readonly tracking: TrackingService,
@@ -388,14 +390,21 @@ export class InboundService {
     }
     // An address the delivery boy may not find: ask the customer before we ship, not after it comes back.
     const addr = checkAddress(order);
-    if (!addr.ok) {
-      await this.askToConfirmAddress(order, addr.warnings, now);
-      return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; asked the customer to confirm the address (${addr.warnings.join('; ')})` };
+    // D6: the address score (0-100) and what is missing; a hard-to-find address is confirmed before we ship.
+    const { risk: scored, address } = await this.risk.assess(order.brandId, { ...order, paymentMode: cod ? 'COD' : 'PREPAID' }, now);
+    await this.prisma.order.update({ where: { id: order.id }, data: { addressScore: address.score, addressMissing: address.missing.filter((m) => !m.includes('optional')), rtoRisk: scored.score } });
+    const weak = address.score < Number(process.env.ADDRESS_CONFIRM_SCORE ?? 50);
+    if (!addr.ok || weak) {
+      const why = addr.ok ? address.missing.filter((m) => !m.includes('optional')).map((m) => `missing ${m}`) : addr.warnings;
+      await this.askToConfirmAddress(order, why, now);
+      return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; asked the customer to confirm the address (${why.join('; ')})` };
     }
     // A risky cash-on-delivery order: the customer confirms it (or pays online) before we pack, not after it comes back.
-    const risk = cod ? await this.codRisk(order, now) : null;
-    if (risk && riskLevel(risk.score) === 'HIGH' && risk.score >= Number(process.env.COD_CONFIRM_SCORE ?? 70) && process.env.COD_CONFIRM !== 'off') {
-      await this.askToConfirmCod(order, risk, now);
+    // D5: any COD above ₹2,000 is confirmed too; the refusal rate jumps above that value.
+    const risk = cod ? scored : null;
+    const highValue = cod && Number(order.codAmount) > Number(process.env.COD_CONFIRM_VALUE ?? 2000);
+    if (risk && process.env.COD_CONFIRM !== 'off' && (highValue || (riskLevel(risk.score) === 'HIGH' && risk.score >= Number(process.env.COD_CONFIRM_SCORE ?? 70)))) {
+      await this.askToConfirmCod(order, highValue && !risk.reasons.some((r) => r.startsWith('High-value')) ? { ...risk, reasons: [...risk.reasons, 'COD above ₹2,000'] } : risk, now);
       return { orderId: order.id, orderNumber: o.orderNumber, result: `Received; risky COD (${risk.reasons.join('; ')}), customer asked to confirm or pay online` };
     }
     if (process.env.AUTO_BOOK === 'on') {
@@ -416,18 +425,6 @@ export class InboundService {
   }
 
   /** Our own history decides the risk: refusals on this number, returns to this area, a first order, value and address. */
-  private async codRisk(order: { id: string; brandId: string; customerPhone: string; pincode: string; addressLine: string; orderValue: unknown; codAdvance: unknown }, now: Date) {
-    const since = new Date(now.getTime() - 180 * 24 * 3_600_000);
-    const [pastReturns, earlier, area] = await Promise.all([
-      this.prisma.shipment.count({ where: { brandId: order.brandId, status: { in: ['RTO_INITIATED', 'RTO_DELIVERED'] }, order: { customerPhone: order.customerPhone } } }),
-      this.prisma.order.count({ where: { brandId: order.brandId, customerPhone: order.customerPhone, id: { not: order.id } } }),
-      this.prisma.shipment.groupBy({ by: ['status'], where: { brandId: order.brandId, createdAt: { gte: since }, status: { in: ['DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED'] }, order: { pincode: { startsWith: order.pincode.slice(0, 3) } } }, _count: true }),
-    ]);
-    const ended = area.reduce((n, a) => n + a._count, 0);
-    const back = area.filter((a) => a.status !== 'DELIVERED').reduce((n, a) => n + a._count, 0);
-    return rtoRisk({ paymentMode: 'COD', orderValue: Number(order.orderValue), codAdvance: Number(order.codAdvance), pincode: order.pincode, addressLine: order.addressLine, pastReturns, areaReturnShare: ended >= 10 ? back / ended : null, newCustomer: earlier === 0 });
-  }
-
   private async askToConfirmCod(order: { id: string; brandId: string; orderNumber: string; customerPhone: string; codAmount: unknown }, risk: { score: number; reasons: string[] }, now: Date) {
     await this.prisma.order.update({ where: { id: order.id }, data: { rtoRisk: risk.score } });
     const f = await this.prisma.redFlag.create({
@@ -443,16 +440,40 @@ export class InboundService {
     });
     await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: f.message, createdAt: now } });
     const amount = `₹${Number(order.codAmount).toLocaleString('en-IN')}`;
+    const off = await this.prepaidDiscount(order, now);
     await this.alerts.send({
       brandId: order.brandId,
       channel: 'SMS',
       to: `+91 ${order.customerPhone}`,
       kind: 'CUSTOMER_COD_CHECK',
       title: 'Please confirm your cash-on-delivery order',
-      body: `D2C: Please confirm your order ${order.orderNumber} (${amount} cash on delivery) so we can ship it, or pay online and skip cash: ${fullLink('/track')}`,
+      body: `D2C: Please confirm your order ${order.orderNumber} (${amount} cash on delivery) so we can ship it, or pay online${off ? ` and get ₹${off} off` : ''} and skip cash: ${fullLink('/track')}`,
       dedupeKey: `cod-check:${order.id}`,
       now,
     });
+  }
+
+  /**
+   * D5: in an area where many parcels come back, offer a small discount to pay online (₹20-30, never
+   * forced). Stopped by itself where 10 or more offers in 4 weeks turned none into prepaid.
+   */
+  private async prepaidDiscount(order: { id: string; brandId: string; pincode?: string; customerPhone: string }, now: Date): Promise<number | null> {
+    const pin = order.pincode ?? (await this.prisma.order.findUnique({ where: { id: order.id }, select: { pincode: true } }))?.pincode;
+    if (!pin || process.env.PREPAID_DISCOUNT === 'off') return null;
+    const area = pin.slice(0, 3);
+    const since = new Date(now.getTime() - 180 * 86_400_000);
+    const ended = await this.prisma.shipment.groupBy({ by: ['status'], where: { brandId: order.brandId, createdAt: { gte: since }, status: { in: ['DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED'] }, order: { pincode: { startsWith: area } } }, _count: true });
+    const all = ended.reduce((n, r) => n + r._count, 0);
+    const back = ended.filter((r) => r.status !== 'DELIVERED').reduce((n, r) => n + r._count, 0);
+    if (all < 10 || back / all < 0.25) return null;
+    const recent = await this.prisma.auditLog.findMany({ where: { brandId: order.brandId, action: 'PREPAID_OFFER', createdAt: { gte: new Date(now.getTime() - 28 * 86_400_000) }, after: { path: ['area'], equals: area } }, select: { entityId: true } });
+    if (recent.length >= 10) {
+      const took = await this.prisma.order.count({ where: { id: { in: recent.map((r) => r.entityId) }, paymentMode: 'PREPAID' } });
+      if (took === 0) return null;
+    }
+    const discount = back / all >= 0.35 ? 30 : 20;
+    await this.prisma.auditLog.create({ data: { brandId: order.brandId, action: 'PREPAID_OFFER', entityType: 'Order', entityId: order.id, after: { area, discount, returnShare: Math.round((back / all) * 100) }, createdAt: now } });
+    return discount;
   }
 
   private async askToConfirmAddress(order: { id: string; brandId: string; orderNumber: string; customerPhone: string }, warnings: string[], now: Date) {

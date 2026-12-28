@@ -26,9 +26,10 @@ const Request = z.object({
   /** With a return: the size or colour wanted instead (an exchange). */
   exchangeFor: z.string().trim().min(1).max(80).optional(),
 });
-const Rate = z.object({ stars: z.number().int().min(1).max(5), calledFirst: z.boolean().optional(), note: z.string().trim().max(300).optional() });
+const Rate = z.object({ stars: z.number().int().min(1).max(5), calledFirst: z.boolean().optional(), note: z.string().trim().max(300).optional(), recommend: z.number().int().min(0).max(10).optional() });
 const Attempt = z.object({ token: z.string().min(10).max(800), came: z.boolean(), note: z.string().trim().max(300).optional() });
 const Lang = z.object({ language: z.enum(['en', 'hi']) });
+const Prefs = z.object({ slot: z.enum(['MORNING', 'DAYTIME', 'EVENING']).nullable().optional(), altAddress: z.string().trim().max(300).nullable().optional() });
 type Req = { ip?: string };
 
 /** The customer's tracking page. No sign-in: a one-time code on the order's mobile number. */
@@ -100,6 +101,14 @@ export class TrackController {
   @HttpCode(200)
   rate(@Body() body: unknown, @Headers('x-track-token') token?: string) {
     return this.track.rate(token, parse(Rate, body));
+  }
+
+  /** A5: delivery time and a second address, from the customer. */
+  @Public()
+  @Post('preferences')
+  @HttpCode(200)
+  preferences(@Body() body: unknown, @Headers('x-track-token') token?: string) {
+    return this.track.setPreferences(token, parse(Prefs, body));
   }
 
   /** Messages and the page in English or Hindi. */

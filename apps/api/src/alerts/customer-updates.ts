@@ -7,7 +7,7 @@ import { fullLink } from './alerts.service.js';
  * went wrong. Nobody on the team has to call. SMS (and WhatsApp once Meta
  * approves the templates); kept as Demo in Messages until SMS is connected.
  */
-export type CustomerStep = 'BOOKED' | 'OUT_FOR_DELIVERY' | 'NDR' | 'RTO_INITIATED' | 'DELIVERED' | 'NEW_DATE';
+export type CustomerStep = 'BOOKED' | 'OUT_FOR_DELIVERY' | 'NDR' | 'RTO_INITIATED' | 'DELIVERED' | 'NEW_DATE' | 'MORNING_CHECK';
 
 type Info = { orderNumber: string; courier: string; cod: number; remark?: string | null; code?: string | null; date?: string; was?: string };
 
@@ -28,7 +28,9 @@ function hindiText(step: CustomerStep, o: Info, link: string) {
     case 'RTO_INITIATED':
       return `ऑर्डर ${o.orderNumber} हमें वापस भेजा जा रहा है. अब भी चाहिए? आज ही बताएं: ${link}`;
     case 'DELIVERED':
-      return `ऑर्डर ${o.orderNumber} डिलीवर हो गया. नहीं मिला? 48 घंटे में बताएं: ${link}`;
+      return `ऑर्डर ${o.orderNumber} डिलीवर हो गया. कैसा रहा? रेटिंग दें. नहीं मिला? 48 घंटे में बताएं: ${link}`;
+    case 'MORNING_CHECK':
+      return `आज आपका ऑर्डर ${o.orderNumber} ${o.courier} से आ सकता है.${pay} क्या आप घर पर होंगे? एक टैप में बताएं, लोकेशन भेजें या दूसरा दिन चुनें: ${link}`;
     case 'NEW_DATE':
       return `ऑर्डर ${o.orderNumber} अब ${o.date} तक पहुँचेगा${o.was ? ` (पहले ${o.was})` : ''}. ${o.courier} ने तारीख बदली है. ट्रैक करें या दूसरा दिन चुनें: ${link}`;
   }
@@ -47,7 +49,9 @@ export function customerText(step: CustomerStep, o: Info, link: string, lang: La
     case 'RTO_INITIATED':
       return `Order ${o.orderNumber} is being sent back to us. Still want it? Tell us today: ${link}`;
     case 'DELIVERED':
-      return `Order ${o.orderNumber} is delivered. Did not get it? Tell us within 48 hours: ${link}`;
+      return `Order ${o.orderNumber} is delivered. How did it go? Rate it in one tap. Did not get it? Tell us within 48 hours: ${link}`;
+    case 'MORNING_CHECK':
+      return `Your order ${o.orderNumber} may arrive today with ${o.courier}.${pay} Will you be home? Confirm in one tap, share your location or pick another day: ${link}`;
     case 'NEW_DATE':
       return `Order ${o.orderNumber} will now arrive by ${o.date}${o.was ? ` (earlier ${o.was})` : ''}. ${o.courier} changed the date. Track it or pick another day: ${link}`;
   }

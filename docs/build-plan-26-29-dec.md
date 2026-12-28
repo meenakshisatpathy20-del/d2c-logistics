@@ -371,7 +371,7 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M15 | Customer updates by SMS and email | SMS (MSG91); email for staff | 🔶 customer email updates | 28 Dec |
 | M16 | NDR panel | Issues → Delivery & NDR; customer answers on the portal | ✅ | Done |
 | M17 | RTO management | Returns, warehouse check-in, damage claims | ✅ | Done |
-| M18 | RTO risk score before shipping | Address check and risky-COD confirmation | 🔶 one score per order | 28 Dec (D4) |
+| M18 | RTO risk score before shipping | One risk score per order with reasons (value band, product returns, address score, past returns, area), the same at intake, booking and the order page | ✅ built 29 Dec (D4) | done |
 | M19 | Address verification | Address check holds the booking | ✅ | Done |
 | M20 | COD order confirmation | Risky COD confirmed by the customer | ✅ | Done |
 | M21 | COD remittance tracking | Matched parcel by parcel; short and late chased | ✅ | Done |
@@ -391,6 +391,22 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M35 | Same-day and hyperlocal delivery | — | ⬜ | After 29 Dec |
 
 **Count:** 20 built, 7 partly built, 8 not built. The 6 not built that matter every day (M6, M8, M10, M11, M26, M27) are on 27 Dec; the 7 partial ones are finished on 28 Dec; early COD, cargo, international and hyperlocal need partners or real volume and come after 29 Dec. The help page's "Compared with Velocity" table is updated on 29 Dec to show all 35.
+
+### Done on 29 Dec
+
+- **D3, D8:** Reports shows the money lost to returns (freight both ways plus ₹40 handling), sales that came back, cost per delivered order, and the parcels the fast reattempt saved.
+- **D4, D6, D7:** one risk service scores every order the same way at intake, booking and on the order page. It weighs the value band, the product's own return rate, past returns, the area and a 0–100 address score. An address we delivered to before is trusted, and a weak address is confirmed with the customer before booking.
+- **D5:** any COD above ₹2,000 is confirmed or paid online. In areas where 25% or more come back, a ₹20–30 prepaid discount is offered, and it stops by itself where 10 offers in 4 weeks converted none.
+- **A1–A3:** failed attempts are counted, and a disputed one does not count toward the three. The courier gets three signals as evidence (customer, call log, scan place). Couriers with 5% or more disputed attempts are not recommended, and the scorecard has a "Nobody came" column.
+- **A4:** at 8 am, every customer due that day is asked "will you be home?", with the COD amount to keep ready, weakest addresses first.
+- **A5:** customers pick morning, afternoon or evening and can add an office address. If the parcel is already with the courier, its group is told once.
+- **A6:** first-attempt delivery by area type (planned 85%, unplanned 70%), and unplanned areas are promised one day more.
+- **E1, E2:** courier choice first keeps the couriers that meet the promised date here (on-time %, typical and slow days), then takes the cheapest. The customer's date comes from that courier's slow-case record.
+- **E3, E4:** a contract checklist for each courier on the Rate calculator page. Aggregator couriers are a backup only.
+- **N1:** the customer is asked "would you recommend?" after delivery. A low score opens a case, and a happy customer gets a WhatsApp share button. Brand admins are asked monthly. NPS is on the KPI page.
+- **N2:** objectives and key results on the KPI page, money first. Each scores 0 at the worst acceptable value and 1 at the target, and admins set the targets and owners.
+- **N3:** purpose, job stories and six personas on the help page and in the README.
+- **Checks:** 12 new end-to-end tests. Fresh database: 242/242 in IST and 242/242 in UTC, unit 198/198, lint clean, web build clean.
 
 ### N. Inbound gaps (HubSpot Inbound course, 28 Dec)
 

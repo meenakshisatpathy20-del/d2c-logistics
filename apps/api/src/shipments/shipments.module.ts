@@ -1,3 +1,4 @@
+import { RiskService } from './risk.service.js';
 import { Module } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { AlertsModule } from '../alerts/alerts.module.js';
@@ -17,7 +18,7 @@ import { ConsigneeService } from './consignee.service.js';
 @Module({
   imports: [CouriersModule, AlertsModule],
   controllers: [ShipmentsController, BillingController],
-  providers: [ConsigneeService, RtoService, BillingService, WeightService, ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
-  exports: [ConsigneeService, BillingService, ShipmentsService, BrandService, DocumentsService, OrdersService, PaymentLedgerService],
+  providers: [RiskService, ConsigneeService, RtoService, BillingService, WeightService, ShipmentsService, DocumentsService, OrdersService, FlagsService, BrandService, PaymentLedgerService],
+  exports: [RiskService, ConsigneeService, BillingService, ShipmentsService, BrandService, DocumentsService, OrdersService, PaymentLedgerService],
 })
 export class ShipmentsModule {}

@@ -1,3 +1,4 @@
+import { RiskService } from './risk.service.js';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -89,6 +90,7 @@ export class OrdersService {
     private readonly couriers: CouriersService,
     private readonly billing: BillingService,
     private readonly consignee: ConsigneeService,
+    private readonly risk: RiskService,
   ) {}
 
   /** The Orders screen: one page of a tab, with search, filters and every tab's count. */
@@ -226,10 +228,7 @@ export class OrdersService {
     const ids = [o.id, ...o.shipments.map((s) => s.id)];
     const history = await this.prisma.auditLog.findMany({ where: { brandId, entityId: { in: ids } }, orderBy: { createdAt: 'desc' }, take: 50 });
     const actors = await this.prisma.user.findMany({ where: { id: { in: history.map((h) => h.actorId).filter((x): x is string => !!x) } } });
-    const pastReturns = await this.prisma.shipment.count({
-      where: { brandId, orderId: { not: o.id }, status: { in: ['RTO_INITIATED', 'RTO_DELIVERED'] }, order: { customerPhone: o.customerPhone } },
-    });
-    const risk = rtoRisk({ ...o, orderValue: Number(o.orderValue), codAdvance: Number(o.codAdvance), pastReturns });
+    const { risk, address } = await this.risk.assess(brandId, o);
     const live = o.shipments.find((s) => s.status !== 'CANCELLED') ?? null;
 
     return {
@@ -254,6 +253,10 @@ export class OrdersService {
       pickupFrom: { code: o.pickupWarehouse.code, name: o.pickupWarehouse.name, city: o.pickupWarehouse.city, pincode: o.pickupWarehouse.pincode },
       returnTo: o.rtoWarehouse ? { name: o.rtoWarehouse.name, city: o.rtoWarehouse.city } : null,
       rtoRisk: { score: risk.score, level: riskLevel(risk.score), reasons: risk.reasons },
+      // D6: how findable the address is, and what to ask the customer for.
+      address: { score: address.score, band: address.band, missing: address.missing, good: address.good },
+      deliverySlot: o.deliverySlot,
+      altAddress: o.altAddress,
       // With the courier: the phone and address can still change (they are passed on); the rest is fixed.
       canEdit: o.status !== 'CANCELLED' && (!live || SYNCABLE.includes(live.status)),
       canEditAll: o.status !== 'CANCELLED' && (!live || PRE_PICKUP.includes(live.status)),
@@ -273,6 +276,8 @@ export class OrdersService {
         chargedWeightG: s.chargedWeightG,
         courierWeightG: s.courierWeightG,
         expectedDelivery: s.expectedDelivery,
+        // A2: attempts the courier scanned; disputed ones do not count toward the three.
+        attempts: { scanned: s.attemptCount, disputed: s.disputedAttempts, counted: Math.max(0, s.attemptCount - s.disputedAttempts) },
         pickup: s.pickup
           ? { id: s.pickup.id, slot: slotLabel(s.pickup.slotStart), date: s.pickup.slotStart, status: s.pickup.status, executive: s.pickup.executiveName, manifestUrl: `/api/pickups/${s.pickup.id}/manifest.pdf` }
           : null,

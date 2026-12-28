@@ -606,6 +606,15 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                                   <span className="text-faint"> of {q.laneParcels}</span>
                                 </>
                               ) : null}
+                              {q.onTimePct != null ? (
+                                <>
+                                  {" "}· on time here{" "}
+                                  <span className={clsx("font-semibold", q.onTimePct < 80 ? "text-flag-red" : "text-[#0e6e05]")}>{q.onTimePct}%</span>
+                                  {q.daysTypical != null && q.daysSlow != null ? (
+                                    <span className="text-faint"> · usually {q.daysTypical} days, {q.daysSlow} when slow</span>
+                                  ) : null}
+                                </>
+                              ) : null}
                             </>
                           ) : q.switchedOff ? (
                             "Switched off by our team"

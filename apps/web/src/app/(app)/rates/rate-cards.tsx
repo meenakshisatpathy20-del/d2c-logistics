@@ -5,7 +5,7 @@ import { AlertTriangle, Loader2, Pencil } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, inputClass } from "@/components/ui/primitives";
-import { getRateCards, type RateCard, saveRateCard } from "@/lib/api";
+import { getContracts, getRateCards, type ContractRow, type RateCard, saveRateCard } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 
 /** The weights every card should cover, shown as columns. */
@@ -153,4 +153,50 @@ export function RateCards() {
   const { me } = useShell();
   if (!me || !["ADMIN", "OPS", "FINANCE"].includes(me.role)) return null;
   return <RateCardsCard />;
+}
+
+/** E3: what each courier's contract covers, so money lost to a courier can be claimed back. */
+export function ContractChecklist() {
+  const [rows, setRows] = useState<ContractRow[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    getContracts().then(setRows).catch(() => setRows([]));
+  }, []);
+  if (!rows?.length) return null;
+  return (
+    <Card className="mt-6 overflow-hidden">
+      <div className="border-b border-line px-5 py-3.5">
+        <h2 className="text-[15px] font-semibold text-ink">Courier contracts: what must be written down</h2>
+        <p className="text-[12.5px] text-muted">Each line is money we can claim back only if the contract says so. Proof decides a dispute.</p>
+      </div>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.code} className="border-b border-line last:border-0">
+            <button type="button" className="flex w-full items-center justify-between px-5 py-3 text-left text-[13px]" onClick={() => setOpen(open === r.code ? null : r.code)} aria-expanded={open === r.code}>
+              <span className="font-medium text-ink">
+                {r.name}
+                {r.backupOnly ? <span className="ml-2 text-[12px] font-normal text-muted">backup only</span> : null}
+              </span>
+              <span className={clsx("tabular-nums", r.inContract < r.total ? "text-[#b54708]" : "text-[#0e6e05]")}>
+                {r.inContract} of {r.total} agreed
+              </span>
+            </button>
+            {open === r.code ? (
+              <ul className="space-y-1.5 px-5 pb-4 text-[12.5px]">
+                {r.lines.map((l) => (
+                  <li key={l.item} className="flex gap-2">
+                    <span className={l.status === "IN_CONTRACT" ? "text-[#0e6e05]" : "text-[#b54708]"}>{l.status === "IN_CONTRACT" ? "✓" : "○"}</span>
+                    <span className="text-ink-2">
+                      <b className="font-medium text-ink">{l.item}</b>
+                      {l.value ? `: ${l.value}` : ": still to agree"} <span className="text-muted">· {l.why}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
 }

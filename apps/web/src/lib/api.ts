@@ -29,6 +29,9 @@ export type RateQuote = {
   deliveredPct?: number | null;
   laneParcels?: number;
   effectiveCost?: number;
+  onTimePct?: number | null;
+  daysTypical?: number | null;
+  daysSlow?: number | null;
 };
 
 export type RateRequest = {
@@ -334,6 +337,9 @@ export type OrderDetail = {
   pickupFrom: { code: string; name: string; city: string; pincode: string };
   returnTo: { name: string; city: string } | null;
   rtoRisk: { score: number; level: "LOW" | "MEDIUM" | "HIGH"; reasons: string[] };
+  address: { score: number; band: "GOOD" | "OK" | "WEAK"; missing: string[]; good: string[] };
+  deliverySlot: string | null;
+  altAddress: string | null;
   canEdit: boolean;
   canEditPincode: boolean;
   canEditAll: boolean;
@@ -351,6 +357,7 @@ export type OrderDetail = {
     chargedWeightG: number;
     courierWeightG: number | null;
     expectedDelivery: string | null;
+    attempts: { scanned: number; disputed: number; counted: number };
     pickup: { id: string; slot: string; date: string; status: string; executive: string | null; manifestUrl: string } | null;
     labelUrl: string;
     packedAt: string | null;
@@ -766,6 +773,7 @@ export type Scorecard = {
   deliveries: { done: number; onTime: number; pct: number | null };
   failedDeliveryPct: number | null;
   rtoPct: number | null;
+  disputes: { attempts: number; disputed: number; pct: number | null };
   issues: { raised: number; askedOfThem: number; answeredInTime: number; answerPct: number | null; remindersIgnored: number; promisesMade: number; promisesBroken: number; waitingOnThem: number };
   score: number | null;
   usedPickupPct: number;
@@ -1089,3 +1097,30 @@ export const getAgentKpis = () => request<AgentKpis>("/api/agent/kpis");
 export const getToCheck = () => request<AgentDecisionRow[]>("/api/agent/to-check");
 export const checkDecision = (id: string, right: boolean) => request<unknown>(`/api/agent/decisions/${id}/check`, { method: "POST", body: JSON.stringify({ right }) });
 export const reverseDecision = (id: string) => request<unknown>(`/api/agent/decisions/${id}/reverse`, { method: "POST" });
+
+// 29 Dec: targets (objectives and key results), NPS, area types, money lost to returns, courier contracts.
+export type KeyResult = { key: string; objective: string; label: string; unit: string; better: "UP" | "DOWN"; target: number; targetSet: boolean; owner: string | null; value: number | null; score: number | null; onTrack: boolean | null };
+export type NpsBlock = { answers: number; promoters: number; passives: number; detractors: number; nps: number | null };
+export type Goals = {
+  days: number;
+  objectives: { objective: string; score: number | null; keyResults: KeyResult[] }[];
+  howScored: string;
+  zones: { zone: string; label: string; parcels: number; firstAttemptPct: number | null; target: number; promiseHours: number; met: boolean | null }[];
+  nps: { customers: NpsBlock; brand: NpsBlock; detractorNotes: { note: string | null; recommend: number | null; createdAt: string }[] };
+};
+export const getGoals = () => request<Goals>("/api/control/goals");
+export const setGoalTarget = (key: string, target: number, owner?: string) =>
+  request<unknown>(`/api/control/goals/${key}`, { method: "POST", body: JSON.stringify({ target, owner: owner || undefined }) });
+export const getSurvey = () => request<{ due: boolean; month: string; question: string }>("/api/control/survey");
+export const answerSurvey = (score: number, note?: string) =>
+  request<{ ok: boolean; message: string; referral: boolean }>("/api/control/survey", { method: "POST", body: JSON.stringify({ score, note: note || undefined }) });
+export type MoneyReport = {
+  days: number;
+  rto: { parcels: number; logisticsLost: number; perReturn: number | null; salesLost: number; codStuck: number };
+  costPerDelivered: number | null;
+  reattempts: { tried: number; saved: number; salesSaved: number; returnCostAvoided: number };
+  note: string;
+};
+export const getMoneyReport = (days = 30) => request<MoneyReport>(`/api/control/money?days=${days}`);
+export type ContractRow = { code: string; name: string; backupOnly: boolean; inContract: number; total: number; lines: { item: string; status: "IN_CONTRACT" | "TO_AGREE"; value: string | null; why: string }[] };
+export const getContracts = () => request<ContractRow[]>("/api/couriers/contracts");

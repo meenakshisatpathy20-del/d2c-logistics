@@ -1,3 +1,5 @@
+import { zoneType } from '../common/zone.js';
+import { RiskService } from './risk.service.js';
 import { randomInt } from 'node:crypto';
 import { ewayMessage, needsEway } from '../common/eway.js';
 import { termsFor } from '../couriers/claims.js';
@@ -6,7 +8,7 @@ import { AlertsService } from '../alerts/alerts.service.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { closedReason, hoursLabel, istDayStart, nextBookableSlot, slotFits, slotLabel, slotWindow } from '../common/ist.js';
-import { BookingError, CouriersService, RELIABLE_PICKUP_PCT } from '../couriers/couriers.service.js';
+import { BookingError, CouriersService, RELIABLE_PICKUP_PCT, isAggregator } from '../couriers/couriers.service.js';
 import { sameOrder } from '../common/order-number.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { laneBlocks } from '../couriers/lane-guard.js';
@@ -14,7 +16,6 @@ import { BillingService } from '../billing/billing.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookOrder, BulkBook } from './booking.schema.js';
 import { initials, laneFor } from './lanes.js';
-import { rtoRisk } from '../common/rto-risk.js';
 import { openSlot } from '../common/open-slot.js';
 import { guardOn, type GuardResult } from '../payments/payment-guard.js';
 import { PaymentLedgerService } from '../payments/payment-ledger.service.js';
@@ -25,6 +26,7 @@ export class ShipmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly couriers: CouriersService,
+    private readonly risk: RiskService,
     private readonly brands: BrandService,
     private readonly ledger: PaymentLedgerService,
     private readonly alerts: AlertsService,
@@ -138,10 +140,12 @@ export class ShipmentsService {
       }
     }
 
-    const pastReturns = await this.prisma.shipment.count({
-      where: { brandId, status: { in: ['RTO_INITIATED', 'RTO_DELIVERED'] }, order: { customerPhone: input.customerPhone } },
-    });
-    const risk = rtoRisk({ paymentMode: input.paymentMode, orderValue: input.orderValue, codAdvance: advance, pincode: input.pincode, addressLine: input.addressLine, pastReturns });
+    // D4/D6/D7: the return risk and the address score from our own history, with reasons.
+    const { risk, address } = await this.risk.assess(brandId, {
+      id: existing?.id, customerPhone: input.customerPhone, pincode: input.pincode, addressLine: input.addressLine, city: input.city, state: input.state,
+      paymentMode: input.paymentMode, orderValue: input.orderValue, codAdvance: advance, items: existing?.items ?? [{ name: input.productName ?? 'Order items' }],
+      addressLat: existing?.addressLat ?? null, digipin: existing?.digipin ?? null,
+    }, now);
 
     const orderData = {
       productBrand: input.productBrand,
@@ -165,6 +169,8 @@ export class ShipmentsService {
       // The store's own item list (names, SKUs, quantities) is kept; a hand-typed product replaces it.
       items: !input.productName && Array.isArray(existing?.items) && existing.items.length ? (existing.items as Prisma.InputJsonValue) : [{ name: input.productName ?? 'Order items', qty: 1, price: input.orderValue }],
       rtoRisk: risk.score,
+      addressScore: address.score,
+      addressMissing: address.missing.filter((m) => !m.includes('optional')),
       ...(ewayBill ? { ewayBill } : {}),
     };
 
@@ -192,7 +198,7 @@ export class ShipmentsService {
     // A courier picked by hand is not swapped silently; the error names the next best one.
     const candidates = input.courierCode
       ? [quote]
-      : [quote, ...quotes.filter((q) => q.serviceable && q !== quote).sort((a, b) => Number(b.pickupOnTimePct >= RELIABLE_PICKUP_PCT) - Number(a.pickupOnTimePct >= RELIABLE_PICKUP_PCT) || a.total - b.total)];
+      : [quote, ...quotes.filter((q) => q.serviceable && q !== quote).sort((a, b) => Number(isAggregator(a.courierCode)) - Number(isAggregator(b.courierCode)) || Number(b.pickupOnTimePct >= RELIABLE_PICKUP_PCT) - Number(a.pickupOnTimePct >= RELIABLE_PICKUP_PCT) || a.total - b.total)];
     const failures: Array<{ courierCode: string; courierName: string; reason: string }> = [];
     let chosen: { quote: (typeof quotes)[number]; booked: Awaited<ReturnType<CouriersService['bookWith']>>; slotStart: Date; slotEnd: Date } | null = null;
     for (const q of candidates) {
@@ -299,7 +305,10 @@ export class ShipmentsService {
           // High-value prepaid: the customer gives this code at the door, so "delivered, not received" cannot happen quietly.
           deliveryCode: input.paymentMode === 'PREPAID' && input.orderValue >= Number((await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { deliveryCodeAbove: true } })).deliveryCodeAbove) ? String(randomInt(1000, 10000)) : null,
           etaDays: picked.etaDays,
-          expectedDelivery: booked.expectedDelivery,
+          // E2: the promise comes from this courier's own record to this area: its slow-case days to
+          // the first attempt, when we have enough parcels to know (never earlier than the courier says).
+          // A6: an unplanned area (village, basti, chawl) gets one more day, so the promise is kept.
+          expectedDelivery: withZoneDay(promiseFrom(booked.expectedDelivery, this.couriers.laneTiming(picked.courierCode, input.pincode).daysSlow, now), input.addressLine),
           pickupId: pickup.id,
           lastScanAt: now,
           idempotencyKey: input.idempotencyKey,
@@ -581,4 +590,16 @@ function itemName(items: unknown): string {
 
 function maskPhone(phone: string): string {
   return phone.length === 10 ? `${phone.slice(0, 2)}xxxxxx${phone.slice(-2)}` : phone;
+}
+
+/** E2: the later of the courier's own date and booking time plus its slow-case days here (rounded up). */
+export function promiseFrom(courierDate: Date | null | undefined, daysSlow: number | null, now: Date): Date | null {
+  if (daysSlow == null) return courierDate ?? null;
+  const ours = new Date(now.getTime() + Math.ceil(daysSlow) * 86_400_000);
+  return !courierDate || ours > courierDate ? ours : courierDate;
+}
+
+/** A6: 24 h more for unplanned areas, where finding the door takes longer. */
+export function withZoneDay(d: Date | null, addressLine: string): Date | null {
+  return d && zoneType(addressLine) === 'UNPLANNED' ? new Date(d.getTime() + 86_400_000) : d;
 }

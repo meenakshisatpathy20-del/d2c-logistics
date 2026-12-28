@@ -1,3 +1,5 @@
+import { callsBefore } from '../calls/calls.js';
+import { attemptEvidence } from '../tracking/attempt-evidence.js';
 import { overCap, recordAttempt } from '../auth/attempts.js';
 import { customerRef } from '../issues/customer-ref.js';
 import { createHash, randomInt } from 'node:crypto';
@@ -265,6 +267,9 @@ export class TrackService {
       canRate: status === 'DELIVERED' && !!s && !(await this.prisma.deliveryRating.findUnique({ where: { shipmentId: s.id }, select: { id: true } })),
       requests: o.redFlags.map((f) => ({ title: f.type === 'DETAILS_CHANGED' ? `New ${/phone and address/.test(f.title) ? 'phone and address' : /phone/.test(f.title) ? 'phone number' : 'address'} sent to the courier` : CUSTOMER_TITLE[f.type] ?? f.title, at: f.createdAt, open: !f.resolvedAt, outcome: customerOutcome(f.outcome) })),
       language: o.language === 'hi' ? 'hi' : 'en',
+      // A5: the delivery time and second address the customer chose.
+      deliverySlot: o.deliverySlot,
+      altAddress: o.altAddress,
       altPhone: o.altPhone ? `••••••${o.altPhone.slice(-4)}` : null,
       digipin: o.digipin,
       pinned: o.addressLat !== null,
@@ -276,13 +281,13 @@ export class TrackService {
   }
 
   /** The customer's delivery rating: once per parcel, after delivery. A low one with "did not call" is a case. */
-  async rate(token: string | undefined, b: { stars: number; calledFirst?: boolean; note?: string }, now = new Date()) {
+  async rate(token: string | undefined, b: { stars: number; calledFirst?: boolean; note?: string; recommend?: number }, now = new Date()) {
     const id = this.orderIdFrom(token, now);
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id }, include: { shipments: { where: { status: 'DELIVERED' }, orderBy: { createdAt: 'desc' }, take: 1 } } });
     const s = o.shipments[0];
     if (!s) throw new BadRequestException('You can rate the delivery once it is delivered.');
     if (await this.prisma.deliveryRating.findUnique({ where: { shipmentId: s.id } })) return { ok: true, message: 'Thank you, we already have your rating.' };
-    await this.prisma.deliveryRating.create({ data: { brandId: o.brandId, shipmentId: s.id, courierCode: s.courierCode, stars: b.stars, calledFirst: b.calledFirst ?? null, note: b.note?.slice(0, 300) || null, createdAt: now } });
+    await this.prisma.deliveryRating.create({ data: { brandId: o.brandId, shipmentId: s.id, courierCode: s.courierCode, stars: b.stars, calledFirst: b.calledFirst ?? null, note: b.note?.slice(0, 300) || null, recommend: b.recommend ?? null, createdAt: now } });
     if (b.stars <= 2) {
       const owner = await this.brands.ownerFor('SUPPORT', o.brandId);
       await this.prisma.redFlag.create({
@@ -294,7 +299,56 @@ export class TrackService {
         },
       });
     }
+    // N1: a detractor (0-6 on "would you recommend this shop?") is followed up by a person, even with good stars.
+    if (b.recommend != null && b.recommend <= 6 && b.stars > 2) {
+      await this.prisma.redFlag.create({
+        data: {
+          brandId: o.brandId, orderId: o.id, shipmentId: s.id, courierCode: s.courierCode, type: 'DETRACTOR', severity: 'WARNING',
+          title: `#${o.orderNumber}: customer would not recommend the shop (${b.recommend}/10)`,
+          message: `${o.customerName} gave ${b.recommend} of 10 for recommending the shop${b.note ? `: "${b.note.slice(0, 200)}"` : ''}. Ask what went wrong and fix it.`,
+          action: 'Call the customer and fix what went wrong', ownerId: (await this.brands.ownerFor('SUPPORT', o.brandId))?.id,
+          waitingOn: 'OURS', waitingSince: now, dueAt: new Date(now.getTime() + 48 * HOUR), createdAt: now,
+        },
+      });
+    }
+    // A promoter (9-10) is asked to share the shop: happy customers bring the next ones.
+    if (b.recommend != null && b.recommend >= 9) {
+      const brand = await this.prisma.brand.findUnique({ where: { id: o.brandId }, select: { name: true } });
+      return { ok: true, message: 'Thank you! Glad it went well.', share: { text: `I ordered from ${brand?.name ?? 'this shop'} and it arrived on time. Try them:`, brand: brand?.name ?? null } };
+    }
     return { ok: true, message: 'Thank you for rating your delivery.' };
+  }
+
+  /**
+   * A5: the customer picks a delivery time (morning, daytime, evening) and can add a second address,
+   * such as an office. Saved on the order; if the parcel is already with the courier, the courier is
+   * told in its group (one case per parcel, updated if the customer changes it again).
+   */
+  async setPreferences(token: string | undefined, b: { slot?: 'MORNING' | 'DAYTIME' | 'EVENING' | null; altAddress?: string | null }, now = new Date()) {
+    const id = this.orderIdFrom(token, now);
+    const o = await this.prisma.order.update({
+      where: { id },
+      data: { ...(b.slot !== undefined ? { deliverySlot: b.slot } : {}), ...(b.altAddress !== undefined ? { altAddress: b.altAddress?.trim().slice(0, 300) || null } : {}) },
+      include: { shipments: { where: { status: { in: ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'NDR'] } }, include: { courier: true }, take: 1 } },
+    });
+    const s = o.shipments[0];
+    const words = { MORNING: 'morning (9 am to 12 pm)', DAYTIME: 'daytime (12 pm to 5 pm)', EVENING: 'evening (5 pm to 8 pm)' } as const;
+    const text = [o.deliverySlot ? `deliver in the ${words[o.deliverySlot as keyof typeof words] ?? o.deliverySlot.toLowerCase()}` : null, o.altAddress ? `if not home, try the second address: ${o.altAddress}` : null].filter(Boolean).join('; ');
+    if (s && text) {
+      const msg = `Customer request for AWB ${s.awb}: ${text}.`;
+      const open = await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'DELIVERY_PREFERENCE', resolvedAt: null } });
+      const flag = open
+        ? await this.prisma.redFlag.update({ where: { id: open.id }, data: { message: msg, waitingOn: 'COURIER', waitingSince: now } })
+        : await this.prisma.redFlag.create({
+            data: {
+              brandId: o.brandId, orderId: o.id, shipmentId: s.id, courierCode: s.courierCode, type: 'DELIVERY_PREFERENCE', severity: 'WARNING',
+              title: `${s.awb}: customer's delivery time`, message: msg, action: 'Courier confirms the delivery time is noted',
+              ownerId: (await this.brands.ownerFor('SUPPORT', o.brandId))?.id, waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 12 * HOUR), createdAt: now,
+            },
+          });
+      await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'ASK', actorName: `${o.customerName} (customer)`, actorParty: 'SYSTEM', body: msg, via: 'TRACKING_PAGE', createdAt: now } });
+    }
+    return { ok: true, slot: o.deliverySlot, altAddress: o.altAddress, message: s ? 'Saved. We have told the courier.' : 'Saved. The courier gets it with the parcel.' };
   }
 
   async request(token: string | undefined, body: { kind: RequestKind; date?: string; address?: string; pincode?: string; text?: string; reason?: ReturnReason; phone?: string; lat?: number; lng?: number; digipin?: string; exchangeFor?: string }, now = new Date()) {
@@ -507,11 +561,17 @@ export class TrackService {
       }
       return { ok: true, token: view, message: 'Thank you. Pick a new day or fix the address so the next attempt works.' };
     }
+    // A2: a disputed attempt does not count toward the courier's three attempts.
+    const updated = await this.prisma.shipment.update({ where: { id: s.id }, data: { disputedAttempts: { increment: 1 } }, select: { attemptCount: true, disputedAttempts: true } });
+    const counted = Math.max(0, updated.attemptCount - updated.disputedAttempts);
+    // A1: the three signals, so the courier gets evidence, not an accusation.
+    const ev = attemptEvidence({ customerSaid: 'NOBODY_CAME', calls: await callsBefore(this.prisma, s.id, s.brandId, new Date(t.at)), scanLocation: s.events[0]?.location, deliveryCity: s.order.city });
+    const evidence = ev.signals.map((x) => `${x.doubt ? '✗' : '✓'} ${x.text}`).join('. ');
     const flag = await this.prisma.redFlag.create({
       data: {
         brandId: s.brandId, orderId: s.orderId, shipmentId: s.id, courierCode: s.courierCode, type: 'FAKE_ATTEMPT', severity: 'CRITICAL',
         title: `${s.awb}: customer says nobody came`,
-        message: `AWB ${s.awb} was marked "${s.events[0]?.remark ?? 'delivery failed'}" on ${when}, but the customer says nobody came or called.${note ? ` Customer: "${note.slice(0, 200)}".` : ''} Please reattempt today and share the executive's name and call log.`,
+        message: `AWB ${s.awb} was marked "${s.events[0]?.remark ?? 'delivery failed'}" on ${when}, but the customer says nobody came or called.${note ? ` Customer: "${note.slice(0, 200)}".` : ''} Evidence: ${evidence}. This attempt does not count toward the three (counted so far: ${counted}). Please reattempt today and share the executive's name and call log.`,
         action: 'Courier reattempts today and shares the call log; claim the RTO charge if it returns',
         ownerId: (await this.brands.ownerFor('SUPPORT', s.brandId))?.id,
         waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 6 * HOUR), createdAt: now,

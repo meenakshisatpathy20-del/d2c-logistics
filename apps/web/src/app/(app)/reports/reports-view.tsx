@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Card, DemoBadge } from "@/components/ui/primitives";
-import { getDelayCost, getLatestSummary, getSavings, getScorecards, getOrders, getToday, sendSummaryNow, setAggregatorFee, type Summary } from "@/lib/api";
+import { getDelayCost, getLatestSummary, getMoneyReport, getSavings, getScorecards, getOrders, getToday, sendSummaryNow, setAggregatorFee, type Summary } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { useLive } from "@/lib/use-live";
 
@@ -21,6 +21,7 @@ export function ReportsView() {
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       {me && ["ADMIN", "FINANCE", "OPS"].includes(me.role) ? <SavingsCard /> : null}
+      {me && ["ADMIN", "FINANCE", "OPS"].includes(me.role) ? <RtoMoneyCard /> : null}
       <DailySummaryCard />
       <ScorecardsCard />
       <DelayCostCard />
@@ -181,6 +182,7 @@ function ScorecardsCard() {
               <th className="py-1.5 text-right">Delivered on time</th>
               <th className="py-1.5 text-right">Failed deliveries</th>
               <th className="py-1.5 text-right">Returns</th>
+              <th className="py-1.5 text-right" title="Failed attempts the customer says never happened">&ldquo;Nobody came&rdquo;</th>
               <th className="py-1.5 text-right">Answered in 2 h</th>
               <th className="py-1.5 text-right">Reminders ignored</th>
               <th className="py-1.5 text-right">Promises broken</th>
@@ -199,6 +201,7 @@ function ScorecardsCard() {
                 <Pct v={c.deliveries.pct} n={c.deliveries.done} bad={85} />
                 <Pct v={c.failedDeliveryPct} high={20} />
                 <Pct v={c.rtoPct} high={15} />
+                <Pct v={c.disputes?.pct ?? null} high={5} />
                 <Pct v={c.issues.answerPct} n={c.issues.askedOfThem} bad={80} />
                 <Num v={c.issues.remindersIgnored} warn={3} />
                 <Num v={c.issues.promisesBroken} warn={1} />
@@ -358,6 +361,45 @@ function DailySummaryCard() {
           ) : null}
         </>
       )}
+    </Card>
+  );
+}
+
+/** D3 + D8: what returns cost in rupees, what one delivered order costs, and what the fast reattempt saved. */
+function RtoMoneyCard() {
+  const [days, setDays] = useState<7 | 30 | 90>(30);
+  const load = useCallback(() => getMoneyReport(days), [days]);
+  const { data } = useLive(load, 120_000);
+  return (
+    <Card className="p-5 lg:col-span-2">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[15px] font-semibold text-ink">Money lost to returns</h2>
+          <p className="mt-0.5 text-[13px] text-muted">What each returned parcel costs us, and what the fast reattempt saved.</p>
+        </div>
+        <div className="flex rounded-lg border border-line p-0.5 text-[12.5px]">
+          {([7, 30, 90] as const).map((d) => (
+            <button key={d} type="button" onClick={() => setDays(d)} className={`rounded-md px-2.5 py-1 ${days === d ? "bg-navy text-white" : "text-ink-2"}`}>
+              {d} days
+            </button>
+          ))}
+        </div>
+      </div>
+      {data ? (
+        <>
+          <dl className="mt-4 grid grid-cols-2 gap-4 text-center md:grid-cols-4">
+            <Stat label="Sales that came back" value={formatINR(data.rto.salesLost)} warn={data.rto.salesLost > 0} />
+            <Stat label={`Freight and handling on ${data.rto.parcels} returns`} value={formatINR(data.rto.logisticsLost)} warn={data.rto.logisticsLost > 0} />
+            <Stat label="Per return" value={data.rto.perReturn === null ? "–" : formatINR(data.rto.perReturn)} />
+            <Stat label="Shipping cost per delivered order" value={data.costPerDelivered === null ? "–" : formatINR(data.costPerDelivered)} />
+          </dl>
+          {data.rto.codStuck ? <p className="mt-3 text-[12.5px] text-ink-2">{formatINR(data.rto.codStuck)} of the returned sales was cash on delivery, never collected.</p> : null}
+          <p className="mt-2 text-[12.5px] text-ink-2">
+            The fast reattempt saved <b className="text-ink">{data.reattempts.saved}</b> of {data.reattempts.tried} parcels that failed once: {formatINR(data.reattempts.salesSaved)} in sales kept and {formatINR(data.reattempts.returnCostAvoided)} of return cost avoided.
+          </p>
+          <p className="mt-2 text-[12px] text-muted">{data.note}</p>
+        </>
+      ) : null}
     </Card>
   );
 }

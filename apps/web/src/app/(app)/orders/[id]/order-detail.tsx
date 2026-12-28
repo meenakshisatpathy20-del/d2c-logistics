@@ -284,6 +284,16 @@ export function OrderDetailView({ id }: { id: string }) {
                     ) : null}
                   </p>
                 ) : null}
+                {live && live.attempts?.scanned ? (
+                  <p className="mb-4 text-[13px] text-ink-2">
+                    Delivery attempts: <span className="font-semibold text-ink">{live.attempts.counted} of 3</span>
+                    {live.attempts.disputed ? (
+                      <span className="text-flag-red">
+                        {" "}· {live.attempts.disputed} disputed by the customer (not counted)
+                      </span>
+                    ) : null}
+                  </p>
+                ) : null}
                 <ol className="relative space-y-4 border-l-2 border-line pl-5">
                   {o.shipments
                     .flatMap((s) => s.events.map((e) => ({ ...e, courier: s.courier })))
@@ -448,6 +458,30 @@ export function OrderDetailView({ id }: { id: string }) {
               )}
             </div>
           </Card>
+
+          {o.address ? (
+            <Card>
+              <SectionTitle icon={<MapPin size={16} className={o.address.band === "WEAK" ? "text-flag-red" : "text-muted"} />} title={`Address · ${o.address.score}/100`} />
+              <div className="px-5 py-4 text-[12.5px]">
+                <p className={clsx("font-semibold", o.address.band === "WEAK" ? "text-flag-red" : o.address.band === "OK" ? "text-[#8a5a00]" : "text-[#0e6e05]")}>
+                  {o.address.band === "GOOD" ? "Easy to find" : o.address.band === "OK" ? "Could be clearer" : "Hard to find: ask the customer before shipping"}
+                </p>
+                {o.address.missing.length ? (
+                  <ul className="mt-2 space-y-1 text-ink-2">
+                    {o.address.missing.map((m) => (
+                      <li key={m}>• {o.address!.band === "GOOD" ? "Could add" : "Missing"}: {m}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {o.deliverySlot || o.altAddress ? (
+                  <p className="mt-2 text-ink-2">
+                    {o.deliverySlot ? `Customer prefers ${o.deliverySlot.toLowerCase()} delivery. ` : ""}
+                    {o.altAddress ? `Second address: ${o.altAddress}` : ""}
+                  </p>
+                ) : null}
+              </div>
+            </Card>
+          ) : null}
 
           <Card>
             <SectionTitle icon={<Package size={16} className="text-muted" />} title="Parcel and places" />

@@ -35,6 +35,8 @@ type View = {
   deliveryCode: string | null;
   canRate: boolean;
   language: "en" | "hi";
+  deliverySlot: "MORNING" | "DAYTIME" | "EVENING" | null;
+  altAddress: string | null;
   altPhone: string | null;
   digipin: string | null;
   pinned: boolean;
@@ -503,6 +505,7 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
       ) : null}
       {v.return ? <ReturnBox r={v.return} hi={hi} /> : null}
       {v.canRate ? <Rate token={token} hi={hi} onDone={onDone} /> : null}
+      {v.canChange && !v.delivered ? <DeliveryTime token={token} hi={hi} slot={v.deliverySlot} alt={v.altAddress} onDone={onDone} /> : null}
       {v.addressCheck ? (
         <div className="rounded-2xl border border-brand-amber bg-brand-amber-soft px-4 py-3 text-[14px] text-[#8a4b00]">
           <p className="font-bold">Please confirm your address before we ship</p>
@@ -612,17 +615,76 @@ function ReturnBox({ r, hi }: { r: NonNullable<View["return"]>; hi: boolean }) {
   );
 }
 
-/** One tap after delivery: stars, and whether the delivery person called first. */
+/** A5: when the customer is home, and a second address (office) if they are not. */
+function DeliveryTime({ token, hi, slot, alt, onDone }: { token: string; hi: boolean; slot: "MORNING" | "DAYTIME" | "EVENING" | null; alt: string | null; onDone: () => void }) {
+  const [pick, setPick] = useState(slot);
+  const [second, setSecond] = useState(alt ?? "");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const slots = [
+    { k: "MORNING", en: "Morning", hiL: "सुबह", time: "9–12" },
+    { k: "DAYTIME", en: "Afternoon", hiL: "दोपहर", time: "12–5" },
+    { k: "EVENING", en: "Evening", hiL: "शाम", time: "5–8" },
+  ] as const;
+  const save = async () => {
+    setBusy(true);
+    const r = await call<{ message: string }>("preferences", { method: "POST", token, body: JSON.stringify({ slot: pick, altAddress: second.trim() || null }) }).catch(() => null);
+    setBusy(false);
+    setMsg(r ? (hi ? "सेव हो गया. कूरियर को बता दिया है." : r.message) : hi ? "सेव नहीं हुआ, फिर से कोशिश करें." : "Could not save. Try again.");
+    if (r) onDone();
+  };
+  return (
+    <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
+      <p className="font-bold text-ink">{hi ? "आप कब घर पर होते हैं?" : "When are you usually home?"}</p>
+      <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label={hi ? "डिलीवरी का समय" : "Delivery time"}>
+        {slots.map((x) => (
+          <button key={x.k} type="button" role="radio" aria-checked={pick === x.k} onClick={() => setPick(x.k)} className={clsx("rounded-xl border px-2 py-2 text-center", pick === x.k ? "border-navy bg-navy text-white" : "border-line text-ink")}>
+            <span className="block font-semibold">{hi ? x.hiL : x.en}</span>
+            <span className={clsx("block text-[12px]", pick === x.k ? "text-white/80" : "text-muted")}>{x.time}</span>
+          </button>
+        ))}
+      </div>
+      <label className="mt-3 block text-[13px] text-muted">
+        {hi ? "दूसरा पता (जैसे ऑफ़िस), अगर घर पर न हों" : "Second address (like your office), if you are not home"}
+        <input className="mt-1 h-10 w-full rounded-xl border border-line px-3 text-[14px] text-ink" value={second} onChange={(e) => setSecond(e.target.value)} maxLength={300} />
+      </label>
+      <button type="button" disabled={busy || (!pick && !second.trim())} onClick={save} className="mt-3 h-10 w-full rounded-2xl bg-navy text-[14px] font-bold text-white disabled:opacity-50">
+        {hi ? "सेव करें" : "Save"}
+      </button>
+      {msg ? <p className="mt-2 text-[13px] text-ink-2" role="status">{msg}</p> : null}
+    </div>
+  );
+}
+
+/** One tap after delivery: stars, whether the delivery person called first, and would you recommend the shop (N1). */
 function Rate({ token, hi, onDone }: { token: string; hi: boolean; onDone: () => void }) {
   const [stars, setStars] = useState(0);
   const [called, setCalled] = useState<boolean | null>(null);
+  const [recommend, setRecommend] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [share, setShare] = useState<string | null>(null);
   const send = async () => {
     setBusy(true);
-    await call("rate", { method: "POST", token, body: JSON.stringify({ stars, calledFirst: called ?? undefined }) }).catch(() => null);
+    const r = await call<{ share?: { text: string } }>("rate", { method: "POST", token, body: JSON.stringify({ stars, calledFirst: called ?? undefined, recommend: recommend ?? undefined }) }).catch(() => null);
     setBusy(false);
-    onDone();
+    // A happy customer gets one tap to tell a friend; everyone else goes straight back.
+    if (r?.share) setShare(r.share.text);
+    else onDone();
   };
+  if (share) {
+    const text = `${share} ${typeof window !== "undefined" ? window.location.origin : ""}`;
+    return (
+      <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
+        <p className="font-bold text-ink">{hi ? "धन्यवाद! दोस्तों को बताएं?" : "Thank you! Tell a friend?"}</p>
+        <a href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer" className="mt-2 flex h-10 items-center justify-center rounded-2xl bg-brand-green text-[14px] font-bold text-white">
+          {hi ? "WhatsApp पर भेजें" : "Share on WhatsApp"}
+        </a>
+        <button type="button" onClick={onDone} className="mt-2 h-9 w-full text-[13px] text-muted">
+          {hi ? "अभी नहीं" : "Not now"}
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
       <p className="font-bold text-ink">{hi ? "डिलीवरी कैसी रही?" : "How was the delivery?"}</p>
@@ -640,6 +702,16 @@ function Rate({ token, hi, onDone }: { token: string; hi: boolean; onDone: () =>
             {b ? (hi ? "हाँ" : "Yes") : hi ? "नहीं" : "No"}
           </button>
         ))}
+      </div>
+      <div className="mt-3 text-[13px]">
+        <p className="text-muted">{hi ? "क्या आप इस दुकान को दोस्तों को सुझाएंगे? (0 = बिल्कुल नहीं, 10 = ज़रूर)" : "Would you recommend this shop to a friend? (0 = no, 10 = surely)"}</p>
+        <div className="mt-1.5 grid grid-cols-11 gap-1" role="radiogroup" aria-label={hi ? "0 से 10" : "0 to 10"}>
+          {Array.from({ length: 11 }, (_, i) => (
+            <button key={i} type="button" role="radio" aria-checked={recommend === i} onClick={() => setRecommend(i)} className={clsx("h-9 rounded-lg border text-[13px] font-semibold tabular-nums", recommend === i ? "border-navy bg-navy text-white" : "border-line text-ink")}>
+              {i}
+            </button>
+          ))}
+        </div>
       </div>
       <button disabled={!stars || busy} onClick={send} className="mt-3 h-10 w-full rounded-2xl bg-brand-orange text-[14px] font-bold text-white disabled:opacity-50">
         {hi ? "भेजें" : "Send rating"}

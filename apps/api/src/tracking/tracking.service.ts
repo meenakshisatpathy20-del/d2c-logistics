@@ -378,6 +378,9 @@ export class TrackingService {
     const failScan = status === 'NDR' || status === 'RTO_INITIATED' ? [...fresh].reverse().find((e) => e.status === 'NDR' || e.status === status) : undefined;
     const why = failScan ? reasonCode(failScan.remark, failScan.statusCode) : status === 'NDR' || status === 'RTO_INITIATED' ? ((s.failReason as ReturnType<typeof reasonCode> | null) ?? reasonCode(fresh.at(-1)?.remark)) : null;
     if (why) await this.prisma.shipment.update({ where: { id: s.id }, data: { failReason: why } });
+    // A2: each failed-attempt scan is counted; attempts the customer disputes are taken off (see track.service).
+    const newTries = fresh.filter((e) => e.status === 'NDR').length;
+    if (newTries) await this.prisma.shipment.update({ where: { id: s.id }, data: { attemptCount: { increment: newTries } } });
     if (status === 'NDR') {
       const calls = await callsBefore(this.prisma, s.id, brandId, lastScanAt);
       await this.raise(brandId, s.id, 'NDR', 'WARNING', 'SUPPORT', {
