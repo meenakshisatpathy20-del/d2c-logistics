@@ -73,7 +73,7 @@ export class PartnerService {
         about: f.shipment ? `#${f.shipment.order.orderNumber} · AWB ${f.shipment.awb} · ${f.shipment.order.city}` : f.pickup ? `${f.pickup.warehouse.name} pickup · ${slotLabel(f.pickup.slotStart)}` : 'Your account with us',
         yourTurn: f.waitingOn === 'COURIER',
         assignedToYou: !!contact && f.courierContactId === contact.id,
-        waitedMinutes: f.waitingSince ? Math.max(0, Math.round((now.getTime() - f.waitingSince.getTime()) / 60000)) : 0,
+        waitedMinutes: Math.max(0, Math.round((now.getTime() - (f.waitingSince ?? f.createdAt).getTime()) / 60000)),
         reminders: f.waitingOn === 'COURIER' ? f.reminderCount : 0,
         promiseAt: f.promiseAt,
         promisesBroken: f.promisesBroken,

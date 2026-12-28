@@ -27,13 +27,14 @@ export class CodService {
     const brandId = await this.brands.currentBrandId();
     const since = new Date(now.getTime() - 90 * 24 * HOUR);
     const shipments = await this.prisma.shipment.findMany({
-      where: { brandId, order: { paymentMode: 'COD', codAmount: { gt: 0 } }, events: { some: { status: 'DELIVERED', occurredAt: { gte: since } } } },
+      // Audit #16: COD due is what the courier was told at booking (older parcels: the order's COD).
+      where: { brandId, OR: [{ codDue: { gt: 0 } }, { codDue: null, order: { paymentMode: 'COD', codAmount: { gt: 0 } } }], events: { some: { status: 'DELIVERED', occurredAt: { gte: since } } } },
       include: { courier: true, order: true, events: { where: { status: 'DELIVERED' }, orderBy: { occurredAt: 'asc' }, take: 1 } },
     });
     const paid = await this.prisma.codRemittance.groupBy({ by: ['shipmentId'], where: { brandId, shipmentId: { in: shipments.map((s) => s.id) } }, _sum: { amount: true } });
     const paidBy = new Map(paid.map((p) => [p.shipmentId, Number(p._sum.amount ?? 0)]));
     const items = shipments.map((s) => {
-      const cod = Number(s.order.codAmount);
+      const cod = Number(s.codDue ?? s.order.codAmount);
       const remitted = paidBy.get(s.id) ?? 0;
       const st = codState({ cod, remitted, deliveredAt: s.events[0].occurredAt }, now);
       return { shipmentId: s.id, orderId: s.orderId, orderNumber: s.order.orderNumber, awb: s.awb, courierCode: s.courierCode, courier: s.courier.name, cod, remitted, deliveredAt: s.events[0].occurredAt, ...st };
@@ -55,17 +56,23 @@ export class CodService {
   }
 
   /** A courier's payout file: matched by AWB, one line per parcel. */
-  async importPayout(csv: string, now = new Date()) {
+  async importPayout(csv: string, now = new Date(), courierCode?: string | null) {
     const brandId = await this.brands.currentBrandId();
     const { rows, errors } = parsePayout(csv);
     const outcomes: { awb: string; result: string }[] = [];
     let matched = 0;
     for (const r of rows) {
-      const s = await this.prisma.shipment.findFirst({ where: { brandId, awb: r.awb }, include: { order: true } });
-      if (!s) {
-        outcomes.push({ awb: r.awb, result: 'Not one of our AWBs' });
+      // Audit #16: matched on the courier and the AWB, never the AWB alone (two couriers can share a number).
+      const found = await this.prisma.shipment.findMany({ where: { brandId, awb: r.awb, ...(courierCode ? { courierCode } : {}) }, include: { order: true }, take: 2 });
+      if (!found.length) {
+        outcomes.push({ awb: r.awb, result: courierCode ? 'Not one of our AWBs with this courier' : 'Not one of our AWBs' });
         continue;
       }
+      if (found.length > 1) {
+        outcomes.push({ awb: r.awb, result: 'This AWB is on parcels with more than one courier: pick the courier for this file' });
+        continue;
+      }
+      const s = found[0];
       await this.prisma.codRemittance.upsert({
         where: { courierCode_awb_reference: { courierCode: s.courierCode, awb: r.awb, reference: r.reference } },
         update: { amount: r.amount, remittedAt: r.remittedAt ?? now },
@@ -73,10 +80,10 @@ export class CodService {
       });
       matched++;
       const total = Number((await this.prisma.codRemittance.aggregate({ where: { shipmentId: s.id }, _sum: { amount: true } }))._sum.amount ?? 0);
-      const cod = Number(s.order.codAmount);
+      const cod = Number(s.codDue ?? (s.order.paymentMode === 'COD' ? s.order.codAmount : 0));
       outcomes.push({
         awb: r.awb,
-        result: s.order.paymentMode !== 'COD' ? 'Prepaid order: no COD was due' : total >= cod ? (total > cod ? `Paid ${rupees(total - cod)} more than the COD` : 'Paid in full') : `Short by ${rupees(cod - total)}`,
+        result: cod <= 0 ? 'Prepaid at booking: no COD was due' : total >= cod ? (total > cod ? `Paid ${rupees(total - cod)} more than the COD` : 'Paid in full') : `Short by ${rupees(cod - total)}`,
       });
     }
     this.ranAt = 0; // re-check the courier cases at once

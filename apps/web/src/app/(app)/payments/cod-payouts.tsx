@@ -15,6 +15,7 @@ const day = (d: string) => new Date(d).toLocaleDateString("en-IN", { timeZone: "
 export function CodPayouts({ canImport }: { canImport: boolean }) {
   const { data, refresh } = useLive(getCod, 60_000);
   const [csv, setCsv] = useState("");
+  const [courier, setCourier] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Awaited<ReturnType<typeof importCodPayout>> | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -23,7 +24,7 @@ export function CodPayouts({ canImport }: { canImport: boolean }) {
     setBusy(true);
     setErr(null);
     try {
-      setResult(await importCodPayout(csv));
+      setResult(await importCodPayout(csv, courier || null));
       setCsv("");
       await refresh();
     } catch (e) {
@@ -112,6 +113,12 @@ export function CodPayouts({ canImport }: { canImport: boolean }) {
         <div className="mt-5 rounded-2xl border border-dashed border-line p-4">
           <p className="text-[13px] font-semibold text-ink">Add a courier&apos;s payout file</p>
           <p className="mt-0.5 text-[12.5px] text-muted">Paste the CSV: AWB, amount, UTR (or payout ID) and date. Column names like Waybill, COD Amount and UTR No work too.</p>
+          <select value={courier} onChange={(e) => setCourier(e.target.value)} className={clsx(inputClass, "mt-2 max-w-xs")} aria-label="Courier who sent this file">
+            <option value="">Courier who sent this file…</option>
+            {data.couriers.map((c) => (
+              <option key={c.code} value={c.code}>{c.name}</option>
+            ))}
+          </select>
           <textarea
             value={csv}
             onChange={(e) => setCsv(e.target.value)}

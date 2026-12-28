@@ -146,7 +146,7 @@ function IssueCard({ i }: { i: PartnerIssue }) {
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] font-medium">
         {!i.promiseAt ? (
           <span className={clsx("inline-flex items-center gap-1 rounded-full px-2 py-0.5", i.yourTurn ? "bg-flag-red-soft text-flag-red" : "bg-page text-ink-2")}>
-            <Clock size={12} /> {i.yourTurn ? `Waiting on you ${waited(i.waitedMinutes)}` : `Waiting ${waited(i.waitedMinutes)}`}
+            <Clock size={12} /> {i.yourTurn ? `Waiting on you ${waited(i.waitedMinutes)}` : `Open ${waited(i.waitedMinutes)}`}
           </span>
         ) : null}
         {i.reminders ? (

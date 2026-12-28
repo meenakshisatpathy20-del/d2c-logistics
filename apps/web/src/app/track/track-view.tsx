@@ -174,7 +174,7 @@ export function TrackView() {
   const find = (e: FormEvent) => {
     e.preventDefault();
     run(async () =>
-      setChallenge(mode === "phone" ? await call("phone/start", { method: "POST", body: JSON.stringify({ phone }) }) : await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })),
+      setChallenge(mode === "phone" ? await call("phone/start", { method: "POST", body: JSON.stringify({ phone, ...(params.get("brand") ? { brand: params.get("brand") } : {}) }) }) : await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })),
     );
   };
   const verify = (e: FormEvent) => {
@@ -363,7 +363,7 @@ function OrderCard({ v }: { v: View }) {
         </ol>
       ) : null}
       <div className="space-y-1 px-6 py-5 text-[14px] text-ink-2">
-        <p className="flex items-start gap-2"><MapPin size={16} className="mt-0.5 shrink-0 text-muted" /> {v.addressLine}, {v.city} {v.pincode}{v.digipin ? ` · DIGIPIN ${v.digipin}` : ""}</p>
+        <p className="flex items-start gap-2"><MapPin size={16} className="mt-0.5 shrink-0 text-muted" /> {v.addressLine.toLowerCase().includes(v.city.toLowerCase()) ? v.addressLine : `${v.addressLine}, ${v.city}`} {v.pincode}{v.digipin ? ` · DIGIPIN ${v.digipin}` : ""}</p>
         {v.altPhone ? <p className="flex items-center gap-2"><Phone size={16} className="text-muted" /> {hi ? "दूसरा नंबर" : "Also call"} {v.altPhone}</p> : null}
         {v.courier ? <p className="flex items-center gap-2"><Truck size={16} className="text-muted" /> {v.courier}{v.awb ? ` · AWB ${v.awb}` : ""}</p> : null}
         <p className="flex items-center gap-2"><PackageCheck size={16} className="text-muted" /> {v.items.map((i) => `${i.name}${i.qty > 1 ? ` × ${i.qty}` : ""}`).join(", ")}</p>

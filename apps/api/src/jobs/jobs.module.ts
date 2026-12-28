@@ -30,6 +30,11 @@ import { TodayController } from '../today/today.controller.js';
 import { TodayService } from '../today/today.service.js';
 import { TrackingService } from '../tracking/tracking.service.js';
 import { JobsService } from './jobs.service.js';
+import { ControlController } from '../control/control.controller.js';
+import { ControlService } from '../control/control.service.js';
+import { KpiService } from '../control/kpi.service.js';
+import { ProofService } from '../control/proof.service.js';
+import { GuardService } from '../agent/guard.service.js';
 import { ReturnsModule } from '../returns/returns.module.js';
 import { InboundController } from '../inbound/inbound.controller.js';
 import { InboundService } from '../inbound/inbound.service.js';
@@ -38,8 +43,8 @@ import { ReachController, ReachService } from './reach.service.js';
 
 @Module({
   imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule, ReturnsModule],
-  controllers: [ReachController, CallsController, InvoicesController, PickupsController, InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
-  providers: [ReachService, InvoicesService, InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
+  controllers: [ControlController, ReachController, CallsController, InvoicesController, PickupsController, InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
+  providers: [GuardService, ControlService, ProofService, KpiService, ReachService, InvoicesService, InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
   exports: [JobsService, ReachService],
 })
 export class JobsModule {}

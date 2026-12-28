@@ -288,6 +288,8 @@ export class ShipmentsService {
           orderId: order.id,
           courierCode: picked.courierCode,
           awb: booked.awb,
+          // Audit #16: what the courier was told to collect, kept even if the order changes later.
+          codDue: order.paymentMode === 'COD' ? order.codAmount : 0,
           isDemo: adapter.mode === 'DEMO',
           status: 'BOOKED',
           chargedAmount: booked.chargedAmount,

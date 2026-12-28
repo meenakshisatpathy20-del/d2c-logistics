@@ -21,6 +21,8 @@ import { type ReactNode, useCallback, useState } from "react";
 import { costText, IssueChips, PARTY_NAME, PARTY_TONE, WaitingOn } from "@/components/issues/issue-bits";
 import { Badge, Button, Card, Field, inputClass } from "@/components/ui/primitives";
 import { issuePhotoUrl, actOnIssue, chaseIssue, getIssue, type IssueAction, type IssueDetail, type Party } from "@/lib/api";
+import { LevelChip, STAGE } from "@/components/issues/issue-bits";
+import { ScanList } from "@/components/issues/scan-list";
 import { useLive } from "@/lib/use-live";
 
 const when = (iso: string) =>
@@ -91,6 +93,7 @@ export function IssueRoom({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <span className={clsx("size-2.5 rounded-full", !issue.open ? "bg-brand-green" : issue.severity === "critical" ? "bg-flag-red" : "bg-brand-amber")} />
           <h1 className="font-display text-[24px] font-bold tracking-tight text-navy">{issue.title}</h1>
+          <LevelChip r={issue} />
           {issue.open ? <IssueChips r={issue} /> : <Badge tone="green">Solved: {issue.outcome}</Badge>}
           {!issue.open && issue.canReopen ? (
             <button
@@ -149,10 +152,14 @@ export function IssueRoom({ id }: { id: string }) {
         ) : null}
       </div>
 
+      <CaseLife issue={issue} busy={busy} run={run} />
+
       {msg ? <p className={clsx("mb-4 rounded-lg px-3 py-2 text-[13px] font-medium", msg.ok ? "bg-brand-green-soft text-[#0e6e05]" : "bg-flag-red-soft text-flag-red")}>{msg.text}</p> : null}
 
       <div className="grid gap-6 xl:grid-cols-[1fr_340px] [&>*]:min-w-0">
         <div className="space-y-5">
+          {issue.shipment ? <ScanList shipmentId={issue.shipment.id} /> : null}
+          {issue.playbook ? <PlaybookCard p={issue.playbook} /> : null}
           <Card>
             <h2 className="border-b border-line px-5 py-3.5 text-[14.5px] font-semibold text-ink">What happened, in order</h2>
             <ol className="space-y-4 px-5 py-4">
@@ -479,5 +486,86 @@ function Action({ icon, onClick, children }: { icon: ReactNode; onClick: () => v
     <button onClick={onClick} className="flex h-10 w-full items-center gap-2 rounded-lg border border-line px-3 text-left text-[13px] font-medium text-ink-2 hover:bg-page">
       {icon} {children}
     </button>
+  );
+}
+
+const STEPS = ["NEW", "TRIAGED", "UNDER_REVIEW", "RESOLVED", "ACCEPTED"] as const;
+
+/**
+ * The case's life in one line: new → taken on → being worked → solved → confirmed right.
+ * "Take this on" says someone owns it now; after it is solved, a person confirms the fix was
+ * right or marks it wrong (that goes to the founder and counts against the rule that raised it).
+ */
+function CaseLife({ issue, busy, run }: { issue: IssueDetail; busy: boolean; run: (a: IssueAction, ok?: string) => Promise<boolean> }) {
+  const stage = issue.stage ?? (issue.open ? "NEW" : "RESOLVED");
+  const at = STEPS.indexOf(stage === "CLOSED" ? "ACCEPTED" : stage);
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5">
+      <ol className="flex flex-wrap items-center gap-1 text-[12px]">
+        {STEPS.map((k, i) => (
+          <li key={k} className="flex items-center gap-1">
+            <span className={clsx("rounded-full px-2 py-0.5", i < at ? "bg-brand-green-soft text-[#0e6e05]" : i === at ? "bg-navy font-semibold text-white" : "text-faint")}>{STAGE[k]}</span>
+            {i < STEPS.length - 1 ? <span className="text-faint">›</span> : null}
+          </li>
+        ))}
+      </ol>
+      {issue.impact && issue.open ? <span className="text-[12px] text-muted">Why this priority: {issue.impact.why}</span> : null}
+      {issue.incidentId ? (
+        <Link href={`/incidents?i=${issue.incidentId}`} className="text-[12.5px] font-medium text-brand-blue hover:underline">
+          Part of an incident: see all parcels
+        </Link>
+      ) : null}
+      <span className="ml-auto flex gap-2">
+        {issue.open && stage === "NEW" ? (
+          <button disabled={busy} onClick={() => void run({ kind: "ack" }, "You have taken this on. The clock now counts from here.")} className="rounded-lg bg-navy px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-navy-2 disabled:opacity-50">
+            Take this on
+          </button>
+        ) : null}
+        {!issue.open && !issue.verdict ? (
+          <>
+            <button disabled={busy} onClick={() => void run({ kind: "verdict", verdict: "AGREED" }, "Thanks. Confirmed fixes teach the rules what works.")} className="rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:bg-page disabled:opacity-50">
+              Fix was right
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => {
+                const note = window.prompt("What was wrong with this case? The founder sees your note.");
+                if (note !== null) void run({ kind: "verdict", verdict: "WRONG", ...(note.trim() ? { note: note.trim() } : {}) }, "Marked wrong. The founder has been told.");
+              }}
+              className="rounded-lg border border-flag-red/40 px-3 py-1.5 text-[12.5px] font-semibold text-flag-red hover:bg-flag-red-soft disabled:opacity-50"
+            >
+              Case was wrong
+            </button>
+          </>
+        ) : null}
+        {issue.verdict ? <span className={clsx("text-[12.5px] font-medium", issue.verdict === "AGREED" ? "text-[#0e6e05]" : "text-flag-red")}>{issue.verdict === "AGREED" ? "Confirmed right" : `Marked wrong${issue.verdictNote ? `: ${issue.verdictNote}` : ""}`}</span> : null}
+      </span>
+    </div>
+  );
+}
+
+const WHO: Record<string, string> = { AGENT: "Agent", OURS: "Us", COURIER: "Courier", VENDOR: "Vendor", CUSTOMER: "Customer" };
+
+/** F1: the same steps for every case of this kind, and what the agent may and may not do. */
+function PlaybookCard({ p }: { p: NonNullable<IssueDetail["playbook"]> }) {
+  return (
+    <details className="rounded-2xl border border-line bg-white">
+      <summary className="cursor-pointer px-5 py-3 text-[14px] font-semibold text-ink">Playbook: {p.title}</summary>
+      <div className="px-5 pb-4 text-[13px]">
+        <ol className="space-y-1.5">
+          {p.steps.map((s, i) => (
+            <li key={i} className="flex gap-2">
+              <span className="w-5 shrink-0 text-faint">{i + 1}.</span>
+              <span className="w-20 shrink-0 font-medium text-ink-2">{WHO[s.who] ?? s.who}</span>
+              <span className="flex-1 text-ink">{s.do}</span>
+              <span className="shrink-0 text-muted">{s.within}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-3 text-ink-2"><b>Closes when:</b> {p.closesWhen}</p>
+        <p className="mt-1 text-ink-2"><b>The agent may:</b> {p.agentMay.join(" · ")}</p>
+        <p className="mt-1 text-ink-2"><b>Only a person:</b> {p.personOnly.join(" · ")}</p>
+      </div>
+    </details>
   );
 }

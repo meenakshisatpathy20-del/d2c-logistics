@@ -1,3 +1,4 @@
+import { RetryableError, withRetry } from '../retry.js';
 import { Logger } from '@nestjs/common';
 import { courierTime } from '../../tracking/events.js';
 import type { BookingRequest, BookingResult, CourierAdapter, RateQuote, RateRequest, ScanStatus, TrackingScan } from '../courier.types.js';
@@ -85,6 +86,12 @@ export class DelhiveryAdapter implements CourierAdapter {
   }
 
   private async call<T>(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<T> {
+    // Reads are retried with backoff; a booking or any other write is sent once.
+    const read = !init.method || init.method === 'GET';
+    return read ? withRetry(() => this.once<T>(path, init)) : this.once<T>(path, init);
+  }
+
+  private async once<T>(path: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<T> {
     const res = await fetch(`${this.base}${path}`, {
       ...init,
       headers: { Authorization: `Token ${this.token}`, Accept: 'application/json', ...init.headers },
@@ -92,6 +99,7 @@ export class DelhiveryAdapter implements CourierAdapter {
     });
     const text = await res.text();
     if (res.status === 401 || res.status === 403) throw new Error('Delhivery authentication failed: check the API token');
+    if (res.status >= 500 || res.status === 429) throw new RetryableError(`Delhivery HTTP ${res.status}: ${text.slice(0, 160)}`);
     if (!res.ok) throw new Error(`Delhivery HTTP ${res.status}: ${text.slice(0, 160)}`);
     try {
       return JSON.parse(text) as T;

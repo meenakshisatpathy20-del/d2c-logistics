@@ -8,6 +8,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { RAISED } from '../issues/issue-rules.js';
 import { PickupsService } from '../pickups/pickups.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { GuardService } from './guard.service.js';
 import { llmPhoto, llmReply } from './llm.js';
 import { type Confidence, exifTakenAt, proofVerdict, type Shows } from './proof.js';
 import type { Reading } from './triage.js';
@@ -111,15 +112,62 @@ export class RoomService {
     private readonly prisma: PrismaService,
     private readonly brands: BrandService,
     private readonly pickups: PickupsService,
-  ) {}
+    private readonly guard: GuardService,
+  ) {
+    // Drafts a person approved later: the same tools, run with the approver's name on them.
+    const send = async (p: Record<string, unknown>, now: Date) => {
+      const m = await this.post(p.brandId as string, p.courierCode as string, p.agent as AgentName, p.body as string, { ...(p.o as object), toGroup: true, at: now, approved: true });
+      return m ? 'Sent in the group.' : 'Already sent.';
+    };
+    this.guard.register('reply_in_group', (p, _a, now) => send(p, now));
+    this.guard.register('chase_in_group', (p, _a, now) => send(p, now));
+    this.guard.register('postpone_pickup', async (p, actor, now) => {
+      const r = await this.pickups.postpone(p.pickupId as string, p.reason as string, actor, now);
+      return `Pickup moved to ${r.movedTo}.`;
+    });
+    this.guard.register('set_waiting_on', async (p, _actor, now) => {
+      await this.prisma.redFlag.update({ where: { id: p.flagId as string }, data: { ...(p.data as object), waitingSince: now } });
+      return 'Turn changed on the case.';
+    });
+    this.guard.register('close_case_on_confirm', async (p, _actor, now) => {
+      await this.prisma.redFlag.update({ where: { id: p.flagId as string }, data: { resolvedAt: now, outcome: p.outcome as string, faultParty: 'NONE', waitingOn: null, waitingSince: null } });
+      return 'Case closed.';
+    });
+    this.guard.register('close_case_not_ours', async (p, _actor, now) => {
+      await this.prisma.redFlag.update({ where: { id: p.flagId as string }, data: { resolvedAt: now, outcome: p.outcome as string, faultParty: 'NONE', waitingOn: null, waitingSince: null, promiseAt: null } });
+      return 'Case closed.';
+    });
+  }
+
+  /** The Proof agent changes whose turn it is through the guard, so it is logged and can be held for a person. */
+  private turn(brandId: string, flagId: string, courierCode: string, data: { waitingOn: 'COURIER' | 'VENDOR'; [k: string]: unknown }, why: string, confidence: Confidence, now: Date) {
+    return this.guard.act({
+      brandId, agent: 'PROOF', tool: 'set_waiting_on', why, confidence, courierCode, subjectId: flagId, evidence: [why], params: { flagId, data }, now,
+      run: () => this.prisma.redFlag.update({ where: { id: flagId }, data: { ...data, waitingSince: now } as Prisma.RedFlagUpdateInput }),
+    });
+  }
 
   bridgeOn() {
     return Date.now() - this.bridgeSeenAt < BRIDGE_FRESH_MS;
   }
 
-  async post(brandId: string, courierCode: string, agent: AgentName, body: string, o: { toGroup?: boolean; reason?: string; confidence?: Confidence; flagIds?: string[]; refs?: string[]; at: Date; key?: string }) {
+  async post(brandId: string, courierCode: string, agent: AgentName, body: string, o: { toGroup?: boolean; reason?: string; confidence?: Confidence; flagIds?: string[]; refs?: string[]; at: Date; key?: string; approved?: boolean; proactive?: boolean }) {
     const hash = createHash('sha256').update(o.key ?? randomUUID()).digest('hex');
     if (o.key && (await this.prisma.chatMessage.findUnique({ where: { brandId_hash: { brandId, hash } } }))) return null;
+    // What goes out to the courier group passes the guard (hourly limit per group, circuit breaker).
+    if (o.toGroup && !o.approved) {
+      const { at: _at, ...rest } = o;
+      const r = await this.guard.act({
+        brandId, agent, tool: o.proactive ? 'chase_in_group' : 'reply_in_group', why: `${AGENT_LABEL[agent]}: "${body.slice(0, 160)}"`, confidence: o.confidence ?? null, rule: o.reason, evidence: o.reason ? [o.reason] : [],
+        courierCode, subjectId: o.flagIds?.[0] ?? null, params: { brandId, courierCode, agent, body, o: rest }, now: o.at,
+        run: () => this.write(brandId, courierCode, agent, body, o, hash),
+      });
+      return r.done ? r.result : null;
+    }
+    return this.write(brandId, courierCode, agent, body, o, hash);
+  }
+
+  private write(brandId: string, courierCode: string, agent: AgentName, body: string, o: { toGroup?: boolean; reason?: string; confidence?: Confidence; flagIds?: string[]; refs?: string[]; at: Date }, hash: string) {
     return this.prisma.chatMessage.create({
       data: {
         brandId,
@@ -254,7 +302,7 @@ export class RoomService {
     // Asked to bring the parcels to a hub: the booking is a pickup from our warehouse, so the pickup is still due.
     if (d.reading.type === 'PICKUP_FAR_DROP') {
       const wh = flag.pickup?.warehouse ?? flag.shipment?.order.pickupWarehouse;
-      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now, promiseAt: null, promiseText: null } });
+      await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'COURIER', promiseAt: null, promiseText: null }, 'Asked to drop at a hub, but the booking is a pickup from our warehouse', 'HIGH', d.now);
       const say = `@${name}, these parcels are booked for pickup from ${wh ? `${wh.name}, ${wh.city}` : 'our warehouse'}. The executive must collect them there; we do not drop at a hub. Please send the executive's name and a time today.`;
       await this.post(d.brandId, d.courier.code, 'CHASER', say, { toGroup: true, reason: 'A booked pickup is collected at the pickup address; asking the seller to travel to a hub is not part of the booking.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
       return;
@@ -280,7 +328,7 @@ export class RoomService {
       if (ready && ready.at < d.sentAt && NOT_READY.test(d.body)) {
         const why = `${wh.name} marked ${ready.parcels} parcel${ready.parcels > 1 ? 's' : ''} packed and ready at ${clock(ready.at)}${ready.photos ? `, with ${ready.photos} packing photo${ready.photos > 1 ? 's' : ''}` : ''}.`;
         await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Claim rejected (confidence high): ${why}`, createdAt: d.now } });
-        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now, promiseAt: null, promiseText: null } });
+        await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'COURIER', promiseAt: null, promiseText: null }, `Claim rejected: ${why}`, 'HIGH', d.now);
         await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, claim not accepted. ${why} The pickup is still due: please send the executive's name and a time today.`, d.body), { toGroup: true, reason: `The vendor's ready stamp in the app is earlier than the claim. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
@@ -296,17 +344,24 @@ export class RoomService {
       else {
         let moved = '';
         if (flag.pickupId) {
-          const r = await this.pickups.postpone(flag.pickupId, 'Warehouse closed: claim accepted by the Proof agent', { id: 'agent', name: 'Proof agent' }, d.now).catch(() => null);
-          if (r) moved = ` Pickup moved to ${r.movedTo}.`;
+          const reason = 'Warehouse closed: claim accepted by the Proof agent';
+          const pickupId = flag.pickupId;
+          const g = await this.guard.act({
+            brandId: d.brandId, agent: 'PROOF', tool: 'postpone_pickup', why: `Move the pickup: ${v.reasons[0]}`, confidence: v.confidence, rule: 'Closed-warehouse claim accepted from the hours and photo', evidence: v.reasons, courierCode: d.courier.code, subjectId: flag.id,
+            params: { pickupId, reason }, now: d.now,
+            run: () => this.pickups.postpone(pickupId, reason, { id: 'agent', name: 'Proof agent' }, d.now).catch(() => null),
+          });
+          if (g.done && g.result) moved = ` Pickup moved to ${g.result.movedTo}.`;
+          else if (!g.done) moved = ' A person will confirm the new pickup slot.';
         }
         say = `@${name}, accepted: ${v.reasons[0]}${moved} Please confirm the executive for the new slot.`;
       }
       const verdictWord = { REJECTED: 'Claim rejected', ACCEPTED: 'Claim accepted', NEEDS_PROOF: 'Proof needed', CHECK_VENDOR: 'Checking with the vendor' }[v.verdict];
       await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `${verdictWord} (confidence ${v.confidence.toLowerCase().replace('_', ' ')}): ${v.reasons.join(' ')}`, photoId: null, createdAt: d.now } });
       if (v.verdict === 'REJECTED' || v.verdict === 'NEEDS_PROOF') {
-        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now, promiseAt: null, promiseText: null } });
+        await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'COURIER', promiseAt: null, promiseText: null }, `${verdictWord}: ${v.reasons.join(' ')}`, v.confidence, d.now);
       } else if (v.verdict === 'CHECK_VENDOR') {
-        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'VENDOR', waitingSince: d.now, reminderCount: 0, lastReminderAt: null } });
+        await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'VENDOR', reminderCount: 0, lastReminderAt: null }, `${verdictWord}: ${v.reasons.join(' ')}`, v.confidence, d.now);
       }
       await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(say, d.body), { toGroup: true, reason, confidence: v.confidence, flagIds: [flag.id], refs: d.refs, at: next });
       return;
@@ -321,7 +376,12 @@ export class RoomService {
           ? `@${name}, AWB ${old.awb} was booked on ${old.platform.charAt(0) + old.platform.slice(1).toLowerCase()} (order ${old.orderNumber}), not here. Please follow it up there.`
           : `@${name}, AWB ${awbs} is not one of our parcels with ${d.courier.name}. Please check the number.`;
         // Nothing of ours to chase: close the case at once so it does not sit in Issues.
-        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome: old ? 'Booked on the old platform' : 'Not our parcel', faultParty: 'NONE', waitingOn: null, waitingSince: null, promiseAt: null } });
+        const outcome = old ? 'Booked on the old platform' : 'Not our parcel';
+        await this.guard.act({
+          brandId: d.brandId, agent: 'TRIAGE', tool: 'close_case_not_ours', why: `Close the case: AWB ${awbs} is ${old ? `booked on ${old.platform}` : 'not in our records'}`, confidence: 'HIGH', rule: 'No parcel with this AWB in our records', evidence: [`AWB ${awbs} searched in ${d.courier.name} parcels: none found`], courierCode: d.courier.code, subjectId: flag.id,
+          params: { flagId: flag.id, outcome }, now: d.now,
+          run: () => this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome, faultParty: 'NONE', waitingOn: null, waitingSince: null, promiseAt: null } }),
+        });
         await this.post(d.brandId, d.courier.code, 'TRIAGE', say, { toGroup: true, reason: old ? 'Booked on the old platform during the switch-over.' : 'No parcel with this AWB in our records.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
@@ -334,7 +394,7 @@ export class RoomService {
         const last = s.events[0];
         const why = `Your own tracking shows AWB ${s.awb} ${s.status.replace(/_/g, ' ').toLowerCase()}${last ? ` (last scan${last.location ? ` ${last.location}` : ''}, ${clock(last.occurredAt)})` : ''}, not delivered.`;
         await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `"Delivered" not accepted (confidence high): ${why}`, createdAt: d.now } });
-        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+        await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'COURIER' }, `"Delivered" not accepted: ${why}`, 'HIGH', d.now);
         await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not closed. ${why} It closes when the delivery scan shows; please send the POD or the real status.`, d.body), { toGroup: true, reason: `A case closes on the courier's scan, not on a chat message. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
@@ -347,7 +407,7 @@ export class RoomService {
       const log = flag.shipmentId ? await callsBefore(this.prisma, flag.shipmentId, d.brandId, d.now, 48) : null;
       const why = `The customer told us${said ? ` at ${clock(said.createdAt)}` : ''} that nobody came or called${note ? `: "${note}"` : ''}.${log && !log.answered ? ` Our delivery number shows ${log.calls ? `${log.calls} unanswered call${log.calls > 1 ? 's' : ''}` : 'no call'} for this parcel.` : ''}`;
       await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Excuse not accepted (confidence high): ${why}`, createdAt: d.now } });
-      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+      await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'COURIER' }, `Excuse not accepted: ${why}`, 'HIGH', d.now);
       const awb = flag.shipment?.awb ?? awbs;
       await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted for AWB ${awb}. ${why} Please do not mark it RTO. Reattempt today and share the executive's name and the call log.`, d.body), { toGroup: true, reason: `The customer answered the one-tap check after the failed delivery. ${why} A return needs the call record.`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
       return;
@@ -359,7 +419,7 @@ export class RoomService {
         const awb = flag.shipment?.awb ?? awbs;
         const why = `Our delivery number shows no call to the customer for AWB ${awb} in the last 24 hours.`;
         await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Excuse not accepted (confidence high): ${why}`, createdAt: d.now } });
-        await this.prisma.redFlag.update({ where: { id: flag.id }, data: { waitingOn: 'COURIER', waitingSince: d.now } });
+        await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'COURIER' }, `Excuse not accepted: ${why}`, 'HIGH', d.now);
         await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted. ${why} Please call through ${log.relay}, PIN ${callPin(String(awb))} (on the label) and reattempt today. Do not mark it RTO.`, d.body), { toGroup: true, reason: `Every call to the customer goes through the delivery number, so its log is the proof. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
@@ -372,8 +432,18 @@ export class RoomService {
         await this.post(d.brandId, d.courier.code, 'CHASER', `Thanks @${name}. AWB ${awb} closes when the return scan shows; please make sure it is not delivered and no cash is collected.`, { toGroup: true, reason: 'A return closes on the courier scan, not on a chat message.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
-      await this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome: `Confirmed by ${d.sender} in the ${d.courier.name} group`, waitingOn: null, waitingSince: null, faultParty: 'NONE' } });
-      await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'RESOLVED', actorName: d.sender, actorParty: 'COURIER', body: d.body, createdAt: d.now } });
+      const outcome = `Confirmed by ${d.sender} in the ${d.courier.name} group`;
+      const g = await this.guard.act({
+        brandId: d.brandId, agent: 'CHASER', tool: 'close_case_on_confirm', why: `Close the case: ${d.sender} confirmed "${d.body.slice(0, 120)}"`, confidence: 'HIGH', rule: 'A booking change closes on the courier\'s confirmation', evidence: [`${d.sender}: ${d.body.slice(0, 300)}`], courierCode: d.courier.code, subjectId: flag.id,
+        params: { flagId: flag.id, outcome }, now: d.now,
+        run: async () => {
+          await this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome, waitingOn: null, waitingSince: null, faultParty: 'NONE' } });
+          // The courier confirmed the booking is prepaid now: it collects nothing at the door.
+          if (flag.type === 'COD_TO_PREPAID' && flag.shipmentId) await this.prisma.shipment.update({ where: { id: flag.shipmentId }, data: { codDue: 0 } });
+        },
+      });
+      await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: g.done ? 'RESOLVED' : 'REPLY', actorName: d.sender, actorParty: 'COURIER', body: d.body, createdAt: d.now } });
+      if (!g.done) return;
       await this.post(d.brandId, d.courier.code, 'CHASER', `Thanks @${name}, noted: AWB ${awb} is updated.`, { toGroup: true, reason: 'The courier confirmed the change on its booking.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
       return;
     }
@@ -491,6 +561,7 @@ export class RoomService {
           : `${e.kind === 'ESCALATED' ? 'Escalation' : e.kind === 'REMINDER' ? 'Reminder' : 'Broken promise'} from the watch clock, which checks every open case each minute.`;
       const posted = await this.post(brandId, code, agent, text.replace(/\s+/g, ' ').trim(), {
         toGroup: true,
+        proactive: true,
         reason,
         confidence: 'HIGH',
         flagIds: list.map((x) => x.e.flagId),
@@ -530,6 +601,7 @@ export class RoomService {
     const text = `${who}, ${label} pending pickups, ${parcels.length} parcel${parcels.length > 1 ? 's' : ''}: ${lines.join(' ')}${more} Please reply with the executive's name and a time for each pickup.`;
     return this.post(brandId, courierCode, 'CLOCK', text, {
       toGroup: true,
+      proactive: true,
       reason: `The ${label} list: every parcel still waiting at a vendor for this courier, from our own bookings, so nobody has to send a sheet by hand.`,
       confidence: 'HIGH',
       refs: parcels.slice(0, 50).map((s) => s.awb),

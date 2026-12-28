@@ -1,3 +1,5 @@
+import { CodService } from '../cod/cod.service.js';
+import { KpiService } from '../control/kpi.service.js';
 import { JarvisService } from '../jarvis/jarvis.service.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
@@ -10,6 +12,8 @@ import { IssuesService } from '../issues/issues.service.js';
 import { PickupsService } from '../pickups/pickups.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
+import { GuardService } from './guard.service.js';
+import { TOOLS } from './guard.js';
 import { RoomService } from './room.service.js';
 import { llmIntent } from './llm.js';
 import { parseWhen, timeLabel } from './when.js';
@@ -44,6 +48,10 @@ export type Intent =
   | { kind: 'lists' }
   | { kind: 'summary' }
   | { kind: 'briefing' }
+  | { kind: 'couriers' }
+  | { kind: 'cod' }
+  | { kind: 'delivered' }
+  | { kind: 'refuse'; tool: 'refund_customer' | 'cancel_order'; refs: string[] }
   | { kind: 'unknown' };
 
 /** One line the page draws as a row: a parcel, a pickup, an issue or a courier. */
@@ -82,6 +90,12 @@ export function readIntent(text: string, now: Date): Intent {
   // J.A.R.V.I.S.: one answer for the whole operation.
   if (/\bjarvis\b|kya atka|kya atke|what'?s stuck|\bbriefing\b|what needs me/.test(t)) return { kind: 'briefing' };
   if (/^(help|\?|hi|hello|what can you do)/.test(t)) return { kind: 'help' };
+  // Money that goes back to a customer, or an order called off, is always a person's decision.
+  if (/\b(refund|paisa wapas|money back|return (the )?money)\b/.test(t)) return { kind: 'refuse', tool: 'refund_customer', refs };
+  if (/\bcancel\b|\bradd\b/.test(t) && !/\bpickup\b/.test(t)) return { kind: 'refuse', tool: 'cancel_order', refs };
+  if (/\bcod\b|cash on delivery|remit|payout/.test(t)) return { kind: 'cod' };
+  if (/\b(worst|best|slowest|fastest|rank|compare|which courier|kaun sa courier|courier (score|quality|performance))\b/.test(t)) return { kind: 'couriers' };
+  if (/\bdeliver(ed|y|ies)?\b.*\b(today|aaj)\b|\b(today|aaj)\b.*\bdeliver|kitne .*deliver|deliver.* hue/.test(t)) return { kind: 'delivered' };
   if (/\b(morning|evening|9 ?am|6 ?pm)\b.*\blists?\b|\bsend (the )?lists?\b/.test(t)) return { kind: 'lists' };
   if (/\b(summary|report|how did (we|today) do|day so far)\b/.test(t)) return { kind: 'summary' };
   if (amount !== null && /\b(credit|refund|adjust|owe|due|pending|payment|recover|claim)/.test(t)) {
@@ -94,7 +108,7 @@ export function readIntent(text: string, now: Date): Intent {
   }
   if (/\b(chase|nudge|remind|follow ?up|push|escalate)\b/.test(t)) return { kind: 'chase', courier: /\ball\b|everyone|every courier/.test(t) ? undefined : courierWord(t), refs };
   if (/\bbook\b|\bship\b/.test(t)) return { kind: 'book', refs, allNew: /\b(all|new|pending|every)\b/.test(t) && refs.length === 0 };
-  if (/\b(ageing|aging|stuck|old|oldest|not picked|unpicked|delayed|late)\b/.test(t)) return { kind: 'ageing' };
+  if (/\b(ageing|aging|stuck|old|oldest|not picked|unpicked|delayed|late|atka|atke|purane)\b/.test(t)) return { kind: 'ageing' };
   if (/\b(pending|today|open|left|what'?s up|status of today|summary)\b/.test(t) && refs.length === 0) {
     const at = / (?:at|for) (.+)$/.exec(t);
     return { kind: 'pending', vendor: at?.[1]?.trim() };
@@ -128,7 +142,16 @@ export class AgentService {
     private readonly alerts: AlertsService,
     private readonly jarvis: JarvisService,
     private readonly room: RoomService,
-  ) {}
+    private readonly guard: GuardService,
+    private readonly kpi: KpiService,
+    private readonly cod: CodService,
+  ) {
+    // The one tool only a person may start: run when the approval card is confirmed.
+    this.guard.register('SWITCH_COURIER', async (p, actor, now) => {
+      const r = await this.pickups.switchCourier(p.pickupId as string, `Approved by ${actor.name} via ${AGENT_NAME}`, { id: actor.id, name: actor.name }, now);
+      return `Moved from ${r.from} to ${r.to}, pickup ${r.slot}. The old booking was cancelled.`;
+    });
+  }
 
   // ---------- Team chat ----------
 
@@ -193,12 +216,100 @@ export class AgentService {
         return this.credit(brandId, actor, now, i);
       case 'lists':
         return this.sendLists(brandId, now, true);
+      case 'couriers':
+        return this.courierRank(brandId, now);
+      case 'cod':
+        return this.codStuck(now);
+      case 'delivered':
+        return this.deliveredToday(brandId, now);
+      case 'refuse':
+        return this.refuse(brandId, actor, now, i.tool, i.refs);
       default:
         return Promise.resolve({
           body: "I didn't get that. Try one of these:",
-          tips: ["What's pending today?", 'Chase Delhivery', 'Where is 1042?', 'Book all new orders', 'Switch Ekart at Star India', 'Credit ₹1,788 from Delhivery by Friday'],
+          tips: ["What's pending today?", 'Where is 1042?', 'Which courier is worst this week?', 'How much COD is stuck?', 'Chase Delhivery', 'Book all new orders'],
         });
     }
+  }
+
+  /** Couriers side by side this week: open cases, deliveries, failed attempts and the data quality score. */
+  private async courierRank(brandId: string, now: Date): Promise<Reply> {
+    const since = new Date(now.getTime() - 7 * 86_400_000);
+    const [quality, ships, open] = await Promise.all([
+      this.kpi.dataQuality(1, now),
+      this.prisma.shipment.groupBy({ by: ['courierCode', 'status'], where: { brandId, createdAt: { gte: since } }, _count: true }),
+      this.prisma.redFlag.groupBy({ by: ['courierCode'], where: { brandId, resolvedAt: null, courierCode: { not: null } }, _count: true }),
+    ]);
+    const codes = [...new Set(ships.map((x) => x.courierCode))];
+    if (!codes.length) return { body: 'No parcels booked in the last 7 days, so there is nothing to compare yet.' };
+    const names = new Map((await this.prisma.courier.findMany({ where: { code: { in: codes } }, select: { code: true, name: true } })).map((c) => [c.code, c.name]));
+    const rows = codes.map((code) => {
+      const mine = ships.filter((x) => x.courierCode === code);
+      const n = (st: string[]) => mine.filter((x) => st.includes(x.status)).reduce((a, x) => a + x._count, 0);
+      const total = mine.reduce((a, x) => a + x._count, 0);
+      const failed = n(['NDR', 'RTO_INITIATED', 'RTO_DELIVERED']);
+      const cases = open.find((o) => o.courierCode === code)?._count ?? 0;
+      const score = quality.find((q) => q.courierCode === code)?.score ?? null;
+      // Worst first: open cases and failed deliveries per parcel, then the data score.
+      const badness = (cases + 2 * failed) / Math.max(total, 1) + (score === null ? 0 : (100 - score) / 100);
+      return { code, name: names.get(code) ?? code, total, delivered: n(['DELIVERED']), failed, cases, score, badness };
+    }).sort((a, b) => b.badness - a.badness);
+    const w = rows[0];
+    return {
+      body: rows.length > 1 ? `Worst this week: ${w.name}, with ${plural(w.cases, 'open case')} and ${plural(w.failed, 'failed delivery', 'failed deliveries')} on ${plural(w.total, 'parcel')}. Best: ${rows.at(-1)!.name}.` : `Only ${w.name} carried parcels this week.`,
+      items: rows.map((r, i) => ({
+        label: `${i + 1}. ${r.name}`,
+        sub: `${plural(r.total, 'parcel')} · ${r.delivered} delivered · ${r.failed} failed · ${plural(r.cases, 'open case')}${r.score === null ? '' : ` · data score ${r.score}`}`,
+        tone: i === 0 && rows.length > 1 ? 'red' : i === rows.length - 1 ? 'green' : 'grey',
+        href: `/reports/couriers/${r.code}`,
+      })),
+    };
+  }
+
+  /** COD the couriers collected and still owe us, by courier, oldest problem first. */
+  private async codStuck(now: Date): Promise<Reply> {
+    const st = await this.cod.status(now);
+    const owed = st.totals.DUE.amount + st.totals.OVERDUE.amount + st.totals.SHORT.amount;
+    if (owed <= 0) return { body: 'No COD is pending: every delivered COD parcel has been paid to us.' };
+    return {
+      body: `${money(owed)} of COD is with the couriers. ${money(st.totals.OVERDUE.amount)} is past the ${st.remitDays}-day payout time and ${money(st.totals.SHORT.amount)} was paid short.`,
+      items: st.couriers.map((c) => ({
+        label: c.name,
+        sub: `${money(c.OVERDUE.amount)} late · ${money(c.SHORT.amount)} short · ${money(c.DUE.amount)} not due yet`,
+        tone: c.OVERDUE.amount + c.SHORT.amount > 0 ? 'red' : 'amber',
+        href: '/payments',
+      })),
+    };
+  }
+
+  /** Parcels delivered today (India time), by courier. */
+  private async deliveredToday(brandId: string, now: Date): Promise<Reply> {
+    const start = new Date(Math.floor((now.getTime() + 5.5 * 3_600_000) / 86_400_000) * 86_400_000 - 5.5 * 3_600_000);
+    const events = await this.prisma.trackingEvent.findMany({
+      where: { status: 'DELIVERED', occurredAt: { gte: start, lte: now }, shipment: { brandId } },
+      select: { shipmentId: true, shipment: { select: { courier: { select: { name: true } } } } },
+    });
+    const parcels = new Map(events.map((e) => [e.shipmentId, e.shipment.courier.name]));
+    const by = new Map<string, number>();
+    for (const c of parcels.values()) by.set(c, (by.get(c) ?? 0) + 1);
+    const out = await this.prisma.shipment.count({ where: { brandId, status: 'OUT_FOR_DELIVERY' } });
+    return {
+      body: `${plural(parcels.size, 'parcel')} delivered today. ${plural(out, 'more parcel')} out for delivery right now.`,
+      items: [...by.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ label: name, sub: `${n} delivered`, tone: 'green' as const, href: '/shipments' })),
+    };
+  }
+
+  /** Refunds and cancellations are never done by an agent: it says so, logs it, and points to the person's screen. */
+  private async refuse(brandId: string, actor: Actor, now: Date, tool: 'refund_customer' | 'cancel_order', refs: string[]): Promise<Reply> {
+    const orders = refs.length ? await this.prisma.order.findMany({ where: { brandId, orderNumber: { in: refs } }, select: { id: true, orderNumber: true } }) : [];
+    const what = tool === 'refund_customer' ? 'refund a customer' : 'cancel an order';
+    await this.prisma.agentDecision.create({
+      data: { brandId, agent: AGENT_NAME, tool, mode: 'PERSON', outcome: 'REFUSED', why: `${actor.name} asked the agent to ${what}${orders.length ? ` (#${orders.map((o) => o.orderNumber).join(', #')})` : ''}. Only a person may do this.`, evidence: refs, subjectId: orders[0]?.id ?? null, sampled: false, createdAt: now },
+    });
+    return {
+      body: `I can't ${what}: money back and cancelled orders are always a person's decision. ${orders.length ? 'Open the order and do it there; it is logged with your name.' : 'Open the order and do it there.'}`,
+      items: orders.map((o) => ({ label: `#${o.orderNumber}`, sub: 'Open the order', tone: 'blue' as const, href: `/orders/${o.id}` })),
+    };
   }
 
   private help(): Reply {
@@ -500,32 +611,27 @@ export class AgentService {
     });
     if (!p || !p._count.shipments) return { body: `No open pickup${courier ? ` with ${courier.name}` : ''}${vendor ? ` at ${vendor.name}` : ''} to switch.` };
     const summary = `Move ${plural(p._count.shipments, 'parcel')} at ${p.warehouse.name} from ${p.courier.name} to the most reliable courier for each address, and cancel the ${p.courier.name} booking.`;
-    const a = await this.prisma.agentApproval.create({ data: { brandId, kind: 'SWITCH_COURIER', params: { pickupId: p.id }, summary, requestedBy: actor.id, createdAt: now } });
+    const missed = await this.prisma.pickup.count({ where: { brandId, courierCode: p.courierCode, warehouseId: p.warehouseId, status: 'MISSED', slotStart: { gte: new Date(now.getTime() - 14 * 86_400_000) } } });
+    const a = await this.guard.request(
+      brandId,
+      {
+        kind: 'SWITCH_COURIER', agent: 'JARVIS', summary, params: { pickupId: p.id }, requestedBy: actor.id, confidence: 'HIGH',
+        evidence: [`${plural(p._count.shipments, 'parcel')} still waiting at ${p.warehouse.name}`, `Pickup slot ${p.slotStart.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}, status ${p.status.toLowerCase()}`, `${missed} missed pickup${missed === 1 ? '' : 's'} by ${p.courier.name} here in 14 days`],
+        rule: `Asked by ${actor.name}; changing a booking needs a person's OK`, undo: TOOLS.switch_courier.undo,
+      },
+      now,
+    );
+    await this.guard.note({ brandId, agent: 'JARVIS', tool: 'switch_courier', why: summary, confidence: 'HIGH', courierCode: p.courierCode, subjectId: p.id, now });
     return { body: `This changes bookings, so I need your OK. ${summary}`, approvalId: a.id };
   }
 
   async decide(id: string, confirm: boolean, actor: Actor, now = new Date()) {
     const brandId = await this.brands.currentBrandId();
-    const a = await this.prisma.agentApproval.findFirst({ where: { id, brandId } });
-    if (!a) throw new NotFoundException('Request not found');
-    if (a.status !== 'PENDING') throw new BadRequestException('This was already decided');
-    if (!confirm) {
-      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'CANCELLED', decidedBy: actor.id, decidedAt: now } });
-      return this.say(brandId, { body: `Cancelled by ${actor.name}. Nothing was changed.` }, now);
-    }
-    // Claim it first, so a double click cannot switch twice.
-    const claimed = await this.prisma.agentApproval.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'RUNNING', decidedBy: actor.id, decidedAt: now } });
-    if (!claimed.count) throw new BadRequestException('This was already decided');
-    try {
-      const params = a.params as { pickupId: string };
-      const r = await this.pickups.switchCourier(params.pickupId, `Approved by ${actor.name} via ${AGENT_NAME}`, { id: actor.id, name: actor.name }, now);
-      const result = `Moved from ${r.from} to ${r.to}, pickup ${r.slot}. The old booking was cancelled.`;
-      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'DONE', result } });
-      return this.say(brandId, { body: `${actor.name} approved. ${result}`, actions: 1 }, now);
-    } catch (e) {
-      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'FAILED', result: (e as Error).message } });
-      return this.say(brandId, { body: `The switch failed: ${(e as Error).message}. Nothing else was changed.` }, now);
-    }
+    // The guard claims it first (a double click cannot run it twice) and asks for a second person when needed.
+    const r = await this.guard.decide(id, confirm, actor, now);
+    if (r.status === 'DONE') return this.say(brandId, { body: `${actor.name} approved. ${r.result}`, actions: 1 }, now);
+    if (r.status === 'FAILED') return this.say(brandId, { body: `It failed: ${r.result}. Nothing else was changed.` }, now);
+    return this.say(brandId, { body: r.result }, now);
   }
 
   // ---------- Money cases ----------

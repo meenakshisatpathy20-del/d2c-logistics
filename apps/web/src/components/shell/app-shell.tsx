@@ -23,6 +23,7 @@ import {
   Users,
   Zap,
   CircleHelp,
+  Gauge,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -52,6 +53,7 @@ const RECORDS = [
   { href: "/incidents", label: "Incidents", icon: Radar },
   { href: "/overview", label: "Today's numbers", icon: House },
   { href: "/reports", label: "Reports", icon: ChartNoAxesColumn },
+  { href: "/kpis", label: "Is it working?", icon: Gauge },
   { href: "/rates", label: "Rate calculator", icon: Calculator },
   { href: "/triage", label: "Chat import", icon: MessagesSquare },
   { href: "/agent", label: "Ask AI", icon: Sparkles },

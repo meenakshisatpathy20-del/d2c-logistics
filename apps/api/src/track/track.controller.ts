@@ -10,7 +10,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   return r.data;
 }
 const Start = z.object({ ref: z.string().trim().min(3).max(40), phone: z.string().trim().min(10).max(16) });
-const Phone = z.object({ phone: z.string().trim().min(10).max(16) });
+const Phone = z.object({ phone: z.string().trim().min(10).max(16), brand: z.string().trim().max(60).optional() });
 const Verify = z.object({ challenge: z.string().min(10).max(600), code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') });
 const Request = z.object({
   kind: z.enum(Object.keys(REQUESTS) as [keyof typeof REQUESTS, ...(keyof typeof REQUESTS)[]]),
@@ -56,7 +56,8 @@ export class TrackController {
   @Post('phone/start')
   @HttpCode(200)
   startPhone(@Body() body: unknown, @Req() req: Req) {
-    return this.track.startPhone(parse(Phone, body).phone, req.ip ?? 'unknown');
+    const b = parse(Phone, body);
+    return this.track.startPhone(b.phone, req.ip ?? 'unknown', new Date(), b.brand || null);
   }
 
   @Public()

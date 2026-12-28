@@ -1,6 +1,7 @@
+import { GuardService } from './guard.service.js';
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Public } from '../auth/public.decorator.js';
 import { Roles } from '../auth/roles.decorator.js';
@@ -23,7 +24,54 @@ export class AgentController {
   constructor(
     private readonly agent: AgentService,
     private readonly triageAgent: TriageService,
+    private readonly guard: GuardService,
   ) {}
+
+  /** J3: approvals waiting for a person, evidence first; over the hourly budget they wait in the digest. */
+  @Get('approvals')
+  approvals() {
+    return this.guard.approvals();
+  }
+
+  /** J6: every agent decision with what it was based on. */
+  @Get('decisions')
+  decisions(@Query('tool') tool?: string, @Query('agent') agent?: string, @Query('page') page?: string) {
+    return this.guard.log({ tool, agent, page: page ? Number(page) : 1 });
+  }
+
+  /** J7: each tool's track record and the mode it runs under now. */
+  @Get('track-record')
+  trackRecord() {
+    return this.guard.track();
+  }
+
+  /** F3: the agents' own numbers. */
+  @Get('kpis')
+  kpis() {
+    return this.guard.kpis();
+  }
+
+  /** J5: the sampled decisions waiting for a person's check. */
+  @Get('to-check')
+  toCheck() {
+    return this.guard.toCheck();
+  }
+
+  @Roles('ADMIN', 'OPS')
+  @Post('decisions/:id/check')
+  @HttpCode(200)
+  check(@Param('id') id: string, @Body() body: unknown, @Req() req: Req) {
+    const r = z.object({ right: z.boolean() }).safeParse(body);
+    if (!r.success) throw new BadRequestException('Say right or wrong');
+    return this.guard.check(id, r.data.right, actor(req));
+  }
+
+  @Roles('ADMIN', 'OPS')
+  @Post('decisions/:id/reverse')
+  @HttpCode(200)
+  reverse(@Param('id') id: string, @Req() req: Req) {
+    return this.guard.reverse(id, actor(req));
+  }
 
   @Get('feed')
   feed() {
