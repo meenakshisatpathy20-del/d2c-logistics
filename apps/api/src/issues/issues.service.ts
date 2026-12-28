@@ -488,7 +488,7 @@ export class IssuesService {
   }
 
   private row(f: Flag, now: Date, cost: Cost | null = null) {
-    const waitedMs = f.waitingSince ? now.getTime() - f.waitingSince.getTime() : 0;
+    const waitedMs = now.getTime() - (f.waitingSince ?? f.createdAt).getTime();
     return {
       id: f.id,
       type: f.type,
@@ -916,7 +916,7 @@ export class IssuesService {
       title: f.title,
       about: f.pickup ? `${f.pickup.courier.name} pickup` : f.shipment ? `Order #${f.shipment.order.orderNumber}` : '',
       yourTurn: f.waitingOn === 'VENDOR',
-      waitedMinutes: f.waitingSince ? Math.round((now.getTime() - f.waitingSince.getTime()) / 60000) : 0,
+      waitedMinutes: Math.max(0, Math.round((now.getTime() - (f.waitingSince ?? f.createdAt).getTime()) / 60000)),
       recent: f.events.filter((e) => e.kind !== 'MESSAGE').map((e) => ({ by: e.actorParty === 'OURS' ? 'D2C team' : e.actorName, body: e.body, at: e.createdAt })),
     }));
   }
@@ -1091,7 +1091,11 @@ export class IssuesService {
       outcome: d.outcome,
       pickup: d.pickup ? { warehouse: d.pickup.warehouse, slotStart: d.pickup.slotStart, hours: d.pickup.hours } : null,
       shipment: d.shipment ? { orderNumber: d.shipment.orderNumber, awb: d.shipment.awb, city: d.shipment.city, status: d.shipment.status } : null,
-      events: d.events.filter((e) => e.kind !== 'ESCALATED'),
+      // The courier always sees when and why the case was opened, before any reply.
+      events: [
+        { id: `${d.id}:opened`, kind: 'OPENED', by: 'D2C team', party: 'OURS', body: `Case opened: ${d.message}`, via: null, promiseAt: null, photoId: null, at: d.openedAt },
+        ...d.events.filter((e) => e.kind !== 'ESCALATED'),
+      ],
     };
   }
 

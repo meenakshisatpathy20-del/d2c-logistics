@@ -8,6 +8,7 @@ import { PrismaService } from './../src/prisma/prisma.service.js';
 import { signedIn } from './sign-in.js';
 import { ProofService } from './../src/control/proof.service.js';
 import { securityHeaders } from './../src/common/security-headers.js';
+import { readIntent } from './../src/agent/agent.service.js';
 
 process.env.JOBS_ENABLED = 'false';
 process.env.COURIER_WEBHOOK_TOKEN_BLITZ = 'blitz-token-dec28p-1234';
@@ -164,5 +165,28 @@ describe('28 Dec: tamper-proof history, data quality, KPIs and the audit fixes (
     expect(after.status).toBe('OUT_FOR_DELIVERY');
     expect(after.order.status).toBe('IN_TRANSIT');
     expect(await prisma.shipmentTransition.count({ where: { shipmentId: s.id, to: 'OUT_FOR_DELIVERY' } })).toBe(1);
+  });
+
+  it('audit: the agent ranks couriers, answers COD and deliveries (also in Hinglish), and refuses refunds', async () => {
+    const now = new Date();
+    expect(readIntent('which courier is worst this week', now).kind).toBe('couriers');
+    expect(readIntent('how much COD is stuck', now).kind).toBe('cod');
+    expect(readIntent('kitne parcel aaj deliver hue', now).kind).toBe('delivered');
+    expect(readIntent('refund order 18911', now)).toMatchObject({ kind: 'refuse', tool: 'refund_customer', refs: ['18911'] });
+    expect(readIntent('cancel 18911', now)).toMatchObject({ kind: 'refuse', tool: 'cancel_order' });
+    expect(readIntent('chase Delhivery', now).kind).toBe('chase');
+
+    const ask = async (text: string) => (await founder.post('/api/agent/ask').send({ text }).expect(200)).body;
+    const s = await book('AGENT');
+    await scan(s.awb, [['PICKED_UP', 3], ['DELIVERED', 0.1]]);
+    expect((await ask('which courier is worst this week')).body).toMatch(/Worst this week|Only .* carried/);
+    expect((await ask('how much COD is stuck')).body).toMatch(/COD/);
+    expect((await ask('kitne parcel aaj deliver hue')).body).toMatch(/\d+ parcels? delivered today/);
+    const r = await ask(`refund order ${s.order.orderNumber}`);
+    expect(r.body).toMatch(/always a person's decision/);
+    const logged = await prisma.agentDecision.findFirstOrThrow({ where: { tool: 'refund_customer', outcome: 'REFUSED', subjectId: s.orderId } });
+    expect(logged.mode).toBe('PERSON');
+    // Nothing about the order changed.
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } })).status).not.toBe('CANCELLED');
   });
 });

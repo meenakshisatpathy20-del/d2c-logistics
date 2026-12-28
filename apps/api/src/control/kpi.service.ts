@@ -38,7 +38,7 @@ export class KpiService {
       const to = new Date(now.getTime() - w * 7 * DAY);
       const from = new Date(to.getTime() - 7 * DAY);
       const [events, raws, odd, unread] = await Promise.all([
-        this.prisma.trackingEvent.findMany({ where: { receivedAt: { gte: from, lt: to }, source: { in: ['WEBHOOK', 'API_PULL', 'RECON'] }, shipment: { brandId } }, select: { late: true, shipment: { select: { courierCode: true } } } }),
+        this.prisma.trackingEvent.findMany({ where: { receivedAt: { gte: from, lt: to }, source: { in: ['WEBHOOK', 'API_PULL', 'RECON', 'DEMO'] }, shipment: { brandId } }, select: { late: true, shipment: { select: { courierCode: true } } } }),
         this.prisma.carrierEventRaw.findMany({ where: { brandId, receivedAt: { gte: from, lt: to } }, select: { courierCode: true, seenCount: true } }),
         this.prisma.redFlag.findMany({ where: { brandId, type: { in: CONTRADICTORY }, createdAt: { gte: from, lt: to } }, select: { courierCode: true, shipment: { select: { courierCode: true } } } }),
         this.prisma.issueEvent.findMany({ where: { flag: { brandId, type: 'SCAN_UNREAD' }, createdAt: { gte: from, lt: to } }, select: { flag: { select: { courierCode: true } } } }),

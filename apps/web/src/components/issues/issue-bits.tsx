@@ -97,7 +97,7 @@ export function LevelChip({ r }: { r: Pick<IssueRow, "impact" | "resolvedAt"> })
   if (!r.impact || r.resolvedAt) return null;
   const l = LEVEL[r.impact.level];
   return (
-    <span title={r.impact.why.join(" · ")} className={clsx("rounded-full px-2 py-0.5 text-[11.5px] font-semibold", l.cls)}>
+    <span title={r.impact.why} className={clsx("rounded-full px-2 py-0.5 text-[11.5px] font-semibold", l.cls)}>
       {l.label}
     </span>
   );

@@ -509,7 +509,7 @@ function CaseLife({ issue, busy, run }: { issue: IssueDetail; busy: boolean; run
           </li>
         ))}
       </ol>
-      {issue.impact && issue.open ? <span className="text-[12px] text-muted">Why this priority: {issue.impact.why.join(" · ") || "low impact"}</span> : null}
+      {issue.impact && issue.open ? <span className="text-[12px] text-muted">Why this priority: {issue.impact.why}</span> : null}
       {issue.incidentId ? (
         <Link href={`/incidents?i=${issue.incidentId}`} className="text-[12.5px] font-medium text-brand-blue hover:underline">
           Part of an incident: see all parcels

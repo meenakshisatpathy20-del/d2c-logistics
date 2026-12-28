@@ -606,7 +606,7 @@ export type IssueRow = {
   /** The same parcel's other open cases, shown inside this row (one row per parcel). */
   alsoOpen?: { id: string; title: string; waitingOnLabel: string }[];
   /** Money, days late, parcels and urgency in one score; P1 first. */
-  impact?: { score: number; level: "P1" | "P2" | "P3" | "P4"; why: string[] };
+  impact?: { score: number; level: "P1" | "P2" | "P3" | "P4"; why: string };
   stage?: CaseStage;
   verdict?: "AGREED" | "WRONG" | null;
   verdictNote?: string | null;
@@ -964,8 +964,8 @@ export type CodStatus = {
   open: { shipmentId: string; orderId: string; orderNumber: string; awb: string; courier: string; cod: number; remitted: number; missing: number; state: "SHORT" | "OVERDUE"; dueAt: string; deliveredAt: string }[];
 };
 export const getCod = () => request<CodStatus>("/api/cod");
-export const importCodPayout = (csv: string) =>
-  request<{ rows: number; matched: number; errors: string[]; outcomes: { awb: string; result: string }[] }>("/api/cod/import", { method: "POST", body: JSON.stringify({ csv }) });
+export const importCodPayout = (csv: string, courierCode: string | null = null) =>
+  request<{ rows: number; matched: number; errors: string[]; outcomes: { awb: string; result: string }[] }>("/api/cod/import", { method: "POST", body: JSON.stringify({ csv, ...(courierCode ? { courierCode } : {}) }) });
 
 // ---------- J.A.R.V.I.S. ----------
 

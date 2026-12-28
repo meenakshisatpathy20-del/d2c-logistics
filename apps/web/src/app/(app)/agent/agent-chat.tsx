@@ -58,7 +58,7 @@ function Bubble({ m, approval, onDecide, onTip, busy }: { m: AgentMsg; approval?
   const d = m.data ?? {};
   return (
     <div className="flex gap-3">
-      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-navy text-[11px] font-bold text-white">EN</span>
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-navy text-[11px] font-bold text-white">AI</span>
       <div className="min-w-0 max-w-[85%] flex-1">
         <div className="mb-1 flex items-center gap-2 text-[12px] text-muted">
           <span className="font-semibold text-ink-2">D2C Agent</span>
@@ -168,7 +168,7 @@ export function AgentChat() {
       <section className="flex h-[calc(100vh-7rem)] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-line bg-page">
         <header className="flex items-center gap-3 border-b border-line bg-white px-5 py-3.5">
           <span className="relative grid size-10 place-items-center rounded-full bg-navy text-[13px] font-bold text-white">
-            EN
+            AI
             <span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-white bg-brand-green" />
           </span>
           <div className="min-w-0 flex-1">
