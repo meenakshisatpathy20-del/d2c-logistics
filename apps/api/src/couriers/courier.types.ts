@@ -43,6 +43,10 @@ export interface RateQuote {
   laneParcels?: number;
   /** Price plus the expected cost of parcels coming back (RTO), used to recommend. */
   effectiveCost?: number;
+  /** E1: delivered by the promised date here, and days to the first attempt (typical, slow), from our own history. */
+  onTimePct?: number | null;
+  daysTypical?: number | null;
+  daysSlow?: number | null;
   /** Set by the comparison: the cheapest reliable courier for this parcel. */
   recommended: boolean;
   /** Attempts customers in this area told us never happened (last 90 days). */

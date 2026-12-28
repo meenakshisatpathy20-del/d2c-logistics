@@ -18,6 +18,7 @@ import { PaymentLedgerService } from '../src/payments/payment-ledger.service.js'
 import { PickupsService } from '../src/pickups/pickups.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ShipmentsService } from '../src/shipments/shipments.service.js';
+import { RiskService } from '../src/shipments/risk.service.js';
 import { BillingService } from '../src/billing/billing.service.js';
 import { TrackingService } from '../src/tracking/tracking.service.js';
 
@@ -203,7 +204,7 @@ async function demoHistory(brandId: string) {
   const couriers = new CouriersService();
   const alerts = new AlertsService(prisma, brands);
   const ledger = new PaymentLedgerService(prisma, brands, alerts);
-  const shipments = new ShipmentsService(prisma, couriers, brands, ledger, alerts, new BillingService(prisma, brands));
+  const shipments = new ShipmentsService(prisma, couriers, new RiskService(prisma), brands, ledger, alerts, new BillingService(prisma, brands));
   const pickups = new PickupsService(prisma, couriers, brands, new BillingService(prisma, brands));
   const tracking = new TrackingService(prisma, couriers, brands, alerts);
 

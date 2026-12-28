@@ -1,3 +1,4 @@
+import type { LaneStat } from './couriers.service.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { istAt, slotLabel } from '../common/ist.js';
@@ -24,6 +25,8 @@ export type Scorecard = {
   deliveries: { done: number; onTime: number; pct: number | null };
   failedDeliveryPct: number | null;
   rtoPct: number | null;
+  /** A3: delivery attempts scanned, attempts customers disputed ("nobody came") and the share. */
+  disputes: { attempts: number; disputed: number; pct: number | null };
   issues: { raised: number; askedOfThem: number; answeredInTime: number; answerPct: number | null; remindersIgnored: number; promisesMade: number; promisesBroken: number; waitingOnThem: number };
   /** 0-100 from what we can measure: pickups 40, deliveries 30, answering 30. Null with too little history. */
   score: number | null;
@@ -75,8 +78,27 @@ export class ScorecardsService {
       FROM "RedFlag" f JOIN "Order" o ON o.id = f."orderId"
       WHERE f."brandId" = ${brandId} AND f.type = 'FAKE_ATTEMPT' AND f."createdAt" >= ${from} AND f."courierCode" IS NOT NULL
       GROUP BY 1, 2`;
-    const stats: Record<string, { delivered: number; rto: number; fake?: number }> = Object.fromEntries(rows.map((r) => [`${r.code}:${r.lane}`, { delivered: Number(r.delivered), rto: Number(r.rto) }]));
+    const stats: Record<string, LaneStat> = Object.fromEntries(rows.map((r) => [`${r.code}:${r.lane}`, { delivered: Number(r.delivered), rto: Number(r.rto) }]));
     for (const f of fakes) stats[`${f.code}:${f.lane}`] = { ...(stats[`${f.code}:${f.lane}`] ?? { delivered: 0, rto: 0 }), fake: Number(f.n) };
+    // E1: days from booking to the first delivery attempt, typical (median) and slow (90th percentile),
+    // and the share delivered by the promised date, per courier per area.
+    const timing = await this.prisma.$queryRaw<{ code: string; lane: string; n: bigint; ontime: bigint; p50: number | null; p90: number | null }[]>`
+      WITH firsts AS (
+        SELECT s.id, s."courierCode" AS code, substr(o.pincode, 1, 3) AS lane, s."createdAt", s."expectedDelivery", s.status,
+               (SELECT min(e."occurredAt") FROM "TrackingEvent" e WHERE e."shipmentId" = s.id AND e.status IN ('OUT_FOR_DELIVERY', 'NDR', 'DELIVERED')) AS first_try,
+               (SELECT min(e."occurredAt") FROM "TrackingEvent" e WHERE e."shipmentId" = s.id AND e.status = 'DELIVERED') AS delivered_at
+        FROM "Shipment" s JOIN "Order" o ON o.id = s."orderId"
+        WHERE s."brandId" = ${brandId} AND s."createdAt" >= ${from}
+      )
+      SELECT code, lane, count(*) AS n,
+             count(*) FILTER (WHERE delivered_at IS NOT NULL AND "expectedDelivery" IS NOT NULL AND delivered_at <= "expectedDelivery" + interval '1 day') AS ontime,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM first_try - "createdAt") / 86400) AS p50,
+             percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM first_try - "createdAt") / 86400) AS p90
+      FROM firsts WHERE first_try IS NOT NULL GROUP BY 1, 2`;
+    for (const t of timing) {
+      const k = `${t.code}:${t.lane}`;
+      stats[k] = { ...(stats[k] ?? { delivered: 0, rto: 0 }), tried: Number(t.n), onTime: Number(t.ontime), p50: t.p50 === null ? null : Number(t.p50), p90: t.p90 === null ? null : Number(t.p90) };
+    }
     this.couriers.setLaneStats(stats);
     return rows.length;
   }
@@ -95,6 +117,8 @@ export class ScorecardsService {
         courierCode: true,
         status: true,
         expectedDelivery: true,
+        attemptCount: true,
+        disputedAttempts: true,
         events: { where: { status: { in: ['DELIVERED', 'NDR', 'RTO_INITIATED'] } }, select: { status: true, occurredAt: true } },
       },
     });
@@ -169,6 +193,11 @@ export class ScorecardsService {
         deliveries: { done: delivered.length, onTime: deliveredOnTime, pct: deliveryPct },
         failedDeliveryPct: pct(withNdr, ended.length),
         rtoPct: pct(rto, ended.length),
+        disputes: (() => {
+          const attempts = s.reduce((n, x) => n + x.attemptCount, 0);
+          const disputed = s.reduce((n, x) => n + x.disputedAttempts, 0);
+          return { attempts, disputed, pct: attempts >= MIN_SAMPLE ? Math.round((disputed / attempts) * 1000) / 10 : null };
+        })(),
         issues,
         score: weight >= 40 ? Math.round(parts.reduce((n, [v, w]) => n + v * w, 0) / weight) : null,
         usedPickupPct: pickupPct ?? contract,

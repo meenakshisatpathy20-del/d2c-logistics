@@ -8,6 +8,27 @@ Live demo: [d2clogisticsms01.azurewebsites.net](https://d2clogisticsms01.azurewe
 
 ---
 
+## Why we exist
+
+So Indian brands stop losing money and customers to returns, fake delivery attempts and late COD, without paying an aggregator for it. Every feature answers one of three questions: did the parcel reach the customer the first time, did the money come back, and did anyone have to chase?
+
+## Who it is for
+
+| Person | Portal | The job they hire us for | Goal | Worry |
+|---|---|---|---|---|
+| Founder | Business | See the money lost to returns and slow couriers, and decide where to cut | Lower RTO and cost per delivered order | Cash stuck with couriers |
+| Logistics lead | Business | Know whose turn a stuck parcel is and chase once | Every problem closed before the customer calls | Chasing couriers on WhatsApp all day |
+| Finance | Business | Match every COD payout parcel by parcel and claim what is short | All COD received on time | Money missing without proof |
+| Vendor | Vendor link | One list of what to hand over | Packed on time, handed over once | Blamed for a missed pickup |
+| Courier lead | Courier link | One list of what is on their turn | Fewer cases, a fair scorecard | Disputes without proof |
+| Customer | Order page | Know when it comes and change it themselves | Get the parcel the first time | Nobody comes, or cash asked at the door without warning |
+
+## How we know it works
+
+The "Is it working?" page sets each goal as an objective with key results, a target and an owner, scored from 0 to 1 (0.7 or more is on track): first-attempt delivery, RTO %, case fix time, COD paid on time, and NPS. Customers are asked after delivery whether they would recommend the shop, and brand admins are asked monthly about us. Unhappy answers open a case, and happy customers get one tap to tell a friend.
+
+---
+
 ## The story so far
 
 ### Where it started: a WhatsApp group and a lot of "gentle reminders"
@@ -74,7 +95,7 @@ And the screens got simpler. The home page now opens with **"Needs you today"**:
 | Time | What happens, without anyone chasing |
 |---|---|
 | 2 am | Every live parcel is checked against the courier's own record; differences are fixed and logged |
-| 8 am | Each courier login is tested; a failure opens a case and bookings go to the next courier |
+| 8 am | Every customer whose parcel is due today is asked "will you be home?", with the COD amount to keep ready; each courier login is tested |
 | 9 am | The founder's briefing; each courier group gets its pickup list; each vendor gets theirs |
 | All day | Orders arrive and are checked; courier scans arrive and are checked; problems open as cases on whoever's turn it is; Chaser asks, reminds and escalates in the groups; customers are told at each step |
 | 6 pm | The second pickup list in each courier group |

@@ -10,6 +10,15 @@ import { DEMO_COURIERS } from './demo/profiles.js';
  * Registry of courier adapters. Today every courier is in DEMO mode;
  * when a live account is ready, its live adapter replaces the demo one here.
  */
+/**
+ * E4: couriers reached through an aggregator (set in AGGREGATOR_CODES, comma separated) are a backup only:
+ * never recommended, and tried at booking only after every direct courier failed.
+ */
+export const isAggregator = (code: string) => (process.env.AGGREGATOR_CODES ?? '').split(',').map((c) => c.trim().toUpperCase()).filter(Boolean).includes(code.toUpperCase());
+
+/** Per courier per area (first 3 digits of the pin code), from our own last 90 days. */
+export type LaneStat = { delivered: number; rto: number; fake?: number; tried?: number; onTime?: number; p50?: number | null; p90?: number | null };
+
 /** Couriers below this pickup on-time % are never recommended while a reliable one is available. */
 export const RELIABLE_PICKUP_PCT = 85;
 /** Parcels to an area before its delivery success counts. */
@@ -202,9 +211,9 @@ export class CouriersService implements OnModuleInit {
   }
 
   /** Delivered vs returned per courier per area ("EKART:400"), from our own parcels. */
-  private lanes: Record<string, { delivered: number; rto: number; fake?: number }> = {};
+  private lanes: Record<string, LaneStat> = {};
 
-  setLaneStats(stats: Record<string, { delivered: number; rto: number; fake?: number }>) {
+  setLaneStats(stats: Record<string, LaneStat>) {
     this.lanes = stats;
   }
 
@@ -213,6 +222,30 @@ export class CouriersService implements OnModuleInit {
     const l = this.lanes[`${code}:${pincode.slice(0, 3)}`];
     const parcels = l ? l.delivered + l.rto : 0;
     return { pct: l && parcels >= LANE_MIN ? Math.round((l.delivered / parcels) * 100) : null, parcels, fake: l?.fake ?? 0 };
+  }
+
+  /** E1: how reliably this courier reaches this area: on-time %, typical and slow days to the first attempt. */
+  laneTiming(code: string, pincode: string): { onTimePct: number | null; daysTypical: number | null; daysSlow: number | null; tried: number } {
+    const l = this.lanes[`${code}:${pincode.slice(0, 3)}`];
+    const tried = l?.tried ?? 0;
+    if (!l || tried < LANE_MIN) return { onTimePct: null, daysTypical: null, daysSlow: null, tried };
+    const r = (x: number | null | undefined) => (x == null ? null : Math.round(x * 10) / 10);
+    return { onTimePct: Math.round(((l.onTime ?? 0) / tried) * 100), daysTypical: r(l.p50), daysSlow: r(l.p90), tried };
+  }
+
+  /**
+   * A3: share of this courier's delivery attempts that customers disputed ("nobody came"), all areas,
+   * once there are 20 attempts to judge by. Used in courier choice; the rule is not shown to couriers.
+   */
+  disputePct(code: string): number | null {
+    let tried = 0;
+    let fake = 0;
+    for (const [k, l] of Object.entries(this.lanes)) {
+      if (!k.startsWith(`${code}:`)) continue;
+      tried += l.tried ?? 0;
+      fake += l.fake ?? 0;
+    }
+    return tried >= 20 ? Math.round((fake / tried) * 1000) / 10 : null;
   }
 
   /** Earned pickup on-time %, from the scorecards (refreshed with the job loop). */
@@ -275,7 +308,8 @@ export class CouriersService implements OnModuleInit {
         // Attempts the customer told us never happened: each one is a wasted day and often a return, so it counts against the courier here.
         const fakeShare = lane.parcels ? Math.min(1, lane.fake / lane.parcels) : lane.fake > 0 ? 1 : 0;
         const effectiveCost = Math.round(base.total + (lane.pct === null ? 0 : ((100 - lane.pct) / 100) * 2 * base.total) + fakeShare * base.total);
-        const q = { ...base, liabilityCap: termsFor(a.code).liabilityCap, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, fakeAttempts: lane.fake, effectiveCost };
+        const t = this.laneTiming(a.code, req.destinationPincode);
+        const q = { ...base, liabilityCap: termsFor(a.code).liabilityCap, pickupOnTimePct: this.pickupOnTimePct(a.code), pickupPctSource: this.pickupPctSource(a.code), deliveredPct: lane.pct, laneParcels: lane.parcels, fakeAttempts: lane.fake, effectiveCost, onTimePct: t.onTimePct, daysTypical: t.daysTypical, daysSlow: t.daysSlow };
         if (!this.isActive(a.code)) return { ...q, serviceable: false, switchedOff: true };
         if (blocks.embargoed[a.code] && q.serviceable) return { ...q, serviceable: false, embargoed: blocks.embargoed[a.code] };
         return blocks.stuck[a.code] ? { ...q, stuck: blocks.stuck[a.code] } : q;
@@ -290,10 +324,19 @@ export class CouriersService implements OnModuleInit {
       return !!r && !r.ok && Date.now() - r.at < 30 * 60_000;
     };
     const serviceable = quotes.filter((q) => q.serviceable);
-    const healthy = serviceable.filter((q) => !failingNow(q.courierCode) && !q.stuck);
+    const direct = serviceable.filter((q) => !isAggregator(q.courierCode));
+    const healthy = (direct.length ? direct : serviceable).filter((q) => !failingNow(q.courierCode) && !q.stuck);
     // Recommended: among couriers that pick up reliably, the lowest price once returns to this area are counted.
     const byEffective = (xs: RateQuote[]) => [...xs].sort((a, b) => (a.effectiveCost ?? a.total) - (b.effectiveCost ?? b.total) || a.etaDays - b.etaDays)[0];
-    const pick = byEffective(healthy.filter((q) => q.pickupOnTimePct >= RELIABLE_PICKUP_PCT)) ?? healthy[0] ?? serviceable[0];
+    // E1: first the couriers most likely to keep the promised date here (within 10 points of the best
+    // on-time record), then the cheapest of those. Without enough history, price decides as before.
+    // A3: a courier whose customers often say "nobody came" (5% or more of attempts) is picked only if nobody else can go.
+    const honest = healthy.filter((q) => (this.disputePct(q.courierCode) ?? 0) < 5);
+    const reliable = (honest.length ? honest : healthy).filter((q) => q.pickupOnTimePct >= RELIABLE_PICKUP_PCT);
+    const known = reliable.filter((q) => q.onTimePct != null);
+    const best = known.length ? Math.max(...known.map((q) => q.onTimePct!)) : null;
+    const keeps = best === null ? reliable : reliable.filter((q) => q.onTimePct == null || q.onTimePct >= best - 10);
+    const pick = byEffective(keeps) ?? byEffective(reliable) ?? healthy[0] ?? serviceable[0];
     return quotes.map((q) => ({ ...q, recommended: q === pick, ...(failingNow(q.courierCode) ? { failingNow: true } : {}) }));
   }
 }

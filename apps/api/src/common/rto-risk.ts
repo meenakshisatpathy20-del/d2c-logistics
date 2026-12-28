@@ -15,6 +15,12 @@ export type RtoRiskInput = {
   areaReturnShare?: number | null;
   /** First order from this mobile number. */
   newCustomer?: boolean;
+  /** D4: share of this product's parcels that came back (0-1), when there are enough to judge. */
+  productReturnShare?: number | null;
+  /** D6: the address score (0-100); replaces the simple short-address rule when given. */
+  addressScore?: number | null;
+  /** D7: a parcel reached this customer at this pin code before. */
+  deliveredBefore?: boolean;
 };
 
 const FAR_PREFIXES = ['78', '79', '737', '18', '19', '744'];
@@ -28,19 +34,37 @@ export function rtoRisk(o: RtoRiskInput): { score: number; reasons: string[] } {
       score += 15;
       reasons.push('COD with no advance');
     }
+    // D4: refusals rise with the cash asked at the door (about 5% under ₹1,000, 12% to ₹2,000, 29% above).
     if (o.orderValue >= 2000) {
       score += 15;
       reasons.push('High-value COD');
+    } else if (o.orderValue >= 1000) {
+      score += 7;
+      reasons.push('COD of ₹1,000 or more');
     }
   }
   if (FAR_PREFIXES.some((p) => o.pincode.startsWith(p))) {
     score += 10;
     reasons.push('Far-off pin code');
   }
-  const addr = o.addressLine.trim();
-  if (addr.length < 20 || !/\d/.test(addr)) {
-    score += 15;
-    reasons.push('Short address or no house number');
+  if (o.addressScore != null) {
+    if (o.addressScore < 60) {
+      score += 15;
+      reasons.push(`Weak address (score ${o.addressScore} of 100)`);
+    } else if (o.addressScore < 80) {
+      score += 5;
+      reasons.push(`Address could be clearer (score ${o.addressScore} of 100)`);
+    }
+  } else {
+    const addr = o.addressLine.trim();
+    if (addr.length < 20 || !/\d/.test(addr)) {
+      score += 15;
+      reasons.push('Short address or no house number');
+    }
+  }
+  if (o.productReturnShare != null && o.productReturnShare >= 0.25) {
+    score += 10;
+    reasons.push(`${Math.round(o.productReturnShare * 100)}% of this product's parcels came back`);
   }
   if (o.pastReturns > 0) {
     score += 30;
@@ -54,7 +78,11 @@ export function rtoRisk(o: RtoRiskInput): { score: number; reasons: string[] } {
     score += 5;
     reasons.push('First order from this number');
   }
-  return { score: Math.min(100, score), reasons };
+  if (o.deliveredBefore) {
+    score -= 15;
+    reasons.push('Delivered to this customer here before');
+  }
+  return { score: Math.max(0, Math.min(100, score)), reasons };
 }
 
 export const riskLevel = (score: number | null | undefined) =>

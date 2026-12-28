@@ -1,3 +1,5 @@
+import { DeliveryDayService } from './delivery-day.service.js';
+import { GoalsService } from '../control/goals.service.js';
 import { JarvisController } from '../jarvis/jarvis.controller.js';
 import { JarvisService } from '../jarvis/jarvis.service.js';
 import { SavingsService } from '../jarvis/savings.service.js';
@@ -44,7 +46,7 @@ import { ReachController, ReachService } from './reach.service.js';
 @Module({
   imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule, ReturnsModule],
   controllers: [ControlController, ReachController, CallsController, InvoicesController, PickupsController, InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
-  providers: [GuardService, ControlService, ProofService, KpiService, ReachService, InvoicesService, InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
+  providers: [DeliveryDayService, GuardService, ControlService, ProofService, KpiService, GoalsService, ReachService, InvoicesService, InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
   exports: [JobsService, ReachService],
 })
 export class JobsModule {}

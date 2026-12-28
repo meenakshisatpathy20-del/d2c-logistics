@@ -40,7 +40,8 @@ const GUIDES: Guide[] = [
     where: "Business portal → Home",
     steps: [
       "Home shows what needs you today, the money at risk and what the agents did.",
-      "Reports: the 9 pm summary, courier scorecards, and what open problems cost per courier.",
+      "Reports: the 9 pm summary, courier scorecards, money lost to returns (and what the reattempts saved), and what open problems cost per courier.",
+      "Is it working?: the targets you set (first-attempt delivery, RTO, COD on time, fix time, NPS), each scored 0 to 1 with an owner; 0.7 or more is on track.",
       "Ask AI: type a question like \"what is pending today?\" and get the answer from live data.",
       "Settings: team, warehouses and vendor contacts, couriers on or off, courier contacts for the groups.",
     ],
@@ -96,6 +97,16 @@ const VELOCITY: { feature: string; here: string; better: string }[] = [
   { feature: "Reports", here: "Reports; Home", better: "Courier scorecards from real results, the cost of open problems, and a 9 pm summary." },
 ];
 
+/** N3: who each portal is for: what they need, what they fear, and the job they hire us for. */
+const PERSONAS: { who: string; portal: string; job: string; goal: string; worry: string }[] = [
+  { who: "Founder", portal: "Business portal", job: "When I look at the business, I want to see the money lost to returns and slow couriers, so I can decide where to cut.", goal: "Lower RTO and shipping cost per delivered order", worry: "Cash stuck with couriers, returns eating the margin" },
+  { who: "Logistics lead (ops)", portal: "Business portal", job: "When a parcel is stuck, I want to know whose turn it is and chase once, so nothing waits on me.", goal: "Every problem closed before the customer calls", worry: "Chasing couriers on WhatsApp all day" },
+  { who: "Finance", portal: "Business portal", job: "When a courier pays COD, I want every parcel matched, so short and late money is claimed.", goal: "All COD received on time", worry: "Money missing with no proof to claim it" },
+  { who: "Vendor (warehouse)", portal: "Vendor link", job: "When the courier comes, I want one list of what to hand over, so pickups are not missed.", goal: "Packed on time, handed over once", worry: "Blamed for a missed pickup" },
+  { who: "Courier lead", portal: "Courier link", job: "When the brand asks something, I want one list of what is on my turn, so I answer and move on.", goal: "Fewer cases, fair scorecard", worry: "Disputes without proof" },
+  { who: "Customer", portal: "Order page", job: "When I am waiting for a parcel, I want to know when it comes and change it myself, so I do not miss it.", goal: "Get the parcel the first time", worry: "Nobody comes, or cash at the door without warning" },
+];
+
 export default function HelpPage() {
   return (
     <div className="min-h-screen bg-page">
@@ -111,12 +122,24 @@ export default function HelpPage() {
         <p className="mt-1.5 text-[15px] text-muted">
           Our own shipping platform: we book directly with the couriers, without an aggregator. Find your role below.
         </p>
+        <section aria-label="Why we exist" className="mt-5 rounded-3xl bg-navy p-6 text-white">
+          <p className="text-[12px] font-semibold uppercase tracking-wide text-white/70">Why we exist</p>
+          <p className="mt-1 font-display text-[20px] font-bold leading-snug">
+            So Indian brands stop losing money and customers to returns, fake delivery attempts and late COD, without paying an aggregator for it.
+          </p>
+          <p className="mt-2 text-[13.5px] text-white/80">
+            Every feature answers one of three questions: did the parcel reach the customer the first time, did the money come back, and did anyone have to chase?
+          </p>
+        </section>
         <nav className="mt-5 flex flex-wrap gap-2">
           {GUIDES.map((g) => (
             <a key={g.id} href={`#${g.id}`} className="rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-semibold text-ink hover:border-brand-blue">
               {g.who}
             </a>
           ))}
+          <a href="#who" className="rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-semibold text-ink hover:border-brand-blue">
+            Who it is for
+          </a>
           <a href="#velocity" className="rounded-full bg-navy px-3 py-1.5 text-[13px] font-semibold text-white">
             Compared with Velocity
           </a>
@@ -138,6 +161,22 @@ export default function HelpPage() {
             </section>
           ))}
         </div>
+
+        <section id="who" className="mt-10 scroll-mt-6">
+          <h2 className="font-display text-[24px] font-bold text-navy">Who it is for</h2>
+          <p className="mt-1 text-[14px] text-muted">Six people use D2C Logistics. Each has one job they need done, one goal and one worry.</p>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {PERSONAS.map((p) => (
+              <div key={p.who} className="rounded-2xl border border-line bg-white p-5">
+                <p className="font-display text-[17px] font-bold text-navy">{p.who}</p>
+                <p className="text-[12.5px] font-semibold text-brand-blue">{p.portal}</p>
+                <p className="mt-2 text-[14px] italic text-ink-2">“{p.job}”</p>
+                <p className="mt-2 text-[13px] text-ink-2"><b className="text-ink">Goal:</b> {p.goal}</p>
+                <p className="text-[13px] text-ink-2"><b className="text-ink">Worry:</b> {p.worry}</p>
+              </div>
+            ))}
+          </div>
+        </section>
 
         <section id="velocity" className="mt-10 scroll-mt-6">
           <h2 className="font-display text-[24px] font-bold text-navy">Everything Velocity did, and more</h2>

@@ -228,6 +228,12 @@ model Order {
   invoiceNumber    String?
   invoiceAt        DateTime?
   rtoRisk          Int? // 0-100, rule-based first
+  /// D6: address score 0-100 at intake, and what is missing in plain words
+  addressScore     Int?
+  addressMissing   String[]    @default([])
+  /// A5: preferred delivery time (MORNING, DAYTIME, EVENING) and an optional second address (office)
+  deliverySlot     String?
+  altAddress       String?
   // Payment guard: null = not checked (booked before the guard), VERIFIED,
   // PENDING (no money seen yet), MISMATCH (paid to an account that is not ours),
   // REFUNDED (money went back to the customer), NOT_NEEDED (COD with no advance).
@@ -285,6 +291,9 @@ model Shipment {
   deliveryCode     String?
   /// One reason code for the last failed delivery or return (common/reason-code.ts), whatever the courier wrote.
   failReason       String?
+  /// A2: failed delivery attempts the courier scanned, and those the customer disputed (not counted)
+  attemptCount     Int             @default(0)
+  disputedAttempts Int             @default(0)
   rating           DeliveryRating?
   courierWeightG   Int? // weight the courier measured at pickup; above chargedWeightG = weight dispute
   weightExtra      Decimal?        @db.Decimal(12, 2) // extra freight the courier billed for its higher weight
@@ -1094,6 +1103,8 @@ model DeliveryRating {
   stars       Int
   calledFirst Boolean?
   note        String?
+  /// N1: "How likely are you to recommend this shop?" 0-10 (promoter 9-10, detractor 0-6)
+  recommend   Int?
   createdAt   DateTime @default(now())
 
   @@index([brandId, courierCode, createdAt])
@@ -1144,4 +1155,31 @@ model CourierRetry {
 
   @@index([brandId, doneAt, nextAt])
   @@index([brandId, courierCode, kind, awb])
+}
+
+/// N2: a key result's target, set by an admin; the KPI page scores today's value against it (0-1).
+model KpiTarget {
+  id        String   @id @default(cuid())
+  brandId   String
+  key       String // FIRST_ATTEMPT, RTO, FIX_HOURS, COD_ON_TIME, NPS
+  target    Float
+  ownerName String?
+  setBy     String?
+  updatedAt DateTime @updatedAt
+
+  @@unique([brandId, key])
+}
+
+/// N1: once a month a brand admin answers "How likely are you to recommend D2C Logistics?" (0-10).
+model BrandSurvey {
+  id        String   @id @default(cuid())
+  brandId   String
+  userId    String
+  score     Int
+  note      String?
+  month     String // YYYY-MM
+  createdAt DateTime @default(now())
+
+  @@unique([userId, month])
+  @@index([brandId, createdAt])
 }

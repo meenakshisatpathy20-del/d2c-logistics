@@ -371,7 +371,7 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M15 | Customer updates by SMS and email | SMS (MSG91); email for staff | 🔶 customer email updates | 28 Dec |
 | M16 | NDR panel | Issues → Delivery & NDR; customer answers on the portal | ✅ | Done |
 | M17 | RTO management | Returns, warehouse check-in, damage claims | ✅ | Done |
-| M18 | RTO risk score before shipping | Address check and risky-COD confirmation | 🔶 one score per order | 28 Dec (D4) |
+| M18 | RTO risk score before shipping | One risk score per order with reasons (value band, product returns, address score, past returns, area), the same at intake, booking and the order page | ✅ built 29 Dec (D4) | done |
 | M19 | Address verification | Address check holds the booking | ✅ | Done |
 | M20 | COD order confirmation | Risky COD confirmed by the customer | ✅ | Done |
 | M21 | COD remittance tracking | Matched parcel by parcel; short and late chased | ✅ | Done |
@@ -391,6 +391,33 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M35 | Same-day and hyperlocal delivery | — | ⬜ | After 29 Dec |
 
 **Count:** 20 built, 7 partly built, 8 not built. The 6 not built that matter every day (M6, M8, M10, M11, M26, M27) are on 27 Dec; the 7 partial ones are finished on 28 Dec; early COD, cargo, international and hyperlocal need partners or real volume and come after 29 Dec. The help page's "Compared with Velocity" table is updated on 29 Dec to show all 35.
+
+### Done on 29 Dec
+
+- **D3, D8:** Reports shows the money lost to returns (freight both ways plus ₹40 handling), sales that came back, cost per delivered order, and the parcels the fast reattempt saved.
+- **D4, D6, D7:** one risk service scores every order the same way at intake, booking and on the order page. It weighs the value band, the product's own return rate, past returns, the area and a 0–100 address score. An address we delivered to before is trusted, and a weak address is confirmed with the customer before booking.
+- **D5:** any COD above ₹2,000 is confirmed or paid online. In areas where 25% or more come back, a ₹20–30 prepaid discount is offered, and it stops by itself where 10 offers in 4 weeks converted none.
+- **A1–A3:** failed attempts are counted, and a disputed one does not count toward the three. The courier gets three signals as evidence (customer, call log, scan place). Couriers with 5% or more disputed attempts are not recommended, and the scorecard has a "Nobody came" column.
+- **A4:** at 8 am, every customer due that day is asked "will you be home?", with the COD amount to keep ready, weakest addresses first.
+- **A5:** customers pick morning, afternoon or evening and can add an office address. If the parcel is already with the courier, its group is told once.
+- **A6:** first-attempt delivery by area type (planned 85%, unplanned 70%), and unplanned areas are promised one day more.
+- **E1, E2:** courier choice first keeps the couriers that meet the promised date here (on-time %, typical and slow days), then takes the cheapest. The customer's date comes from that courier's slow-case record.
+- **E3, E4:** a contract checklist for each courier on the Rate calculator page. Aggregator couriers are a backup only.
+- **N1:** the customer is asked "would you recommend?" after delivery. A low score opens a case, and a happy customer gets a WhatsApp share button. Brand admins are asked monthly. NPS is on the KPI page.
+- **N2:** objectives and key results on the KPI page, money first. Each scores 0 at the worst acceptable value and 1 at the target, and admins set the targets and owners.
+- **N3:** purpose, job stories and six personas on the help page and in the README.
+- **Checks:** 12 new end-to-end tests. Fresh database: 242/242 in IST and 242/242 in UTC, unit 198/198, lint clean, web build clean.
+
+### N. Inbound gaps (HubSpot Inbound course, 28 Dec)
+
+The platform serves three groups the inbound way: the brand team, the end customer and the courier. Checked against the course on 28 Dec; these close the gaps.
+
+| # | Build | From | Measured by |
+|---|---|---|---|
+| N1 | **Referral loop (flywheel).** After delivery the customer is asked "How likely are you to recommend this shop?" (0–10) next to the star rating; brand admins answer the same about D2C Logistics once a month. Promoters (9–10), passives, detractors (0–6) and NPS on the KPI page; a detractor opens a case for support; a promoter brand is asked for a referral. | Inbound: flywheel, delight, NPS | NPS per month; detractor cases closed |
+| N2 | **Targets as objectives and key results.** The KPI page shows each objective with its key results, the target, today's value and a 0–1 score (0.7 is healthy): first-attempt delivery, RTO %, case fix time, COD paid on time, NPS. Admins set the targets. | Inbound: OKRs, MSPOT | Every key result has a target and an owner |
+| N3 | **Purpose, job stories and personas** written where the team sees them (help page, README): one-line purpose, the job each group hires us for, six personas (founder, ops lead, finance, vendor, courier lead, customer) with problem, goal and worry. | Inbound: company purpose, personas, buyer's journey | Mam can say who each portal is for |
+| N4 | **Attract page for new brands:** a public page that helps first (how to cut RTO, what a fake attempt looks like, COD reconciliation), then shows how the platform does it, with a sign-up request. No backend workings shown. | Inbound: attract | Visits to sign-up requests |
 
 ## 5. Chat recheck: every problem in the courier chat
 
@@ -531,9 +558,15 @@ The order is fixed: first what can lose money or data, then what customers and t
 - Control tower and agent safety limits: `test/dec28.e2e-spec.ts` (10 tests).
 - Tamper-proof history (each scan hashed with the one before; a saved scan cannot be edited, even in the database; each day sealed with one hash; dispute pack download), courier data quality score, retention (courier messages cleared after 180 days, the hash kept), KPI page ("Is it working?"), audit #13–#18: `test/dec28-proof.e2e-spec.ts` (8 tests) and `src/couriers/retry.spec.ts`.
 - Fresh database, India time and UTC: e2e 229/229, unit 194/194. Lint clean, web build clean.
-- Items 3, 4 (except F1–F3), 8 and 8a are on 29 Dec, before the publish run.
+- Items 3, 4 (except F1–F3), 8 and 8a are on 29 Dec.
 
-### 29 Dec (Tue): publish run
+> **Deadline: 1 Jan, when the video and everything with it go to mam.** Each day is merged to main when its tests pass.
+> - **29 Dec (Tue), build day 1:** RTO, COD and addresses (D3–D8); attempts (A1–A6); courier choice (E1–E4); inbound gaps N1–N3 (NPS and referral loop, targets as objectives and key results, purpose / job story / personas).
+> - **30 Dec (Wed), build day 2:** customer side (I1–I7); Velocity partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15); N4 attract page for new brands.
+> - **31 Dec (Thu), publish day:** the publish run below, the "Compared with Velocity" table with all 35, live deploy on Azure, a check of every role on the live site. Only fixes, nothing new.
+> - **1 Jan (Fri), send day:** final demo video of the live site (every feature, as a real user), the email to mam drafted with the video and the demo link, one last live check before it is sent.
+
+### 31 Dec (Thu): publish run (moved from 29 Dec)
 
 1. **Demo order through every step:**
    - store order;
@@ -558,7 +591,7 @@ The order is fixed: first what can lose money or data, then what customers and t
    - the overview PDF with the new features and the GitHub link.
 8. Push, restart Azure, run the final demo there.
 
-### After 29 Dec: needs real data first
+### After 1 Jan: needs real data first
 
 These items need weeks of our own data, so building them now would only be guesswork:
 - route model for cases (H8);

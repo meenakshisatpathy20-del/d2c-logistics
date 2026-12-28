@@ -1,9 +1,10 @@
+import { contractChecklist } from './contract-checklist.js';
 import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BookingRequestSchema, RateRequestSchema } from './courier.types.js';
-import { CouriersService } from './couriers.service.js';
+import { CouriersService, isAggregator } from './couriers.service.js';
 import { laneBlocks } from './lane-guard.js';
 
 @Controller('couriers')
@@ -72,6 +73,15 @@ export class CouriersController {
 
   /** Every courier's rate card per zone and weight slab, with the missing slabs flagged. */
   @Roles('ADMIN', 'OPS', 'FINANCE')
+  /** E3: what each courier's contract covers and what is still to agree. */
+  @Get('contracts')
+  contracts() {
+    return this.couriers.list().map((c) => {
+      const lines = contractChecklist(c.code);
+      return { code: c.code, name: c.name, backupOnly: isAggregator(c.code), inContract: lines.filter((l) => l.status === 'IN_CONTRACT').length, total: lines.length, lines };
+    });
+  }
+
   @Get('rate-cards')
   rateCards() {
     return this.couriers.rateCards();
