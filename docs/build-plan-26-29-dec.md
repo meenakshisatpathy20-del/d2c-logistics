@@ -533,12 +533,12 @@ The order is fixed: first what can lose money or data, then what customers and t
 - Fresh database, India time and UTC: e2e 229/229, unit 194/194. Lint clean, web build clean.
 - Items 3, 4 (except F1–F3), 8 and 8a are on 29 Dec.
 
-> **Deadline: everything finished by 31 Dec.**
-> - **29 Dec (Tue), build day 1:** customer side (I1–I7); attempts (A1–A6); RTO, COD and addresses (D3–D8). Tests for each, commit, push, CI.
-> - **30 Dec (Wed), build day 2:** courier choice (E1–E4); Velocity partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15). Tests, commit, push, CI. Then a first walk of every role to find gaps early.
-> - **31 Dec (Thu), publish day:** the publish run below, the "Compared with Velocity" table with all 35, live deploy on Azure and a check of every role on the live site. Nothing new is started on 31 Dec; only fixes from the run.
+> **Deadline: 31 Dec, when the video and everything with it go to mam.**
+> - **29 Dec (Tue), build day:** customer side (I1–I7); attempts (A1–A6); RTO, COD and addresses (D3–D8); courier choice (E1–E4); Velocity partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15). Tests for each, commit, push, CI.
+> - **30 Dec (Wed), publish day:** the publish run below, the "Compared with Velocity" table with all 35, live deploy on Azure and a check of every role on the live site. Nothing new is started; only fixes from the run.
+> - **31 Dec (Thu), send day:** final demo video of the live site (every feature, as a real user), the email to mam drafted with the video and the demo link, and one last check of the live site before it is sent.
 
-### 31 Dec (Thu): publish run (moved from 29 Dec)
+### 30 Dec (Wed): publish run (moved from 29 Dec)
 
 1. **Demo order through every step:**
    - store order;
