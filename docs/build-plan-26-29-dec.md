@@ -392,6 +392,17 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 
 **Count:** 20 built, 7 partly built, 8 not built. The 6 not built that matter every day (M6, M8, M10, M11, M26, M27) are on 27 Dec; the 7 partial ones are finished on 28 Dec; early COD, cargo, international and hyperlocal need partners or real volume and come after 29 Dec. The help page's "Compared with Velocity" table is updated on 29 Dec to show all 35.
 
+### N. Inbound gaps (HubSpot Inbound course, 28 Dec)
+
+The platform serves three groups the inbound way: the brand team, the end customer and the courier. Checked against the course on 28 Dec; these close the gaps.
+
+| # | Build | From | Measured by |
+|---|---|---|---|
+| N1 | **Referral loop (flywheel).** After delivery the customer is asked "How likely are you to recommend this shop?" (0–10) next to the star rating; brand admins answer the same about D2C Logistics once a month. Promoters (9–10), passives, detractors (0–6) and NPS on the KPI page; a detractor opens a case for support; a promoter brand is asked for a referral. | Inbound: flywheel, delight, NPS | NPS per month; detractor cases closed |
+| N2 | **Targets as objectives and key results.** The KPI page shows each objective with its key results, the target, today's value and a 0–1 score (0.7 is healthy): first-attempt delivery, RTO %, case fix time, COD paid on time, NPS. Admins set the targets. | Inbound: OKRs, MSPOT | Every key result has a target and an owner |
+| N3 | **Purpose, job stories and personas** written where the team sees them (help page, README): one-line purpose, the job each group hires us for, six personas (founder, ops lead, finance, vendor, courier lead, customer) with problem, goal and worry. | Inbound: company purpose, personas, buyer's journey | Mam can say who each portal is for |
+| N4 | **Attract page for new brands:** a public page that helps first (how to cut RTO, what a fake attempt looks like, COD reconciliation), then shows how the platform does it, with a sign-up request. No backend workings shown. | Inbound: attract | Visits to sign-up requests |
+
 ## 5. Chat recheck: every problem in the courier chat
 
 Each row has a test, marked pass or fail on 26 Dec and again on 29 Dec. Run on 26 Dec on a fresh database, in India time and in UTC: unit 150/150, e2e 192/192.
@@ -533,12 +544,13 @@ The order is fixed: first what can lose money or data, then what customers and t
 - Fresh database, India time and UTC: e2e 229/229, unit 194/194. Lint clean, web build clean.
 - Items 3, 4 (except F1–F3), 8 and 8a are on 29 Dec.
 
-> **Deadline: 31 Dec, when the video and everything with it go to mam.**
-> - **29 Dec (Tue), build day:** customer side (I1–I7); attempts (A1–A6); RTO, COD and addresses (D3–D8); courier choice (E1–E4); Velocity partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15). Tests for each, commit, push, CI.
-> - **30 Dec (Wed), publish day:** the publish run below, the "Compared with Velocity" table with all 35, live deploy on Azure and a check of every role on the live site. Nothing new is started; only fixes from the run.
-> - **31 Dec (Thu), send day:** final demo video of the live site (every feature, as a real user), the email to mam drafted with the video and the demo link, and one last check of the live site before it is sent.
+> **Deadline: 1 Jan, when the video and everything with it go to mam.** Each day is merged to main when its tests pass.
+> - **29 Dec (Tue), build day 1:** RTO, COD and addresses (D3–D8); attempts (A1–A6); courier choice (E1–E4); inbound gaps N1–N3 (NPS and referral loop, targets as objectives and key results, purpose / job story / personas).
+> - **30 Dec (Wed), build day 2:** customer side (I1–I7); Velocity partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15); N4 attract page for new brands.
+> - **31 Dec (Thu), publish day:** the publish run below, the "Compared with Velocity" table with all 35, live deploy on Azure, a check of every role on the live site. Only fixes, nothing new.
+> - **1 Jan (Fri), send day:** final demo video of the live site (every feature, as a real user), the email to mam drafted with the video and the demo link, one last live check before it is sent.
 
-### 30 Dec (Wed): publish run (moved from 29 Dec)
+### 31 Dec (Thu): publish run (moved from 29 Dec)
 
 1. **Demo order through every step:**
    - store order;
@@ -563,7 +575,7 @@ The order is fixed: first what can lose money or data, then what customers and t
    - the overview PDF with the new features and the GitHub link.
 8. Push, restart Azure, run the final demo there.
 
-### After 31 Dec: needs real data first
+### After 1 Jan: needs real data first
 
 These items need weeks of our own data, so building them now would only be guesswork:
 - route model for cases (H8);
