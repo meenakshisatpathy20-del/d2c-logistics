@@ -1,8 +1,10 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
 import { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
 import { ControlService } from './control.service.js';
+import { KpiService } from './kpi.service.js';
+import { ProofService } from './proof.service.js';
 
 type Req = { user?: SessionUser };
 
@@ -16,7 +18,41 @@ const DowntimeSchema = z.object({
 /** The control tower: courier health against each courier's own normal, and quiet windows. */
 @Controller('control')
 export class ControlController {
-  constructor(private readonly control: ControlService) {}
+  constructor(
+    private readonly control: ControlService,
+    private readonly proof: ProofService,
+    private readonly kpi: KpiService,
+  ) {}
+
+  /** K9: does this parcel's scan history still match its hashes? */
+  @Get('proof/:shipmentId/check')
+  verifyChain(@Param('shipmentId') id: string) {
+    return this.proof.verifyMine(id);
+  }
+
+  /** K9: the dispute pack: every scan, the courier's own messages, the chain check and the day seals. */
+  @Roles('ADMIN', 'OPS', 'FINANCE')
+  @Get('proof/:shipmentId')
+  pack(@Param('shipmentId') id: string) {
+    return this.proof.disputePack(id);
+  }
+
+  @Get('day-seals')
+  seals() {
+    return this.proof.seals();
+  }
+
+  /** K14: each courier's data quality score, week by week. */
+  @Get('data-quality')
+  quality() {
+    return this.kpi.dataQuality(4);
+  }
+
+  /** G: the KPI page. */
+  @Get('kpis')
+  kpis() {
+    return this.kpi.kpis();
+  }
 
   @Get('health')
   health() {

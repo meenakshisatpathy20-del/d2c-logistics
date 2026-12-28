@@ -527,6 +527,12 @@ The order is fixed: first what can lose money or data, then what customers and t
 8a. **UI/UX, second half (L5, L7–L15):** approval cards, help in place, search everything, safe money buttons, customer picture-and-voice screens, step trackers, marketplace-style timeline, speed on a cheap phone, accessibility, one design system with each brand's own logo.
 9. Tests for each. Commit, push, CI.
 
+**Status at the end of 28 Dec:** items 1, 2, 5, 6 and 7 are done ✅, with F1–F3.
+- Control tower and agent safety limits: `test/dec28.e2e-spec.ts` (10 tests).
+- Tamper-proof history (each scan hashed with the one before; a saved scan cannot be edited, even in the database; each day sealed with one hash; dispute pack download), courier data quality score, retention (courier messages cleared after 180 days, the hash kept), KPI page ("Is it working?"), audit #13–#18: `test/dec28-proof.e2e-spec.ts` (8 tests) and `src/couriers/retry.spec.ts`.
+- Fresh database, India time and UTC: e2e 229/229, unit 194/194. Lint clean, web build clean.
+- Items 3, 4 (except F1–F3), 8 and 8a are on 29 Dec, before the publish run.
+
 ### 29 Dec (Tue): publish run
 
 1. **Demo order through every step:**

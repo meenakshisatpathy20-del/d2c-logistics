@@ -324,6 +324,8 @@ export class PaymentsService {
     if (s) {
       try {
         byApi = (await this.couriers.get(s.courierCode).toPrepaid?.(s.awb))?.updated ?? false;
+        // The courier's own booking now says prepaid: it collects nothing at the door.
+        if (byApi) await this.prisma.shipment.update({ where: { id: s.id }, data: { codDue: 0 } });
       } catch (e) {
         this.log.warn(`Prepaid change for ${s.awb}: ${(e as Error).message}`);
       }

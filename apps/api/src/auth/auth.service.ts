@@ -1,3 +1,4 @@
+import { overCap, realSms, recordAttempt } from './attempts.js';
 import { createHash, randomInt } from 'node:crypto';
 import { HttpException, HttpStatus, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { sendSms } from '../alerts/sms.js';
@@ -44,9 +45,15 @@ export class AuthService {
     if (!this.loginLimit.hit(key, now.getTime())) {
       throw new HttpException('Too many attempts. Try again in 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
     }
+    const account = `email:${email.toLowerCase()}`;
+    const capped = await overCap(this.prisma, 'LOGIN_FAIL', account, now);
+    if (capped) throw new HttpException(capped, HttpStatus.TOO_MANY_REQUESTS);
     const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
     const ok = await verifyPassword(password, user?.passwordHash);
-    if (!user || !user.active || !ok) throw new UnauthorizedException('Email or password is wrong');
+    if (!user || !user.active || !ok) {
+      await recordAttempt(this.prisma, 'LOGIN_FAIL', account, now);
+      throw new UnauthorizedException('Email or password is wrong');
+    }
 
     const bySms = process.env.OTP_DELIVERY === 'sms' && !!user.phone;
     return this.challenge(user.id, bySms ? `+91 ${user.phone.slice(0, 2)}••••••${user.phone.slice(-2)}` : maskEmail(user.email!), now, user.phone);
@@ -97,6 +104,15 @@ export class AuthService {
   }
 
   private async challenge(userId: string, sentTo: string, now: Date, phone?: string | null) {
+    // A real SMS costs money: capped per login and per phone, whatever IP asks.
+    if (realSms()) {
+      for (const key of [`user:${userId}`, ...(phone ? [`phone:${phone}`] : [])]) {
+        const capped = await overCap(this.prisma, 'OTP_SEND', key, now);
+        if (capped) throw new HttpException(capped, HttpStatus.TOO_MANY_REQUESTS);
+      }
+      await recordAttempt(this.prisma, 'OTP_SEND', `user:${userId}`, now);
+      if (phone) await recordAttempt(this.prisma, 'OTP_SEND', `phone:${phone}`, now);
+    }
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const challenge = await this.prisma.loginChallenge.create({
       data: { userId, codeHash: 'pending', expiresAt: new Date(now.getTime() + OTP_MINUTES * 60_000), createdAt: now },
@@ -140,7 +156,10 @@ export class AuthService {
     if (!c || c.usedAt || c.expiresAt < now || c.attempts >= OTP_MAX_TRIES) {
       throw new UnauthorizedException('This code has expired. Sign in again.');
     }
+    const capped = await overCap(this.prisma, 'OTP_FAIL', `user:${c.userId}`, now);
+    if (capped) throw new HttpException(capped, HttpStatus.TOO_MANY_REQUESTS);
     if (hashCode(c.id, code) !== c.codeHash) {
+      await recordAttempt(this.prisma, 'OTP_FAIL', `user:${c.userId}`, now);
       await this.prisma.loginChallenge.update({ where: { id: c.id }, data: { attempts: { increment: 1 } } });
       const left = OTP_MAX_TRIES - c.attempts - 1;
       throw new UnauthorizedException(left > 0 ? `Wrong code. ${left} tries left.` : 'Wrong code. Sign in again.');

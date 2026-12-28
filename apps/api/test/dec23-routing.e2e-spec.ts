@@ -148,7 +148,10 @@ describe('23 Dec: courier problems route themselves (e2e)', () => {
     expect(shown[0].alsoOpen.map((x) => x.title)).toHaveLength(mine.length - 1);
     // 12 hours with no answer (and nothing else from the customer): our turn.
     await prisma.redFlag.deleteMany({ where: { shipmentId: b.body.id, type: 'DETAILS_CHANGED' } });
-    await prisma.trackingEvent.updateMany({ where: { shipmentId: b.body.id, status: 'NDR' }, data: { occurredAt: new Date(Date.now() - 13 * HOUR) } });
+    // Saved scans cannot be edited (the history is tamper-proof), so the test replaces the NDR scan with an older one.
+    const ndrScan = await prisma.trackingEvent.findFirstOrThrow({ where: { shipmentId: b.body.id, status: 'NDR' } });
+    await prisma.trackingEvent.delete({ where: { id: ndrScan.id } });
+    await prisma.trackingEvent.create({ data: { shipmentId: ndrScan.shipmentId, status: 'NDR', statusCode: ndrScan.statusCode, location: ndrScan.location, remark: ndrScan.remark, source: ndrScan.source, occurredAt: new Date(Date.now() - 13 * HOUR), receivedAt: ndrScan.receivedAt } });
     const { WatchdogService } = await import('./../src/jobs/watchdog.service.js');
     await app.get(WatchdogService).run(new Date());
     expect((await prisma.redFlag.findUniqueOrThrow({ where: { id: ndr.id } })).waitingOn).toBe('OURS');

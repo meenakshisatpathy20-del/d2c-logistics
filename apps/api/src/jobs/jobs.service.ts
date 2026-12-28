@@ -1,4 +1,5 @@
 import { GuardService } from '../agent/guard.service.js';
+import { ProofService } from '../control/proof.service.js';
 import { ControlService } from '../control/control.service.js';
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -55,6 +56,7 @@ export class JobsService implements OnApplicationBootstrap {
     private readonly incidents: IncidentsService,
     private readonly control: ControlService,
     private readonly guard: GuardService,
+    private readonly proof: ProofService,
     private readonly cod: CodService,
     private readonly jarvis: JarvisService,
     private readonly payments: PaymentsService,
@@ -154,7 +156,9 @@ export class JobsService implements OnApplicationBootstrap {
     const health = await this.control.healthRun(now);
     // Agent oversight: the week's sample for a person to check, and the approvals digest.
     const oversight = await this.guard.hourly(now);
-    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, health, oversight };
+    // After 1 am India time: seal yesterday's scans with one hash, and clear data past its keep time.
+    const proof = await this.proof.daily(now);
+    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, health, oversight, proof };
   }
 
   private async nightlyRecon(now: Date) {

@@ -922,6 +922,26 @@ export type Downtime = { id: string; courierCode: string | null; from: string; u
 export const getCourierNormals = () => request<{ checks: HealthCheck[]; downtime: Downtime[] }>("/api/control/health");
 export const checkCourierHealth = () => request<unknown>("/api/control/health/check", { method: "POST" });
 export const addDowntime = (d: { courierCode: string | null; from: string; until: string; reason: string }) => request<Downtime>("/api/control/downtime", { method: "POST", body: JSON.stringify(d) });
+export type ChainCheck = { ok: boolean; scans: number; brokenAt: string | null; reason: string | null };
+export const verifyParcelChain = (shipmentId: string) => request<ChainCheck>(`/api/control/proof/${shipmentId}/check`);
+export const getDisputePack = (shipmentId: string) => request<Record<string, unknown>>(`/api/control/proof/${shipmentId}`);
+export type QualityRow = { courierCode: string; courier: string; week: string; scans: number; latePct: number; duplicatePct: number; contradictoryPct: number; unreadablePct: number; score: number };
+export type Kpis = {
+  days: number;
+  dataQuality: QualityRow[];
+  incidentsByCause: { cause: string; kind: string; count: number }[];
+  agentReversalPct: number | null;
+  approvalsPerHour: number;
+  casePrecisionPct: number | null;
+  casesJudged: number;
+  medianHoursToAcknowledge: number | null;
+  medianHoursToResolve: number | null;
+  repeats: number;
+  backlog: { total: number; under1d: number; d1to3: number; d3to7: number; over7d: number };
+  definitions: Record<string, string>;
+};
+export const getKpis = () => request<Kpis>("/api/control/kpis");
+export const getDataQuality = () => request<QualityRow[]>("/api/control/data-quality");
 export type GoLive = { ready: boolean; done: number; total: number; checks: { item: string; ok: boolean; fix: string }[] };
 export const getGoLive = () => request<GoLive>("/api/go-live");
 export type SwitchOver = { platform: string; added: number; doubleBooked: string[]; skipped: string[] };

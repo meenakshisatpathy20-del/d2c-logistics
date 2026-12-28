@@ -174,7 +174,7 @@ export function TrackView() {
   const find = (e: FormEvent) => {
     e.preventDefault();
     run(async () =>
-      setChallenge(mode === "phone" ? await call("phone/start", { method: "POST", body: JSON.stringify({ phone }) }) : await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })),
+      setChallenge(mode === "phone" ? await call("phone/start", { method: "POST", body: JSON.stringify({ phone, ...(params.get("brand") ? { brand: params.get("brand") } : {}) }) }) : await call("start", { method: "POST", body: JSON.stringify({ ref, phone }) })),
     );
   };
   const verify = (e: FormEvent) => {

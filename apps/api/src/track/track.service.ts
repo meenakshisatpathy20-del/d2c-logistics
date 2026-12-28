@@ -1,3 +1,4 @@
+import { overCap, recordAttempt } from '../auth/attempts.js';
 import { customerRef } from '../issues/customer-ref.js';
 import { createHash, randomInt } from 'node:crypto';
 import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
@@ -110,9 +111,13 @@ export class TrackService {
 
   // ---------- All my orders: the mobile number alone, confirmed with a code ----------
 
-  private async ordersFor(phone: string) {
+  /**
+   * Audit #13: on a brand's own portal (?brand=slug) only that brand's orders; on the shared
+   * D2C Logistics page, every shop's orders for the number, each labelled with its shop.
+   */
+  private async ordersFor(phone: string, brandId?: string | null) {
     const rows = await this.prisma.order.findMany({
-      where: { customerPhone: { endsWith: phone } },
+      where: { customerPhone: { endsWith: phone }, ...(brandId ? { brandId } : {}) },
       include: { brand: { select: { name: true } }, shipments: { orderBy: { createdAt: 'desc' }, include: { courier: { select: { name: true } }, returnRequest: { select: { status: true } } } } },
       orderBy: { createdAt: 'desc' },
       take: 50,
@@ -120,14 +125,23 @@ export class TrackService {
     return rows.filter((o) => last10(o.customerPhone) === phone);
   }
 
-  async startPhone(phone: string, ip: string, now = new Date()) {
+  async startPhone(phone: string, ip: string, now = new Date(), brandSlug?: string | null) {
     const p = last10(phone);
     if (p.length !== 10) throw new BadRequestException('Enter your 10-digit mobile number.');
     if (!this.limit.hit(`${ip}:phone:${p}`, now.getTime())) throw new HttpException('Too many tries. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
-    const orders = await this.ordersFor(p);
+    const brand = brandSlug ? await this.prisma.brand.findUnique({ where: { slug: brandSlug }, select: { id: true } }) : null;
+    if (brandSlug && !brand) throw new NotFoundException('This shop is not on D2C Logistics.');
+    const orders = await this.ordersFor(p, brand?.id);
     if (!orders.length) throw new NotFoundException('We could not find any orders on that mobile number.');
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    const challenge = createToken('track-phone-code', { p, h: hashPhone(p, code) }, CODE_MINUTES, now);
+    const challenge = createToken('track-phone-code', { p, h: hashPhone(p, code), ...(brand ? { b: brand.id } : {}) }, CODE_MINUTES, now);
+    const demo = (process.env.OTP_DELIVERY ?? 'demo') === 'demo' && orders.every((o) => o.shipments.every((s) => s.isDemo));
+    // Each real code is an SMS we pay for: capped per number, whatever IP asks.
+    if (!demo) {
+      const capped = await overCap(this.prisma, 'OTP_SEND', `phone:${p}`, now);
+      if (capped) throw new HttpException(capped, HttpStatus.TOO_MANY_REQUESTS);
+      await recordAttempt(this.prisma, 'OTP_SEND', `phone:${p}`, now);
+    }
     await this.alerts.send({
       brandId: orders[0].brandId,
       channel: 'SMS',
@@ -138,27 +152,33 @@ export class TrackService {
       dedupeKey: `track-phone-code:${p}:${now.getTime()}`,
       now,
     });
-    const demo = (process.env.OTP_DELIVERY ?? 'demo') === 'demo' && orders.every((o) => o.shipments.every((s) => s.isDemo));
     return { challenge, sentTo: `+91 ${p.slice(0, 2)}••••••${p.slice(-2)}`, ...(demo ? { demoCode: code } : {}) };
   }
 
-  verifyPhone(challenge: string, code: string, ip: string, now = new Date()) {
+  async verifyPhone(challenge: string, code: string, ip: string, now = new Date()) {
     if (!this.limit.hit(`${ip}:verify`, now.getTime())) throw new HttpException('Too many tries. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
     const c = readToken('track-phone-code', challenge, now);
-    if (!c || c.h !== hashPhone(c.p, code.trim())) throw new UnauthorizedException('That code is wrong or has expired.');
-    return { token: createToken('track-phone', { p: c.p }, VIEW_MINUTES, now) };
+    if (c) {
+      const capped = await overCap(this.prisma, 'OTP_FAIL', `phone:${c.p}`, now);
+      if (capped) throw new HttpException(capped, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (!c || c.h !== hashPhone(c.p, code.trim())) {
+      if (c) await recordAttempt(this.prisma, 'OTP_FAIL', `phone:${c.p}`, now);
+      throw new UnauthorizedException('That code is wrong or has expired.');
+    }
+    return { token: createToken('track-phone', { p: c.p, ...(c.b ? { b: c.b } : {}) }, VIEW_MINUTES, now) };
   }
 
-  private phoneFrom(token: string | undefined, now: Date): string {
+  private phoneScope(token: string | undefined, now: Date): { p: string; b: string | null } {
     const t = readToken('track-phone', token, now);
     if (!t) throw new UnauthorizedException('Please verify your mobile number again.');
-    return t.p;
+    return { p: t.p, b: (t as { b?: string }).b ?? null };
   }
 
   /** Every order on this number, newest first, in plain words: no courier, case or money details beyond what the customer pays. */
   async myOrders(token: string | undefined, now = new Date()) {
-    const p = this.phoneFrom(token, now);
-    const orders = await this.ordersFor(p);
+    const { p, b } = this.phoneScope(token, now);
+    const orders = await this.ordersFor(p, b);
     const open = await this.prisma.redFlag.groupBy({ by: ['orderId'], where: { orderId: { in: orders.map((o) => o.id) }, resolvedAt: null, type: { in: Object.values(REQUESTS).map((r) => r.type) }, raisedById: null }, _count: true });
     return orders.map((o) => {
       const s = o.shipments.find((x) => x.status !== 'CANCELLED') ?? o.shipments[0];
@@ -181,9 +201,9 @@ export class TrackService {
 
   /** Open one of the customer's orders: the same view as finding it by order number. */
   async openOrder(token: string | undefined, orderId: string, now = new Date()) {
-    const p = this.phoneFrom(token, now);
-    const o = await this.prisma.order.findUnique({ where: { id: orderId }, select: { id: true, customerPhone: true } });
-    if (!o || last10(o.customerPhone) !== p) throw new NotFoundException('Order not found');
+    const { p, b } = this.phoneScope(token, now);
+    const o = await this.prisma.order.findUnique({ where: { id: orderId }, select: { id: true, customerPhone: true, brandId: true } });
+    if (!o || last10(o.customerPhone) !== p || (b && o.brandId !== b)) throw new NotFoundException('Order not found');
     return { token: createToken('track-view', { o: o.id }, VIEW_MINUTES, now) };
   }
 
@@ -419,7 +439,7 @@ export class TrackService {
     if (lang !== 'en' && lang !== 'hi') throw new BadRequestException('Pick English or Hindi.');
     const o = await this.prisma.order.update({ where: { id }, data: { language: lang } });
     // The same customer gets the same language on their other orders that are still on the way.
-    await this.prisma.order.updateMany({ where: { customerPhone: o.customerPhone, status: { notIn: ['DELIVERED', 'CANCELLED'] } }, data: { language: lang } });
+    await this.prisma.order.updateMany({ where: { brandId: o.brandId, customerPhone: o.customerPhone, status: { notIn: ['DELIVERED', 'CANCELLED'] } }, data: { language: lang } });
     return { ok: true, language: lang };
   }
 

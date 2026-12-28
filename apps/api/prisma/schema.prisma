@@ -270,6 +270,8 @@ model Shipment {
   orderId          String
   order            Order           @relation(fields: [orderId], references: [id])
   courierCode      String
+  /// Audit #16: the COD the courier was told to collect at booking, compared with its payout.
+  codDue           Decimal?        @db.Decimal(12, 2)
   courier          Courier         @relation(fields: [courierCode], references: [code])
   awb              String
   isDemo           Boolean         @default(true)
@@ -338,8 +340,36 @@ model TrackingEvent {
   /// Arrived after a newer scan: kept in the history, but it does not move the status.
   late        Boolean          @default(false)
   lagMs       Int?
+  /// K9: set by a database trigger. hash = sha256(previous scan's hash + this scan's fields), so an
+  /// edited or deleted scan breaks the chain. Editing a hashed field is refused by the database.
+  hash        String?
+  prevHash    String?
+  chainSeq    BigInt?
 
   @@index([shipmentId, occurredAt])
+  @@index([shipmentId, chainSeq])
+}
+
+/// K9: one hash a day per brand over every scan saved that day (India day), kept for disputes.
+model BrandDayHash {
+  id        String   @id @default(cuid())
+  brandId   String
+  day       String // YYYY-MM-DD, India time
+  scans     Int
+  hash      String
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, day])
+}
+
+/// Audit #14: sign-in and code attempts, counted in the database (survives restarts, all servers).
+model AuthAttempt {
+  id   String   @id @default(cuid())
+  key  String // e.g. ip:1.2.3.4, phone:98xxxxxx, email:a@b
+  kind String // LOGIN, OTP_SEND, OTP_VERIFY
+  at   DateTime @default(now())
+
+  @@index([key, kind, at])
 }
 
 /// Every courier message as it came (webhook or pull), before it is read: the original for any dispute.
@@ -354,6 +384,8 @@ model CarrierEventRaw {
   seenCount   Int             @default(1)
   error       String?
   receivedAt  DateTime        @default(now())
+  /// K15: the original message is cleared after 180 days; its hash stays as proof it existed.
+  purgedAt    DateTime?
   events      TrackingEvent[]
 
   @@unique([courierCode, payloadHash])

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
+import { securityHeaders } from './common/security-headers.js';
 
 async function bootstrap() {
   // rawBody: gateway and store webhooks are signed over the exact bytes they sent.
@@ -9,6 +10,8 @@ async function bootstrap() {
   // Packing photos arrive as data URLs (resized on the phone first), so allow up to 6 MB.
   app.useBodyParser('json', { limit: '6mb' });
   app.setGlobalPrefix('api');
+  app.use(securityHeaders);
+  app.getHttpAdapter().getInstance().disable('x-powered-by');
   // The website forwards /api here, so trust its X-Forwarded-For for the caller's address.
   app.getHttpAdapter().getInstance().set('trust proxy', 'loopback');
   app.enableCors({ origin: process.env.WEB_ORIGIN ?? 'http://localhost:3000', credentials: true });

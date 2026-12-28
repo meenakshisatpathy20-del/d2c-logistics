@@ -193,8 +193,11 @@ export class TrackingService {
       const pickedNow = !!pickup && !s.events.some((e) => e.status === 'PICKED_UP') && (await this.save(s, [pickup], 'WEBHOOK', rawId, now)).length > 0;
       if (pickup && pickedNow) {
         if (['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status)) {
-          await this.prisma.shipment.update({ where: { id: s.id }, data: { status: 'PICKED_UP', lastScanAt: pickup.occurredAt } });
-          await this.prisma.order.update({ where: { id: s.orderId }, data: { status: 'IN_TRANSIT' } });
+          // Audit #17: parcel and order move together or not at all.
+          await this.prisma.$transaction([
+            this.prisma.shipment.update({ where: { id: s.id }, data: { status: 'PICKED_UP', lastScanAt: pickup.occurredAt } }),
+            this.prisma.order.update({ where: { id: s.orderId }, data: { status: 'IN_TRANSIT' } }),
+          ]);
           s.status = 'PICKED_UP';
         }
         await this.resolve(s.id, PICKUP_CASES, now, 'Picked up: the courier scan shows it');
@@ -328,13 +331,13 @@ export class TrackingService {
       jump = placeJump(s.events, added);
       doubt = (status !== s.status ? timeDoubt(fresh, now) : null) ?? jump;
       const confidence = confidenceOf(conflict, doubt);
-      await this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } });
-      if (status !== s.status) {
-        await this.prisma.shipmentTransition.create({ data: { shipmentId: s.id, from: s.status, to: status, decision: conflict ? 'HELD' : 'APPLIED', confidence, at: now } });
-      }
       // Money moves only at the highest confidence: scans that agree and times that make sense.
       const advanceStatus = Number(s.order.codAdvance) > 0 && confidence === 'HIGH' ? settleAdvance(status) : null;
-      await this.prisma.order.update({
+      // Audit #17: the parcel's status, its transition record and the order's status are one write.
+      await this.prisma.$transaction([
+        this.prisma.shipment.update({ where: { id: s.id }, data: { status, lastScanAt } }),
+        ...(status !== s.status ? [this.prisma.shipmentTransition.create({ data: { shipmentId: s.id, from: s.status, to: status, decision: conflict ? 'HELD' : 'APPLIED', confidence, at: now } })] : []),
+        this.prisma.order.update({
         where: { id: s.orderId },
         data: {
           ...(advanceStatus ? { advanceStatus } : {}),
@@ -348,7 +351,8 @@ export class TrackingService {
                   ? 'RTO'
                   : 'IN_TRANSIT',
         },
-      });
+        }),
+      ]);
       // Tell the customer at the steps that matter to them (never for a status in conflict).
       const step = (['OUT_FOR_DELIVERY', 'NDR', 'RTO_INITIATED', 'DELIVERED'] as const).find((x) => fresh.some((e) => e.status === x) && x === status);
       if (step && !conflict && !doubt) {

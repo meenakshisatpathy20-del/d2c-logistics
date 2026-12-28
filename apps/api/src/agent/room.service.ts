@@ -436,7 +436,11 @@ export class RoomService {
       const g = await this.guard.act({
         brandId: d.brandId, agent: 'CHASER', tool: 'close_case_on_confirm', why: `Close the case: ${d.sender} confirmed "${d.body.slice(0, 120)}"`, confidence: 'HIGH', rule: 'A booking change closes on the courier\'s confirmation', evidence: [`${d.sender}: ${d.body.slice(0, 300)}`], courierCode: d.courier.code, subjectId: flag.id,
         params: { flagId: flag.id, outcome }, now: d.now,
-        run: () => this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome, waitingOn: null, waitingSince: null, faultParty: 'NONE' } }),
+        run: async () => {
+          await this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome, waitingOn: null, waitingSince: null, faultParty: 'NONE' } });
+          // The courier confirmed the booking is prepaid now: it collects nothing at the door.
+          if (flag.type === 'COD_TO_PREPAID' && flag.shipmentId) await this.prisma.shipment.update({ where: { id: flag.shipmentId }, data: { codDue: 0 } });
+        },
       });
       await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: g.done ? 'RESOLVED' : 'REPLY', actorName: d.sender, actorParty: 'COURIER', body: d.body, createdAt: d.now } });
       if (!g.done) return;

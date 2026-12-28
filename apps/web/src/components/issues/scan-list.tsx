@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
-import { getParcelScans, type ParcelScans } from "@/lib/api";
+import { type ChainCheck, getDisputePack, getParcelScans, type ParcelScans, verifyParcelChain } from "@/lib/api";
 
 const when = (at: string) => new Date(at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -63,7 +63,40 @@ export function ScanList({ shipmentId }: { shipmentId: string }) {
       <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-1.5 px-5 py-3 text-left text-[14px] font-semibold text-ink">
         {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />} Every scan, with the courier’s own message
       </button>
-      {open ? <div className="px-5 pb-4">{err ? <p className="text-[13px] text-flag-red">{err}</p> : p ? <ScanTable p={p} /> : <p className="text-[13px] text-muted">Loading…</p>}</div> : null}
+      {open ? (
+        <div className="px-5 pb-4">
+          {err ? <p className="text-[13px] text-flag-red">{err}</p> : p ? <><Proof shipmentId={shipmentId} awb={p.awb} /><ScanTable p={p} /></> : <p className="text-[13px] text-muted">Loading…</p>}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Each saved scan carries a hash of itself and the scan before it, and each day is sealed with
+ * one hash. If anyone edits or deletes a scan, this check fails, so the history can be shown
+ * to a courier or in a dispute as it was received.
+ */
+function Proof({ shipmentId, awb }: { shipmentId: string; awb: string }) {
+  const [c, setC] = useState<ChainCheck | null>(null);
+  useEffect(() => {
+    verifyParcelChain(shipmentId).then(setC, () => setC(null));
+  }, [shipmentId]);
+  const download = async () => {
+    const pack = await getDisputePack(shipmentId);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `dispute-pack-${awb}.json` });
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 text-[13px]">
+      {c ? (
+        <span className={c.ok ? "rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700" : "rounded-full bg-red-50 px-2 py-0.5 font-medium text-flag-red"}>
+          {c.ok ? `History untouched · ${c.scans} scans checked` : `History changed at scan ${c.brokenAt}: ${c.reason}`}
+        </span>
+      ) : null}
+      <button onClick={download} className="font-medium text-brand-blue hover:underline">Download dispute pack</button>
     </div>
   );
 }
