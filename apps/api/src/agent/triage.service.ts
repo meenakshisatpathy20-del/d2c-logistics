@@ -10,6 +10,7 @@ import { AGENT_NAME } from './agent.service.js';
 import { llmTriage } from './llm.js';
 import { CONFIRMED, NOT_AVAILABLE, RoomService } from './room.service.js';
 import { type ChatLine, chatRefs, cleanName, looksLikeAwb, numberedParts, parseChat, type Party, read, type Reading, typeForStatus } from './triage.js';
+import { GuardService } from './guard.service.js';
 import { timeLabel } from './when.js';
 
 const HOUR = 3600_000;
@@ -56,7 +57,14 @@ export class TriageService {
     private readonly brands: BrandService,
     private readonly issues: IssuesService,
     private readonly room: RoomService,
+    private readonly guard: GuardService,
   ) {}
+
+  /** Every case Triage opens is on the decision log, so its record shows how often people agreed. */
+  private logOpened(brandId: string, res: { id: string; created: boolean }, courierCode: string | null, l: Line, r: Reading, now: Date) {
+    if (!res.created) return;
+    return this.guard.note({ brandId, agent: 'TRIAGE', tool: 'open_case', why: `Opened a case from ${l.sender}: "${l.body.slice(0, 140)}"`, confidence: r.refs.length ? 'HIGH' : 'MEDIUM', rule: `Read as ${r.kind}${r.type ? ` / ${r.type}` : ''}`, evidence: [`${l.sender}: ${l.body.slice(0, 300)}`], courierCode, subjectId: res.id, now });
+  }
 
   async triage(input: z.infer<typeof TriageSchema>, actor: Actor, now = new Date()) {
     const brandId = await this.brands.currentBrandId();
@@ -217,6 +225,7 @@ export class TriageService {
           done.add(key);
           const res = await this.fileOnShipment(brandId, s, type, l, r, party, me, now);
           if (!res) continue;
+          await this.logOpened(brandId, res, s.courierCode, l, r, now);
           (res.created ? opened : updated).add(res.id);
           flagIds.push(res.id);
           href = `/issues/${res.id}`;
@@ -226,6 +235,7 @@ export class TriageService {
           // AWBs still booked outside D2C Logistics (another panel or the courier's own): one case per courier and problem, with the list.
           const res = await this.fileOnCourier(brandId, courier, r.type && RAISED[r.type] ? r.type : 'PICKUP_PENDING', l, r, party, unmatched, me, now);
           if (res) {
+            await this.logOpened(brandId, res, courier.code, l, r, now);
             (res.created ? opened : updated).add(res.id);
             flagIds.push(res.id);
             href ??= `/issues/${res.id}`;
@@ -238,6 +248,7 @@ export class TriageService {
       } else if ((r.kind === 'MONEY' || r.kind === 'BLOCKED') && courier && r.type) {
         const res = await this.fileOnCourier(brandId, courier, r.type, l, r, party, [], me, now);
         if (res) {
+          await this.logOpened(brandId, res, courier.code, l, r, now);
           (res.created ? opened : updated).add(res.id);
           flagIds.push(res.id);
           href = `/issues/${res.id}`;

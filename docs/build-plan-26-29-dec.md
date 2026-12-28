@@ -507,6 +507,8 @@ The order is fixed: first what can lose money or data, then what customers and t
 
 ### 28 Dec (Mon): control tower, agent oversight, research features
 
+> **Split on 28 Dec:** 28 Dec does items 1, 2, 5, 6 and 7 (control tower, agent oversight with F1–F3, K9/K14/K15, KPI page, audit P2). Items 3, 4 (except F1–F3), 8 and 8a (customer side, attempts, RTO/COD/address, courier choice, Velocity partials, UI second half) move to 29 Dec, before the publish run.
+
 1. **Control tower (H1–H7):**
    - one incident per cause;
    - impact score and four levels;

@@ -605,7 +605,14 @@ export type IssueRow = {
   cost: { parcels: number; value: number; cod: number; daysLate: number } | null;
   /** The same parcel's other open cases, shown inside this row (one row per parcel). */
   alsoOpen?: { id: string; title: string; waitingOnLabel: string }[];
+  /** Money, days late, parcels and urgency in one score; P1 first. */
+  impact?: { score: number; level: "P1" | "P2" | "P3" | "P4"; why: string[] };
+  stage?: CaseStage;
+  verdict?: "AGREED" | "WRONG" | null;
+  verdictNote?: string | null;
+  incidentId?: string | null;
 };
+export type CaseStage = "NEW" | "TRIAGED" | "UNDER_REVIEW" | "RESOLVED" | "ACCEPTED" | "CLOSED";
 export type IssuesPage = {
   total: number;
   page: number;
@@ -619,6 +626,7 @@ export type IssueDetail = IssueRow & {
   canReopen?: boolean;
   action: string | null;
   outcomes: string[];
+  playbook?: { title: string; steps: { who: string; do: string; within: string }[]; closesWhen: string; agentMay: string[]; personOnly: string[] };
   people: { party: string; name: string; role: string; company: string; phone: string | null; lastActive: string | null }[];
   courierContacts: { id: string; name: string; role: string; phone: string }[];
   team: { id: string; name: string; role: string }[];
@@ -645,6 +653,8 @@ export type DelayCost = {
 export const getDelayCost = () => request<DelayCost>("/api/issues/delay-cost");
 export type IssueAction =
   | { kind: "message"; body: string }
+  | { kind: "ack" }
+  | { kind: "verdict"; verdict: "AGREED" | "WRONG"; note?: string }
   | { kind: "ask"; party: Exclude<Party, "OURS">; body: string }
   | { kind: "partner_reply"; party: Exclude<Party, "OURS">; via: "CALL" | "EMAIL" | "IN_PERSON"; body: string; promiseAt?: string }
   | { kind: "call_note"; party: Exclude<Party, "OURS">; agreed: string; nextBy: Party; deadline?: string }
@@ -872,13 +882,13 @@ export const roomPhotoUrl = (id: string) => `${API_URL}/api/room/photos/${id}`;
 export type IncidentRow = {
   id: string;
   title: string;
-  kind: "PICKUP" | "GATEWAY";
+  kind: "PICKUP" | "GATEWAY" | "SCAN";
   gateway: string | null;
   backup: string | null;
   courier: string;
   courierCode: string | null;
   vendor: string;
-  cause: "COURIER_HUB" | "VENDOR_NOT_PACKED" | "GATEWAY_DOWN" | "CHECKOUT_BROKEN";
+  cause: "COURIER_HUB" | "VENDOR_NOT_PACKED" | "GATEWAY_DOWN" | "CHECKOUT_BROKEN" | "SAME_PROBLEM";
   confidence: "HIGH" | "MEDIUM" | "NOT_SURE";
   evidence: { text: string; points: number; for: string }[];
   explain: string | null;
@@ -899,6 +909,19 @@ export const getIncidents = () => request<IncidentRow[]>("/api/incidents");
 export const getIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}`);
 export const approveIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/approve`, { method: "POST" });
 export const undoIncident = (id: string) => request<IncidentDetail>(`/api/incidents/${id}/undo`, { method: "POST" });
+export const closeIncident = (id: string, outcome: string) => request<IncidentDetail>(`/api/incidents/${id}/close`, { method: "POST", body: JSON.stringify({ outcome }) });
+export type ScanView = {
+  id: string; status: string; plain: string; courierCode: string | null; remark: string | null; place: string | null; at: string; reachedUs: string;
+  lagMinutes: number | null; late: boolean; source: string; original: unknown; signed: boolean; repeats: number; explains: boolean;
+};
+export type ParcelScans = { id: string; awb: string; orderNumber: string; courier: string; status: string; plain: { label: string; next: string; code: string | null }; scans: ScanView[] };
+export const getIncidentDrill = (id: string) => request<{ id: string; title: string; parcels: ParcelScans[] }>(`/api/incidents/${id}/drill`);
+export const getParcelScans = (shipmentId: string) => request<ParcelScans>(`/api/incidents/parcel/${shipmentId}/scans`);
+export type HealthCheck = { courier: string; courierCode: string; check: "LAG" | "SILENT" | "SYNC" | "UNREADABLE"; label: string; ok: boolean; breaches: number; value: number | null; normal: number | null; alerted: boolean; checkedAt: string };
+export type Downtime = { id: string; courierCode: string | null; from: string; until: string; reason: string; createdBy: string };
+export const getCourierNormals = () => request<{ checks: HealthCheck[]; downtime: Downtime[] }>("/api/control/health");
+export const checkCourierHealth = () => request<unknown>("/api/control/health/check", { method: "POST" });
+export const addDowntime = (d: { courierCode: string | null; from: string; until: string; reason: string }) => request<Downtime>("/api/control/downtime", { method: "POST", body: JSON.stringify(d) });
 export type GoLive = { ready: boolean; done: number; total: number; checks: { item: string; ok: boolean; fix: string }[] };
 export const getGoLive = () => request<GoLive>("/api/go-live");
 export type SwitchOver = { platform: string; added: number; doubleBooked: string[]; skipped: string[] };
@@ -1033,3 +1056,16 @@ export const checkInvoice = (courierCode: string, number: string, csv: string) =
 export type CourierConnection = { code: string; name: string; active: boolean; checkedAt: string | null; ok: boolean | null; note: string | null };
 export const getConnections = () => request<CourierConnection[]>("/api/couriers-connection");
 export const checkConnections = () => request<{ code: string; name: string; ok: boolean; note: string }[]>("/api/couriers-connection/check", { method: "POST" });
+
+// ---------- Agent oversight (28 Dec) ----------
+export type ApprovalCard = { id: string; kind: string; tool: string; agent: string | null; summary: string; evidence: string[]; confidence: string | null; rule: string | null; undo: string | null; amount: number | null; needs: number; approvedOnce: boolean; createdAt: string };
+export type AgentDecisionRow = { id: string; agent: string; tool: string; label: string; mode: string; outcome: string; why: string | null; confidence: string | null; rule: string | null; evidence: string[]; courierCode: string | null; subjectId: string | null; sampled: boolean; checkedAt: string | null; checkRight: boolean | null; reversedAt: string | null; createdAt: string };
+export type TrackRow = { tool: string; label: string; setMode: string; modeNow: string; why: string[]; decided: number; right: number; reversed: number; text: string };
+export type AgentKpis = { days: number; approvalsPerHour: number; medianMinutesToApprove: number | null; agents: { agent: string; decisions: number; autoPct: number; abstainPct: number; draftedPct: number; reversalPct: number; checked: number; checkedRightPct: number | null }[] };
+export const getApprovalCards = () => request<{ now: ApprovalCard[]; digest: ApprovalCard[] }>("/api/agent/approvals");
+export const getAgentDecisions = (page = 1) => request<{ total: number; page: number; pages: number; rows: AgentDecisionRow[] }>(`/api/agent/decisions?page=${page}`);
+export const getTrackRecord = () => request<TrackRow[]>("/api/agent/track-record");
+export const getAgentKpis = () => request<AgentKpis>("/api/agent/kpis");
+export const getToCheck = () => request<AgentDecisionRow[]>("/api/agent/to-check");
+export const checkDecision = (id: string, right: boolean) => request<unknown>(`/api/agent/decisions/${id}/check`, { method: "POST", body: JSON.stringify({ right }) });
+export const reverseDecision = (id: string) => request<unknown>(`/api/agent/decisions/${id}/reverse`, { method: "POST" });

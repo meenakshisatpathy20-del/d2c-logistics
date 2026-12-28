@@ -1,3 +1,6 @@
+import { playbookFor } from './playbooks.js';
+import { GuardService } from '../agent/guard.service.js';
+import { impact } from '../common/impact.js';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { AlertsService } from '../alerts/alerts.service.js';
@@ -59,6 +62,10 @@ export const IssueActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('switch_courier'), reason: z.string().trim().min(3).max(200) }),
   /** The person who raised it (or an admin) says it is not fixed after all. */
   z.object({ kind: z.literal('reopen'), reason: z.string().trim().min(5, 'Say what is still wrong').max(500) }),
+  /** H7: take it on (New → Triaged). */
+  z.object({ kind: z.literal('ack') }),
+  /** H7: was the platform right to raise this? A wrong one is marked and routed to the rules owner, never quietly changed. */
+  z.object({ kind: z.literal('verdict'), verdict: z.enum(['AGREED', 'WRONG']), note: z.string().trim().max(500).optional() }),
   z.object({
     kind: z.literal('resolve'),
     outcome: z.string().trim().min(2).max(120),
@@ -132,6 +139,7 @@ export class IssuesService {
     private readonly alerts: AlertsService,
     private readonly pickups: PickupsService,
     private readonly billing: BillingService,
+    private readonly guard: GuardService,
   ) {}
 
   // ---------- People on each side ----------
@@ -421,20 +429,29 @@ export class IssuesService {
     };
     const size = 30;
     const page = Math.max(1, q.page ?? 1);
-    const [total, rows, byGroup, byWaiting] = await Promise.all([
+    const closed = q.status === 'closed';
+    // H2: open cases are sorted by impact (money, days late, parcels blocked, kind of harm), so every
+    // page is in the same order for everyone; closed ones by when they closed.
+    const [total, all, byGroup, byWaiting] = await Promise.all([
       this.prisma.redFlag.count({ where }),
       this.prisma.redFlag.findMany({
         where,
         include,
-        orderBy: q.status === 'closed' ? [{ resolvedAt: 'desc' }] : [{ severity: 'desc' }, { waitingSince: 'asc' }],
-        skip: (page - 1) * size,
-        take: size,
+        orderBy: closed ? [{ resolvedAt: 'desc' }] : [{ severity: 'desc' }, { waitingSince: 'asc' }],
+        skip: closed ? (page - 1) * size : 0,
+        take: closed ? size : 2000,
       }),
       this.prisma.redFlag.groupBy({ by: ['type'], where: base, _count: true }),
       this.prisma.redFlag.groupBy({ by: ['waitingOn'], where: base, _count: true }),
     ]);
     const groups: Record<string, number> = {};
     for (const g of byGroup) groups[groupOf(g.type)] = (groups[groupOf(g.type)] ?? 0) + g._count;
+    let rows = all;
+    if (!closed) {
+      const c = await this.costs(all, now);
+      const score = new Map(all.map((f) => [f.id, impact({ ...f, amount: f.amount === null ? null : Number(f.amount), cost: c.get(f.id) ?? null }, now).score]));
+      rows = [...all].sort((a, b) => score.get(b.id)! - score.get(a.id)!).slice((page - 1) * size, page * size);
+    }
     return {
       total,
       page,
@@ -509,6 +526,11 @@ export class IssuesService {
       claimDaysLeft: f.claimBy ? Math.ceil((f.claimBy.getTime() - now.getTime()) / 86_400_000) : null,
       amount: f.amount === null ? null : Number(f.amount),
       cost,
+      impact: impact({ ...f, amount: f.amount === null ? null : Number(f.amount), cost }, now),
+      stage: stageOf(f, now),
+      verdict: f.verdict,
+      verdictNote: f.verdictNote,
+      incidentId: f.incidentId,
     };
   }
 
@@ -618,6 +640,7 @@ export class IssuesService {
       canReopen: !!f.resolvedAt && now.getTime() - f.resolvedAt.getTime() <= 7 * 24 * 3_600_000,
       action: f.action,
       outcomes: OUTCOMES[groupOf(f.type)],
+      playbook: playbookFor(f.type),
       people,
       courierContacts: contacts.map((c) => ({ id: c.id, name: c.name, role: ROLE_LABEL[c.role], phone: c.phone })),
       team,
@@ -649,7 +672,24 @@ export class IssuesService {
     const f = await this.load(id, brandId);
     const me = { actorId: actor.id, actorName: actor.name, actorParty: 'OURS', at: now };
     if (a.kind === 'reopen') return this.reopen(f, a.reason, actor, now);
+    if (a.kind === 'verdict') {
+      await this.prisma.redFlag.update({ where: { id }, data: { verdict: a.verdict, verdictNote: a.note ?? null, verdictBy: actor.name, ackAt: f.ackAt ?? now } });
+      await this.event(id, { ...me, kind: 'ACTION', body: a.verdict === 'AGREED' ? 'Agreed: the platform was right to raise this' : `Marked wrong: ${a.note ?? 'no reason given'}. Sent to the rules owner; nothing was changed by itself.` });
+      if (a.verdict === 'WRONG') {
+        // A case the agent opened that people call wrong counts against the agent's record.
+        await this.guard.reversedFor(id, ['open_case'], actor.name, now);
+        const admin = await this.prisma.user.findFirst({ where: { brandId, role: 'ADMIN', active: true }, orderBy: { createdAt: 'asc' } });
+        if (admin) await this.alerts.send({ brandId, userId: admin.id, channel: 'APP', to: admin.name, kind: 'CASE_MARKED_WRONG', title: `Case marked wrong: ${f.title}`, body: `${actor.name}: ${a.note ?? 'no reason given'}`, link: `/issues/${id}`, dedupeKey: `wrong:${id}`, now });
+      }
+      return this.detail(id, now);
+    }
     if (f.resolvedAt) throw new BadRequestException('This issue is closed');
+    // H7: the first person action takes it on (Triaged); any real work puts it Under review.
+    await this.prisma.redFlag.update({ where: { id }, data: { ackAt: f.ackAt ?? now, ...(a.kind !== 'ack' && !f.reviewAt ? { reviewAt: now } : {}) } });
+    if (a.kind === 'ack') {
+      await this.event(id, { ...me, kind: 'ACTION', body: `${actor.name} took this on` });
+      return this.detail(id, now);
+    }
     const turnTo = (party: Party, extra: Prisma.RedFlagUpdateInput = {}) =>
       this.prisma.redFlag.update({ where: { id }, data: { waitingOn: party, waitingSince: now, reminderCount: 0, lastReminderAt: null, ...extra } });
 
@@ -787,6 +827,8 @@ export class IssuesService {
     if (!f.resolvedAt) throw new BadRequestException('This issue is still open');
     if (f.raisedById !== actor.id && actor.role !== 'ADMIN' && f.owner?.managerId !== actor.id) throw new BadRequestException('Only the person who raised this issue or a manager can reopen it');
     if (now.getTime() - f.resolvedAt.getTime() > 7 * 24 * 3_600_000) throw new BadRequestException('Closed more than 7 days ago: raise a new issue instead');
+    // An agent closed it and a person reopened it: that is a reversal on the agent's record.
+    await this.guard.reversedFor(f.id, ['close_case_not_ours', 'close_case_on_confirm'], actor.name, now);
     await this.prisma.redFlag.update({
       where: { id: f.id },
       data: { resolvedAt: null, actedAt: null, outcome: null, faultParty: null, waitingOn: 'OURS', waitingSince: now, reminderCount: 0, lastReminderAt: null, escalationLevel: 0, escalatedAt: null, dueAt: new Date(now.getTime() + 4 * 3_600_000) },
@@ -1126,4 +1168,10 @@ export class IssuesService {
     }
     return this.prisma.courierContact.create({ data: { ...data, brandId } });
   }
+}
+
+/** H7: New → Triaged → Under review → Resolved (or Accepted, when a person agreed) → Closed after the 7-day reopen window. */
+export function stageOf(f: { resolvedAt: Date | null; ackAt: Date | null; reviewAt: Date | null; verdict: string | null }, now: Date) {
+  if (f.resolvedAt) return now.getTime() - f.resolvedAt.getTime() > 7 * 86_400_000 ? 'CLOSED' : f.verdict === 'AGREED' ? 'ACCEPTED' : 'RESOLVED';
+  return f.reviewAt ? 'UNDER_REVIEW' : f.ackAt ? 'TRIAGED' : 'NEW';
 }

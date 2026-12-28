@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { BellRing, Clock, Handshake, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { type IssueRow, type Party, waited } from "@/lib/api";
+import { type CaseStage, type IssueRow, type Party, waited } from "@/lib/api";
 
 export const PARTY_TONE: Record<string, string> = {
   OURS: "bg-brand-orange-soft text-brand-orange-dark",
@@ -77,6 +77,32 @@ export function costText(c: IssueRow["cost"]): string | null {
 }
 
 /** One issue in a list: what, about what, whose turn, how long. */
+/** Priority from the impact score: P1 is money or a customer at risk now. */
+export const LEVEL: Record<"P1" | "P2" | "P3" | "P4", { label: string; cls: string }> = {
+  P1: { label: "P1 · act now", cls: "bg-flag-red text-white" },
+  P2: { label: "P2 · today", cls: "bg-brand-orange-soft text-brand-orange-dark" },
+  P3: { label: "P3 · this week", cls: "bg-page text-ink-2" },
+  P4: { label: "P4 · watching", cls: "bg-page text-muted" },
+};
+export const STAGE: Record<CaseStage, string> = {
+  NEW: "New",
+  TRIAGED: "Taken on",
+  UNDER_REVIEW: "Being worked",
+  RESOLVED: "Solved",
+  ACCEPTED: "Solved, confirmed right",
+  CLOSED: "Closed",
+};
+
+export function LevelChip({ r }: { r: Pick<IssueRow, "impact" | "resolvedAt"> }) {
+  if (!r.impact || r.resolvedAt) return null;
+  const l = LEVEL[r.impact.level];
+  return (
+    <span title={r.impact.why.join(" · ")} className={clsx("rounded-full px-2 py-0.5 text-[11.5px] font-semibold", l.cls)}>
+      {l.label}
+    </span>
+  );
+}
+
 export function IssueLine({ r }: { r: IssueRow }) {
   return (
     <Link href={`/issues/${r.id}`} className="block px-4 py-3 transition-colors hover:bg-page/70">
@@ -100,6 +126,12 @@ export function IssueLine({ r }: { r: IssueRow }) {
             ) : (
               <WaitingOn party={r.waitingOn} person={r.waitingPerson} minutes={r.waitedMinutes} />
             )}
+            <LevelChip r={r} />
+            {r.stage === "NEW" && !r.resolvedAt ? <span className="rounded-full border border-dashed border-line px-2 py-0.5 text-[11.5px] text-muted">Not taken on yet</span> : null}
+            {r.incidentId && !r.resolvedAt ? (
+              <span className="rounded-full bg-brand-blue-soft px-2 py-0.5 text-[11.5px] font-medium text-brand-blue">Part of an incident</span>
+            ) : null}
+            {r.verdict === "WRONG" ? <span className="rounded-full bg-flag-red/10 px-2 py-0.5 text-[11.5px] font-medium text-flag-red">Marked wrong</span> : null}
             {!r.resolvedAt ? <IssueChips r={r} /> : null}
             {!r.resolvedAt && costText(r.cost) ? <span className="text-[12px] font-medium text-ink-2">{costText(r.cost)}</span> : null}
           </div>

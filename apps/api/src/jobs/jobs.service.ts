@@ -1,3 +1,5 @@
+import { GuardService } from '../agent/guard.service.js';
+import { ControlService } from '../control/control.service.js';
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { ReachService } from './reach.service.js';
@@ -51,6 +53,8 @@ export class JobsService implements OnApplicationBootstrap {
     private readonly agent: AgentService,
     private readonly room: RoomService,
     private readonly incidents: IncidentsService,
+    private readonly control: ControlService,
+    private readonly guard: GuardService,
     private readonly cod: CodService,
     private readonly jarvis: JarvisService,
     private readonly payments: PaymentsService,
@@ -146,7 +150,11 @@ export class JobsService implements OnApplicationBootstrap {
     const jarvis = await this.jarvis.morning(now);
     // 8 am courier connection check; email when WhatsApp is down or a contact is silent.
     const reach = await this.reach.run(now);
-    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach };
+    // Each courier against its own normal (lag, silence, failing calls, unreadable scans), every 15 minutes.
+    const health = await this.control.healthRun(now);
+    // Agent oversight: the week's sample for a person to check, and the approvals digest.
+    const oversight = await this.guard.hourly(now);
+    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, health, oversight };
   }
 
   private async nightlyRecon(now: Date) {

@@ -554,6 +554,16 @@ model RedFlag {
   outcome          String? // what actually solved it: Picked up, Delivered, Credited...
   faultParty       String? // COURIER, VENDOR, CUSTOMER, OURS, NONE
   raisedById       String? // a person, when raised by hand
+  /// H1: the incident (one cause) this case belongs to; closing the incident closes it.
+  incidentId       String?
+  /// H7: first time a person looked at it and took it on.
+  ackAt            DateTime?
+  /// H7: first time a person worked on it (a message, a call, an ask): Under review.
+  reviewAt         DateTime?
+  /// H7: a person's verdict on a case the platform raised: AGREED (right) or WRONG (marked and routed, never quietly changed).
+  verdict          String?
+  verdictNote      String?
+  verdictBy        String?
   events           IssueEvent[]
   actedAt          DateTime?
   resolvedAt       DateTime?
@@ -562,6 +572,7 @@ model RedFlag {
   @@index([type, shipmentId, pickupId])
   @@index([brandId, resolvedAt])
   @@index([orderId])
+  @@index([incidentId])
 }
 
 enum SenderType {
@@ -745,8 +756,52 @@ model AgentApproval {
   decidedBy   String?
   createdAt   DateTime  @default(now())
   decidedAt   DateTime?
+  /// J3: the approval card shows the evidence first, then confidence, the rule and how to undo it.
+  agent       String?
+  evidence    String[]  @default([])
+  confidence  String?
+  rule        String?
+  undo        String?
+  amount      Decimal?  @db.Decimal(12, 2)
+  /// J1: two different people must approve above Rs 5,000.
+  needs       Int       @default(1)
+  firstBy     String?
+  firstAt     DateTime?
+  /// J2: over the hourly attention budget, the request waits in the digest instead of interrupting.
+  digest      Boolean   @default(false)
+  decisionId  String?
 
   @@index([brandId, status])
+}
+
+/// J6: every agent decision, what it was based on and what happened to it.
+model AgentDecision {
+  id          String    @id @default(cuid())
+  brandId     String
+  agent       String // TRIAGE, CHASER, PROOF, JARVIS
+  tool        String // the named tool, e.g. reply_in_group, set_waiting_on
+  mode        String // AUTO, DRAFT, PERSON, TWO_PEOPLE: the mode it ran under
+  outcome     String // DONE, DRAFTED, ABSTAINED, REFUSED
+  why         String?
+  confidence  String?
+  rule        String?
+  evidence    String[]  @default([])
+  courierCode String?
+  subjectId   String? // the case, pickup or message it acted on
+  amount      Decimal?  @db.Decimal(12, 2)
+  approvalId  String?
+  /// J5: picked for a person to check (5% at random, topped up to 20 a week per courier).
+  sampled     Boolean   @default(false)
+  checkedBy   String?
+  checkedAt   DateTime?
+  checkRight  Boolean?
+  reversedAt  DateTime?
+  reversedBy  String?
+  createdAt   DateTime  @default(now())
+
+  @@index([brandId, tool, createdAt])
+  @@index([brandId, sampled, checkedAt])
+  @@index([subjectId])
 }
 
 /**
@@ -842,7 +897,7 @@ model Incident {
   id          String    @id @default(cuid())
   brandId     String
   key         String // courier:warehouse, or gateway:NAME
-  kind        String    @default("PICKUP") // PICKUP (courier at a vendor) or GATEWAY (payments failing)
+  kind        String    @default("PICKUP") // PICKUP (courier at a vendor), GATEWAY (payments failing), SCAN (parcels stuck the same way in transit)
   courierCode String?
   warehouseId String?
   subject     String? // the gateway a GATEWAY incident is about
@@ -1010,4 +1065,51 @@ model DeliveryRating {
   createdAt   DateTime @default(now())
 
   @@index([brandId, courierCode, createdAt])
+}
+
+/// H3: a courier's health check against its own normal; an alert goes out only after two breaches in a row.
+model CourierHealth {
+  id          String    @id @default(cuid())
+  brandId     String
+  courierCode String
+  check       String // LAG, SILENT, SYNC, UNREADABLE
+  breaches    Int       @default(0)
+  value       Float?
+  normal      Float?
+  checkedAt   DateTime
+  alertedAt   DateTime?
+
+  @@unique([brandId, courierCode, check])
+}
+
+/// H3: a holiday or a courier's announced downtime: health alerts stay quiet inside it.
+model CourierDowntime {
+  id          String   @id @default(cuid())
+  brandId     String
+  courierCode String? // null = every courier (a public holiday)
+  from        DateTime
+  until       DateTime
+  reason      String
+  createdBy   String
+  createdAt   DateTime @default(now())
+
+  @@index([brandId, until])
+}
+
+/// H5: a courier call that timed out, retried 3 times 5 minutes apart, then handed to a person.
+model CourierRetry {
+  id          String    @id @default(cuid())
+  brandId     String
+  courierCode String
+  kind        String // TRACK, CANCEL
+  awb         String
+  tries       Int       @default(1)
+  nextAt      DateTime
+  lastError   String
+  doneAt      DateTime?
+  outcome     String? // OK, TO_PERSON
+  createdAt   DateTime  @default(now())
+
+  @@index([brandId, doneAt, nextAt])
+  @@index([brandId, courierCode, kind, awb])
 }

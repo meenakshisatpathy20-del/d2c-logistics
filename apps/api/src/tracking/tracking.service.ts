@@ -64,7 +64,9 @@ export class TrackingService {
       // The demo journey puts pickup 20 hours after booking; anchor it to the real pickup time.
       const anchor = new Date(pickedUp.occurredAt.getTime() - 20 * HOUR);
       const adapter = this.couriers.get(s.courierCode);
-      const journey = batch.get(`${s.courierCode}:${s.awb}`) ?? (await adapter.track(s.awb, anchor, s.etaDays, now));
+      const got = batch.get(`${s.courierCode}:${s.awb}`) ?? (await this.trackWithRetry(brandId, s, () => adapter.track(s.awb, anchor, s.etaDays, now), now));
+      if (!got) continue;
+      const journey = got;
       // A live courier's full history is checked every time, so a scan it uploaded late is still saved.
       // The demo journey is made up on each call, so only its newer steps count.
       const live = adapter.mode !== 'DEMO';
@@ -80,6 +82,39 @@ export class TrackingService {
     return { checked: shipments.length, scans };
   }
 
+
+  /**
+   * H5: a courier call that fails (timeout, error) is retried 3 times, 5 minutes apart; the parcel
+   * waits in between. After the third failure a person gets one case for that courier, not a crash
+   * of the whole sync. A call that works again closes the retry.
+   */
+  private async trackWithRetry(brandId: string, s: { courierCode: string; awb: string; courier: { name: string } }, call: () => Promise<TrackingScan[]>, now: Date) {
+    const pending = await this.prisma.courierRetry.findFirst({ where: { brandId, courierCode: s.courierCode, kind: 'TRACK', awb: s.awb, doneAt: null } });
+    if (pending && pending.nextAt > now) return null;
+    try {
+      const scans = await call();
+      if (pending) await this.prisma.courierRetry.update({ where: { id: pending.id }, data: { doneAt: now, outcome: 'OK' } });
+      return scans;
+    } catch (e) {
+      const error = (e as Error).message.slice(0, 300);
+      this.log.warn({ courier: s.courierCode, awb: s.awb, error });
+      if (!pending) {
+        await this.prisma.courierRetry.create({ data: { brandId, courierCode: s.courierCode, kind: 'TRACK', awb: s.awb, tries: 1, nextAt: new Date(now.getTime() + 5 * 60_000), lastError: error } });
+      } else if (pending.tries >= 3) {
+        await this.prisma.courierRetry.update({ where: { id: pending.id }, data: { tries: pending.tries + 1, lastError: error, doneAt: now, outcome: 'TO_PERSON' } });
+        const open = await this.prisma.redFlag.findFirst({ where: { brandId, type: 'COURIER_CALL_FAILED', courierCode: s.courierCode, resolvedAt: null } });
+        const owner = await this.brands.ownerFor('OPS');
+        if (open) await this.prisma.issueEvent.create({ data: { flagId: open.id, kind: 'SYSTEM', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `AWB ${s.awb} also failed 3 times: ${error}`, createdAt: now } });
+        else
+          await this.prisma.redFlag.create({
+            data: { brandId, type: 'COURIER_CALL_FAILED', severity: 'WARNING', courierCode: s.courierCode, ownerId: owner?.id, title: `${s.courier.name} tracking calls failing`, message: `Tracking AWB ${s.awb} failed 3 times, 5 minutes apart: ${error}`, action: 'Check the courier login and API; the parcels are tried again on the next sync', waitingOn: 'OURS', waitingSince: now, dueAt: new Date(now.getTime() + 4 * HOUR), createdAt: now },
+          });
+      } else {
+        await this.prisma.courierRetry.update({ where: { id: pending.id }, data: { tries: pending.tries + 1, lastError: error, nextAt: new Date(now.getTime() + 5 * 60_000) } });
+      }
+      return null;
+    }
+  }
 
   /** Live couriers that track many AWBs in one call are asked once per 50 parcels. A failed batch falls back to one by one. */
   private async batched(shipments: Array<{ courierCode: string; awb: string; events: { status: string }[] }>) {

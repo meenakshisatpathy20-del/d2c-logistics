@@ -10,6 +10,8 @@ import { IssuesService } from '../issues/issues.service.js';
 import { PickupsService } from '../pickups/pickups.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
+import { GuardService } from './guard.service.js';
+import { TOOLS } from './guard.js';
 import { RoomService } from './room.service.js';
 import { llmIntent } from './llm.js';
 import { parseWhen, timeLabel } from './when.js';
@@ -128,7 +130,14 @@ export class AgentService {
     private readonly alerts: AlertsService,
     private readonly jarvis: JarvisService,
     private readonly room: RoomService,
-  ) {}
+    private readonly guard: GuardService,
+  ) {
+    // The one tool only a person may start: run when the approval card is confirmed.
+    this.guard.register('SWITCH_COURIER', async (p, actor, now) => {
+      const r = await this.pickups.switchCourier(p.pickupId as string, `Approved by ${actor.name} via ${AGENT_NAME}`, { id: actor.id, name: actor.name }, now);
+      return `Moved from ${r.from} to ${r.to}, pickup ${r.slot}. The old booking was cancelled.`;
+    });
+  }
 
   // ---------- Team chat ----------
 
@@ -500,32 +509,27 @@ export class AgentService {
     });
     if (!p || !p._count.shipments) return { body: `No open pickup${courier ? ` with ${courier.name}` : ''}${vendor ? ` at ${vendor.name}` : ''} to switch.` };
     const summary = `Move ${plural(p._count.shipments, 'parcel')} at ${p.warehouse.name} from ${p.courier.name} to the most reliable courier for each address, and cancel the ${p.courier.name} booking.`;
-    const a = await this.prisma.agentApproval.create({ data: { brandId, kind: 'SWITCH_COURIER', params: { pickupId: p.id }, summary, requestedBy: actor.id, createdAt: now } });
+    const missed = await this.prisma.pickup.count({ where: { brandId, courierCode: p.courierCode, warehouseId: p.warehouseId, status: 'MISSED', slotStart: { gte: new Date(now.getTime() - 14 * 86_400_000) } } });
+    const a = await this.guard.request(
+      brandId,
+      {
+        kind: 'SWITCH_COURIER', agent: 'JARVIS', summary, params: { pickupId: p.id }, requestedBy: actor.id, confidence: 'HIGH',
+        evidence: [`${plural(p._count.shipments, 'parcel')} still waiting at ${p.warehouse.name}`, `Pickup slot ${p.slotStart.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}, status ${p.status.toLowerCase()}`, `${missed} missed pickup${missed === 1 ? '' : 's'} by ${p.courier.name} here in 14 days`],
+        rule: `Asked by ${actor.name}; changing a booking needs a person's OK`, undo: TOOLS.switch_courier.undo,
+      },
+      now,
+    );
+    await this.guard.note({ brandId, agent: 'JARVIS', tool: 'switch_courier', why: summary, confidence: 'HIGH', courierCode: p.courierCode, subjectId: p.id, now });
     return { body: `This changes bookings, so I need your OK. ${summary}`, approvalId: a.id };
   }
 
   async decide(id: string, confirm: boolean, actor: Actor, now = new Date()) {
     const brandId = await this.brands.currentBrandId();
-    const a = await this.prisma.agentApproval.findFirst({ where: { id, brandId } });
-    if (!a) throw new NotFoundException('Request not found');
-    if (a.status !== 'PENDING') throw new BadRequestException('This was already decided');
-    if (!confirm) {
-      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'CANCELLED', decidedBy: actor.id, decidedAt: now } });
-      return this.say(brandId, { body: `Cancelled by ${actor.name}. Nothing was changed.` }, now);
-    }
-    // Claim it first, so a double click cannot switch twice.
-    const claimed = await this.prisma.agentApproval.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'RUNNING', decidedBy: actor.id, decidedAt: now } });
-    if (!claimed.count) throw new BadRequestException('This was already decided');
-    try {
-      const params = a.params as { pickupId: string };
-      const r = await this.pickups.switchCourier(params.pickupId, `Approved by ${actor.name} via ${AGENT_NAME}`, { id: actor.id, name: actor.name }, now);
-      const result = `Moved from ${r.from} to ${r.to}, pickup ${r.slot}. The old booking was cancelled.`;
-      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'DONE', result } });
-      return this.say(brandId, { body: `${actor.name} approved. ${result}`, actions: 1 }, now);
-    } catch (e) {
-      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'FAILED', result: (e as Error).message } });
-      return this.say(brandId, { body: `The switch failed: ${(e as Error).message}. Nothing else was changed.` }, now);
-    }
+    // The guard claims it first (a double click cannot run it twice) and asks for a second person when needed.
+    const r = await this.guard.decide(id, confirm, actor, now);
+    if (r.status === 'DONE') return this.say(brandId, { body: `${actor.name} approved. ${r.result}`, actions: 1 }, now);
+    if (r.status === 'FAILED') return this.say(brandId, { body: `It failed: ${r.result}. Nothing else was changed.` }, now);
+    return this.say(brandId, { body: r.result }, now);
   }
 
   // ---------- Money cases ----------

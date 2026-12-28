@@ -244,6 +244,16 @@ export class CouriersService implements OnModuleInit {
     return ranked[0].code;
   }
 
+  /** Every courier adapter, live and demo. */
+  all(): CourierAdapter[] {
+    return [...this.adapters.values()];
+  }
+
+  /** The courier's name, or the code if it is not one of ours. */
+  nameOf(code: string): string {
+    return this.adapters.get(code)?.name ?? code;
+  }
+
   get(code: string): CourierAdapter {
     const adapter = this.adapters.get(code);
     if (!adapter) throw new NotFoundException(`Unknown courier ${code}`);

@@ -9,6 +9,9 @@ import { PickupsService } from '../pickups/pickups.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
 import { type Cause, rankCause, type Signals } from './rank.js';
+import { causeLabel, causeOf, groupScanCases, MIN_SCAN_CASES, SCAN_TYPES, type ScanCase } from './scan-incidents.js';
+import { plainStatus } from '../common/plain-status.js';
+import { groupOf, OUTCOMES } from '../issues/issue-rules.js';
 import { diagnoseGateways, type GatewayEvent, gatewayRecovered, WINDOW_MIN } from '../payments/gateway.js';
 
 const HOUR = 3600_000;
@@ -45,9 +48,11 @@ export class IncidentsService {
   async run(now = new Date()) {
     const detected = await this.detect(now);
     const gateways = await this.detectGateways(now);
+    const scans = await this.detectScans(now);
     const verified = await this.verify(now);
     const gatewaysVerified = await this.verifyGateways(now);
-    return { detected, gateways, verified, gatewaysVerified };
+    const scansVerified = await this.verifyScans(now);
+    return { detected, gateways, scans, verified, gatewaysVerified, scansVerified };
   }
 
   // ---------- Payments: one gateway down, or the checkout broken ----------
@@ -258,6 +263,169 @@ export class IncidentsService {
     return n;
   }
 
+  // ---------- H1: parcels stuck the same way in transit, one incident per cause ----------
+
+  async detectScans(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const flags = await this.prisma.redFlag.findMany({
+      where: { brandId, resolvedAt: null, type: { in: SCAN_TYPES }, shipmentId: { not: null } },
+      include: { shipment: { include: { order: true, courier: true, events: { orderBy: { occurredAt: 'desc' }, take: 1, select: { statusCode: true } } } } },
+    });
+    const cases: ScanCase[] = flags.map((f) => ({ id: f.id, type: f.type, createdAt: f.createdAt, courierCode: f.shipment!.courierCode, pincode: f.shipment!.order.pincode, code: f.shipment!.failReason ?? f.shipment!.events[0]?.statusCode ?? null }));
+    const byId = new Map(flags.map((f) => [f.id, f]));
+    const openInc = await this.prisma.incident.findMany({ where: { brandId, kind: 'SCAN', status: { in: ['OPEN', 'VERIFYING'] } } });
+    const byCause = new Map(openInc.map((i) => [i.key, i]));
+    let n = 0;
+    // A case whose cause already has an open incident joins it, whatever the window.
+    for (const c of cases) {
+      const inc = byCause.get(causeOf(c));
+      if (inc && byId.get(c.id)!.incidentId !== inc.id) {
+        await this.prisma.redFlag.update({ where: { id: c.id }, data: { incidentId: inc.id } });
+        byId.get(c.id)!.incidentId = inc.id;
+      }
+    }
+    for (const list of groupScanCases(cases.filter((c) => !byCause.has(causeOf(c)) && !byId.get(c.id)!.incidentId)).values()) {
+      if (list.length < MIN_SCAN_CASES) continue;
+      const key = causeOf(list[0]);
+      if (byCause.has(key)) continue;
+      const fl = list.map((c) => byId.get(c.id)!);
+      const ships = fl.map((f) => f.shipment!);
+      const label = causeLabel(list[0].code, list[0].type);
+      const courier = ships[0].courier.name;
+      const area = `${list[0].pincode.slice(0, 3)}xxx`;
+      const value = ships.reduce((a, s) => a + Number(s.order.orderValue), 0);
+      const cod = ships.reduce((a, s) => a + (s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0), 0);
+      const sameType = list.every((c) => c.type === list[0].type);
+      const evidence = [
+        { text: `${list.length} parcels with ${courier} to PIN area ${area} show the same problem: ${label.toLowerCase()}.`, points: 3, for: 'SAME_PROBLEM' },
+        { text: `All ${list.length} cases opened within 6 hours of each other.`, points: 2, for: 'SAME_PROBLEM' },
+        ...(sameType ? [{ text: 'Every case is the same kind, so one cause is likely.', points: 1, for: 'SAME_PROBLEM' }] : []),
+      ];
+      const title = `${courier}, PIN area ${area}: ${list.length} parcels · ${label}`;
+      const inc = await this.prisma.incident.create({
+        data: {
+          brandId, key, kind: 'SCAN', courierCode: list[0].courierCode, subject: label, title, cause: 'SAME_PROBLEM',
+          confidence: list.length >= 5 && sameType ? 'HIGH' : 'MEDIUM', evidence, shipmentIds: ships.map((s) => s.id), parcels: list.length,
+          valueHeld: value, codAtRisk: cod, action: `Ask ${courier} about all ${list.length} parcels in one message in its group, with every AWB, and hold the answers to the clock`, createdAt: now,
+        },
+      });
+      await this.prisma.redFlag.updateMany({ where: { id: { in: list.map((c) => c.id) } }, data: { incidentId: inc.id } });
+      byCause.set(key, inc);
+      n++;
+    }
+    // Keep each open incident's parcels and money in step with its cases.
+    for (const inc of byCause.values()) {
+      const fl = await this.prisma.redFlag.findMany({ where: { incidentId: inc.id }, include: { shipment: { include: { order: true } } } });
+      const ids = [...new Set(fl.map((f) => f.shipmentId!).filter(Boolean))];
+      if (ids.length !== inc.parcels) {
+        await this.prisma.incident.update({
+          where: { id: inc.id },
+          data: { shipmentIds: ids, parcels: ids.length, valueHeld: fl.reduce((a, f) => a + Number(f.shipment?.order.orderValue ?? 0), 0), codAtRisk: fl.reduce((a, f) => a + (f.shipment?.order.paymentMode === 'COD' ? Number(f.shipment.order.codAmount) : 0), 0) },
+        });
+      }
+    }
+    return n;
+  }
+
+  /** H5: one button chases every parcel of the incident: one numbered message in the courier's group (the autopilot batches the asks). */
+  private async approveScans(id: string, actor: Actor, now: Date) {
+    const brandId = await this.brands.currentBrandId();
+    const inc = await this.prisma.incident.findUniqueOrThrow({ where: { id } });
+    const open = await this.prisma.redFlag.findMany({ where: { incidentId: id, resolvedAt: null } });
+    for (const f of open) {
+      await this.prisma.redFlag.update({ where: { id: f.id }, data: { waitingOn: 'COURIER', waitingSince: now, reminderCount: 0, lastReminderAt: null, dueAt: new Date(now.getTime() + 24 * HOUR) } });
+      await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'ASK', actorName: 'D2C Logistics', actorParty: 'SYSTEM', body: `Part of incident "${inc.title}", fix approved by ${actor.name}.`, createdAt: now } });
+    }
+    const verifyBy = new Date(now.getTime() + 24 * HOUR);
+    await this.prisma.incident.update({ where: { id }, data: { verifyBy, result: `Approved by ${actor.name}: ${open.length} parcels asked about in one message in the courier's group. It counts as fixed when every case is closed by a scan or an answer by ${verifyBy.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.` } });
+    await this.prisma.auditLog.create({ data: { brandId, actorId: actor.id, action: 'INCIDENT_FIX_APPROVED', entityType: 'Incident', entityId: id, after: { cases: open.length, kind: 'SCAN' } } });
+  }
+
+  async verifyScans(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const checking = await this.prisma.incident.findMany({ where: { brandId, kind: 'SCAN', status: { in: ['OPEN', 'VERIFYING'] } } });
+    let n = 0;
+    for (const inc of checking) {
+      const [all, open] = await Promise.all([this.prisma.redFlag.count({ where: { incidentId: inc.id } }), this.prisma.redFlag.count({ where: { incidentId: inc.id, resolvedAt: null } })]);
+      if (all && !open) {
+        await this.prisma.incident.update({ where: { id: inc.id }, data: { status: 'RESOLVED', resolvedAt: now, result: `${inc.result ?? ''} Verified: all ${all} cases closed.`.trim() } });
+        n++;
+      } else if (inc.status === 'VERIFYING' && inc.verifyBy && now > inc.verifyBy) {
+        await this.prisma.incident.update({ where: { id: inc.id }, data: { status: 'ESCALATED', resolvedAt: now, result: `${inc.result ?? ''} Not fixed: ${open} of ${all} cases still open by the deadline. Escalated.`.trim() } });
+        const founder = await this.prisma.user.findFirst({ where: { brandId, role: 'ADMIN', active: true }, orderBy: { createdAt: 'asc' } });
+        if (founder) await this.alerts.send({ brandId, userId: founder.id, channel: 'APP', to: founder.name, kind: 'INCIDENT_ESCALATED', title: `Fix did not work: ${inc.title}`, body: `${open} of ${all} cases still open after the approved chase.`, link: `/incidents/${inc.id}`, dedupeKey: `inc-esc:${inc.id}`, now });
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** Closing an incident closes every case in it, with the same outcome. */
+  async close(id: string, outcome: string, actor: Actor, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const inc = await this.prisma.incident.findFirst({ where: { id, brandId, kind: 'SCAN', status: { in: ['OPEN', 'VERIFYING'] } } });
+    if (!inc) throw new BadRequestException('Only an open transit incident can be closed this way');
+    const open = await this.prisma.redFlag.findMany({ where: { incidentId: id, resolvedAt: null }, select: { id: true, type: true } });
+    // The same outcome list as closing one case, so the reports count it the same way.
+    const allowed = [...new Set(open.flatMap((f) => OUTCOMES[groupOf(f.type)]))];
+    if (open.length && !allowed.includes(outcome)) throw new BadRequestException(`Pick what actually solved it: ${allowed.join(', ')}`);
+    // Same proof rule as one case: "Delivered" needs a delivered scan on every parcel still open.
+    if (['Delivered', 'Delivered after address fix', 'Customer received it'].includes(outcome)) {
+      const notYet = await this.prisma.redFlag.count({ where: { id: { in: open.map((f) => f.id) }, shipment: { status: { not: 'DELIVERED' } } } });
+      if (notYet) throw new BadRequestException(`${notYet} of these parcels have no delivered scan yet. Their cases close by themselves when the courier scans them delivered.`);
+    }
+    await this.prisma.redFlag.updateMany({ where: { id: { in: open.map((f) => f.id) } }, data: { resolvedAt: now, actedAt: now, outcome, note: `${outcome} · incident closed by ${actor.name}` } });
+    for (const f of open) await this.prisma.issueEvent.create({ data: { flagId: f.id, kind: 'RESOLVED', actorId: actor.id, actorName: actor.name, actorParty: 'OURS', body: `Closed with its incident: ${outcome}`, createdAt: now } });
+    await this.prisma.incident.update({ where: { id }, data: { status: 'RESOLVED', resolvedAt: now, result: `${inc.result ?? ''} Closed by ${actor.name}: ${outcome}. ${open.length} cases closed with it.`.trim() } });
+    return this.detail(id);
+  }
+
+  /**
+   * H6: incident → parcels → each scan with the courier's original message, where it came from
+   * (webhook, pull, chat, nightly check) and when it reached us. The scans that explain the
+   * current status come first; the rest follow, newest first.
+   */
+  async drill(id: string) {
+    const brandId = await this.brands.currentBrandId();
+    const inc = await this.prisma.incident.findFirst({ where: { id, brandId } });
+    if (!inc) throw new NotFoundException('Incident not found');
+    return { id: inc.id, title: inc.title, parcels: await Promise.all(inc.shipmentIds.map((sid) => this.scansOf(sid, brandId))) };
+  }
+
+  async scansOf(shipmentId: string, brandId?: string) {
+    const b = brandId ?? (await this.brands.currentBrandId());
+    const s = await this.prisma.shipment.findFirst({ where: { id: shipmentId, brandId: b }, include: { order: true, courier: true, events: { orderBy: { occurredAt: 'desc' } } } });
+    if (!s) throw new NotFoundException('Parcel not found');
+    const rawIds = [...new Set(s.events.map((e) => e.rawId).filter((x): x is string => !!x))];
+    const raws = rawIds.length ? await this.prisma.carrierEventRaw.findMany({ where: { id: { in: rawIds } }, select: { id: true, payload: true, signed: true, seenCount: true } }) : [];
+    const raw = new Map(raws.map((r) => [r.id, r]));
+    const current = s.events.find((e) => e.status === s.status && !e.late) ?? s.events.find((e) => e.status === s.status);
+    const explains = (e: (typeof s.events)[number]) => e.id === current?.id || e.late || (e.lagMs ?? 0) > 6 * HOUR;
+    const SOURCE: Record<string, string> = { WEBHOOK: 'Courier pushed it', API_PULL: 'We asked the courier', RECON: 'Nightly check', DEMO: 'Demo courier', CHAT: 'Courier group chat', MANUAL: 'Entered by our team' };
+    const rows = s.events.map((e) => ({
+      id: e.id,
+      status: e.status,
+      plain: plainStatus(e.status, { statusCode: e.statusCode, remark: e.remark, reason: e.id === current?.id ? s.failReason : null }).label,
+      courierCode: e.statusCode,
+      remark: e.remark,
+      place: e.location,
+      at: e.occurredAt,
+      reachedUs: e.receivedAt,
+      lagMinutes: e.lagMs === null ? null : Math.round(e.lagMs / 60_000),
+      late: e.late,
+      source: (e.source ? SOURCE[e.source] : null) ?? e.source ?? 'Unknown',
+      original: e.rawId ? (raw.get(e.rawId)?.payload ?? null) : null,
+      signed: e.rawId ? (raw.get(e.rawId)?.signed ?? false) : false,
+      repeats: e.rawId ? Math.max(0, (raw.get(e.rawId)?.seenCount ?? 1) - 1) : 0,
+      explains: explains(e),
+    }));
+    return {
+      id: s.id, awb: s.awb, orderNumber: s.order.orderNumber, courier: s.courier.name, status: s.status,
+      plain: plainStatus(s.status, { statusCode: current?.statusCode, remark: current?.remark, reason: s.failReason }),
+      scans: [...rows.filter((r) => r.explains), ...rows.filter((r) => !r.explains)],
+    };
+  }
+
   // ---------- Fix, with a person's approval ----------
 
   async approve(id: string, actor: Actor, now = new Date()) {
@@ -268,6 +436,10 @@ export class IncidentsService {
     const inc = await this.prisma.incident.findUniqueOrThrow({ where: { id } });
     if (inc.kind === 'GATEWAY') {
       await this.approveGateway(id, actor, now);
+      return this.detail(id);
+    }
+    if (inc.kind === 'SCAN') {
+      await this.approveScans(id, actor, now);
       return this.detail(id);
     }
     const ships = await this.prisma.shipment.findMany({ where: { id: { in: inc.shipmentIds }, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } }, select: { pickupId: true } });
@@ -361,15 +533,15 @@ export class IncidentsService {
     return {
       id: r.id,
       title: r.title,
-      kind: r.kind as 'PICKUP' | 'GATEWAY',
+      kind: r.kind as 'PICKUP' | 'GATEWAY' | 'SCAN',
       gateway: r.subject,
       backup: (r.data as { backup?: string | null } | null)?.backup ?? null,
       courier: r.courierCode ? (n.courier.get(r.courierCode) ?? r.courierCode) : '',
       courierCode: r.courierCode,
       vendor: r.warehouseId ? (n.vendor.get(r.warehouseId) ?? '') : '',
-      cause: r.cause as Cause,
+      cause: r.cause as Cause | 'SAME_PROBLEM',
       confidence: r.confidence,
-      evidence: r.evidence as Array<{ text: string; points: number; for: Cause }>,
+      evidence: r.evidence as Array<{ text: string; points: number; for: Cause | 'SAME_PROBLEM' }>,
       explain: r.explain,
       parcelsCount: r.parcels,
       valueHeld: Number(r.valueHeld),

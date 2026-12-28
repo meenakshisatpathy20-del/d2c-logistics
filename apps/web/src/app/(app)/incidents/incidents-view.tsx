@@ -7,7 +7,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
-import { approveIncident, demoIncident, demoScans, getIncident, getIncidents, type IncidentRow, undoIncident } from "@/lib/api";
+import { approveIncident, closeIncident, demoIncident, demoScans, getIncident, getIncidentDrill, getIncidents, type IncidentRow, type ParcelScans, undoIncident } from "@/lib/api";
+import { ScanTable } from "@/components/issues/scan-list";
+import { CourierHealth } from "./courier-health";
 import { formatINR } from "@/lib/format";
 import { useLive } from "@/lib/use-live";
 
@@ -16,7 +18,9 @@ const CAUSE: Record<string, string> = {
   VENDOR_NOT_PACKED: "Vendor not ready",
   GATEWAY_DOWN: "This payment gateway is down",
   CHECKOUT_BROKEN: "The store checkout is broken (every gateway failing)",
+  SAME_PROBLEM: "One problem behind many parcels (same courier, area and reason)",
 };
+const CLOSE_WITH = ["Moving again", "Attempt recorded", "Delivered", "Returned to seller", "Declared lost, claim raised", "Claim raised with the courier"];
 const CONF: Record<string, { label: string; tone: "green" | "amber" | "grey" }> = {
   HIGH: { label: "High", tone: "green" },
   MEDIUM: { label: "Medium", tone: "amber" },
@@ -100,7 +104,7 @@ export function IncidentsView() {
             <Card className="overflow-hidden">
               <div className="bg-gradient-to-r from-brand-orange-soft to-white px-6 py-5">
                 <p className="text-[12px] font-semibold uppercase tracking-wide text-brand-orange-dark">
-                  {inc.kind === "GATEWAY" ? `Payments · ${inc.gateway ?? "all gateways"}` : `${inc.courier} · ${inc.vendor}`}
+                  {inc.kind === "GATEWAY" ? `Payments · ${inc.gateway ?? "all gateways"}` : inc.kind === "SCAN" ? `${inc.courier} · in transit` : `${inc.courier} · ${inc.vendor}`}
                 </p>
                 <h2 className="mt-1 font-display text-[22px] font-bold text-navy">{inc.title}</h2>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -167,7 +171,9 @@ export function IncidentsView() {
                   <ShieldCheck size={15} className="mt-0.5 shrink-0 text-brand-green" />
                   {inc.kind === "GATEWAY"
                     ? "Counts as fixed only when 9 in 10 new payments go through after the fix. Otherwise it is Escalated, never shown as done."
-                    : "Counts as fixed only when every parcel has a pickup scan within 4 hours. Otherwise it is Escalated, never shown as done."}
+                    : inc.kind === "SCAN"
+                      ? "One message in the courier’s group asks about every parcel. Counts as fixed only when every case closes within 24 hours, by a scan or an answer. Otherwise it is Escalated."
+                      : "Counts as fixed only when every parcel has a pickup scan within 4 hours. Otherwise it is Escalated, never shown as done."}
                 </p>
                 {inc.status === "OPEN" ? (
                   <motion.div whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.98 }} className="mt-4">
@@ -186,6 +192,28 @@ export function IncidentsView() {
                   <Button variant="secondary" className="mt-3 w-full" disabled={busy !== null} onClick={() => go("scans", () => demoScans(inc.id))}>
                     {busy === "scans" ? "Sending scans…" : "Demo courier: send the pickup scans"}
                   </Button>
+                ) : null}
+                {inc.kind === "SCAN" && (inc.status === "OPEN" || inc.status === "VERIFYING") ? (
+                  <div className="mt-3 flex gap-2">
+                    <select id="close-with" defaultValue="" className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-white px-2 text-[13px]">
+                      <option value="" disabled>
+                        Solved? Pick what fixed it…
+                      </option>
+                      {CLOSE_WITH.map((o) => (
+                        <option key={o}>{o}</option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="secondary"
+                      disabled={busy !== null}
+                      onClick={() => {
+                        const v = (document.getElementById("close-with") as HTMLSelectElement | null)?.value;
+                        if (v) void go("close", () => closeIncident(inc.id, v));
+                      }}
+                    >
+                      {busy === "close" ? "Closing…" : "Close all its cases"}
+                    </Button>
+                  </div>
                 ) : null}
                 {inc.approvedBy ? <p className="mt-2 text-[12px] text-muted">Approved by {inc.approvedBy}{inc.approvedAt ? ` · ${when(inc.approvedAt)}` : ""}</p> : null}
                 {err ? <p className="mt-2 text-[13px] font-medium text-flag-red">{err}</p> : null}
@@ -225,9 +253,51 @@ export function IncidentsView() {
               </table>
             </Card>
             ) : null}
+            {inc.kind === "SCAN" ? <Drill id={inc.id} parcels={inc.parcelsCount} /> : null}
           </motion.div>
         ) : null}
       </AnimatePresence>
+      <div className="lg:col-span-2">
+        <CourierHealth />
+      </div>
     </div>
+  );
+}
+
+/** Incident → parcels → each scan, the ones that explain the status first. */
+function Drill({ id, parcels }: { id: string; parcels: number }) {
+  const [data, setData] = useState<ParcelScans[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <Card className="p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[15px] font-semibold text-ink">The {parcels} parcels and their scans</h3>
+        {!data ? (
+          <Button variant="secondary" onClick={() => getIncidentDrill(id).then((r) => { setData(r.parcels); setOpen(r.parcels[0]?.id ?? null); }, (e) => setErr((e as Error).message))}>
+            Show every scan
+          </Button>
+        ) : null}
+      </div>
+      {err ? <p className="mt-2 text-[13px] text-flag-red">{err}</p> : null}
+      {data ? (
+        <ul className="mt-3 space-y-2">
+          {data.map((p) => (
+            <li key={p.id} className="rounded-xl border border-line">
+              <button onClick={() => setOpen(open === p.id ? null : p.id)} className="flex w-full flex-wrap items-baseline gap-x-2 px-3 py-2 text-left text-[13px]">
+                <span className="font-semibold text-ink">#{p.orderNumber}</span>
+                <span className="font-mono text-[12px] text-ink-2">{p.awb}</span>
+                <span className="text-muted">· {p.plain.label}</span>
+              </button>
+              {open === p.id ? (
+                <div className="border-t border-line px-3 py-3">
+                  <ScanTable p={p} />
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Card>
   );
 }

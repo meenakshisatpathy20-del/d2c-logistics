@@ -80,6 +80,8 @@ export const WATCHDOG: Record<string, { label: string; group: Group; turn: Party
   RETURN_PROBLEM: { label: 'Return came back damaged, wrong or missing', group: 'RETURNS', turn: 'OURS' },
   SCAN_TIME_ODD: { label: 'Courier scan time cannot be right (future or over 30 days old)', group: 'TRANSIT', turn: 'COURIER' },
   SCAN_PLACE_ODD: { label: 'Parcel jumped between far-apart cities', group: 'TRANSIT', turn: 'COURIER' },
+  COURIER_HEALTH: { label: 'Courier worse than its own normal (late scans, silent, failing, unreadable)', group: 'TRANSIT', turn: 'COURIER' },
+  COURIER_CALL_FAILED: { label: 'A courier call failed 3 times, 5 minutes apart', group: 'TRANSIT', turn: 'OURS' },
   LOW_RATING: { label: 'Customer rated the delivery 1 or 2 stars', group: 'DELIVERY', turn: 'OURS' },
   RTO_NOT_RECEIVED: { label: 'Courier says returned, not checked in at our warehouse in 2 days', group: 'RETURNS', turn: 'OURS' },
   RTO_DAMAGED: { label: 'Returned parcel came back damaged, wrong or empty: claim from the courier', group: 'RETURNS', turn: 'COURIER' },
