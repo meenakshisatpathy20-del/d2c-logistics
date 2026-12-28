@@ -531,9 +531,13 @@ The order is fixed: first what can lose money or data, then what customers and t
 - Control tower and agent safety limits: `test/dec28.e2e-spec.ts` (10 tests).
 - Tamper-proof history (each scan hashed with the one before; a saved scan cannot be edited, even in the database; each day sealed with one hash; dispute pack download), courier data quality score, retention (courier messages cleared after 180 days, the hash kept), KPI page ("Is it working?"), audit #13–#18: `test/dec28-proof.e2e-spec.ts` (8 tests) and `src/couriers/retry.spec.ts`.
 - Fresh database, India time and UTC: e2e 229/229, unit 194/194. Lint clean, web build clean.
-- Items 3, 4 (except F1–F3), 8 and 8a are on 29 Dec, before the publish run.
+- Items 3, 4 (except F1–F3), 8 and 8a are on 29 Dec.
 
-### 29 Dec (Tue): publish run
+> **Deadline: everything finished by 30 Dec.**
+> - **29 Dec (Tue), build day:** customer side (I1–I7); attempts (A1–A6); RTO, COD and addresses (D3–D8); courier choice (E1–E4); Velocity partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15). Tests for each, commit, push, CI.
+> - **30 Dec (Wed), publish day:** the publish run below, the "Compared with Velocity" table with all 35, live deploy on Azure and a check of every role on the live site. Nothing new is started on 30 Dec; only fixes from the run.
+
+### 30 Dec (Wed): publish run (moved from 29 Dec)
 
 1. **Demo order through every step:**
    - store order;
@@ -558,7 +562,7 @@ The order is fixed: first what can lose money or data, then what customers and t
    - the overview PDF with the new features and the GitHub link.
 8. Push, restart Azure, run the final demo there.
 
-### After 29 Dec: needs real data first
+### After 30 Dec: needs real data first
 
 These items need weeks of our own data, so building them now would only be guesswork:
 - route model for cases (H8);
