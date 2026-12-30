@@ -215,7 +215,7 @@ export class TriageService {
             did.push(`Updated ${pending[0].title} (the only pickup open with ${courier.name})`);
           } else {
             did.push('Pickup message with no AWB, and the last parcel talked of is already picked up: asked which pickup');
-            await this.room.post(brandId, courier.code, 'TRIAGE', `@${l.sender.split(' ')[0]}, which pickup is this about? Please send the AWB or the vendor name.`, { toGroup: true, reason: 'No AWB in the message and no single open pickup to match it to.', confidence: 'HIGH', at: new Date(now.getTime() + 1) });
+            await this.room.post(brandId, courier.code, 'TRIAGE', `@${l.sender.split(' ')[0]}, which pickup is this about? Please send the AWB or the vendor name.`, { toGroup: true, reason: 'No AWB in the message and no single open pickup to match it to.', confidence: 'HIGH', at: new Date(now.getTime() + 1), key: `ask-which:${courier.code}:${l.sender}:${Math.floor(now.getTime() / 3_600_000)}` });
           }
         }
         for (const s of usable) {

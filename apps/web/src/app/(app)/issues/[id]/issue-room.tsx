@@ -24,6 +24,7 @@ import { issuePhotoUrl, actOnIssue, chaseIssue, getIssue, type IssueAction, type
 import { LevelChip, STAGE } from "@/components/issues/issue-bits";
 import { ScanList } from "@/components/issues/scan-list";
 import { useLive } from "@/lib/use-live";
+import { DiffCard } from "./diff-card";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -158,6 +159,7 @@ export function IssueRoom({ id }: { id: string }) {
 
       <div className="grid gap-6 xl:grid-cols-[1fr_340px] [&>*]:min-w-0">
         <div className="space-y-5">
+          {issue.diff ? <DiffCard d={issue.diff} /> : null}
           {issue.shipment ? <ScanList shipmentId={issue.shipment.id} /> : null}
           {issue.playbook ? <PlaybookCard p={issue.playbook} /> : null}
           <Card>

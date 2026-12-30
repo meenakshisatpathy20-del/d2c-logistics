@@ -15,7 +15,7 @@
   --color-brand-orange: #1f4fd1; /* primary action: brand blue */
   --color-brand-orange-dark: #173db4;
   --color-brand-orange-soft: #e9effd;
-  --color-brand-blue: #4b6bff; /* links, moving */
+  --color-brand-blue: #375aff; /* links, moving. AA: 4.6:1 on brand-blue-soft, 5.2:1 on white */
   --color-brand-blue-deep: #111114;
   --color-brand-blue-soft: #eef2ff;
   --color-brand-green: #149a4e;
@@ -25,7 +25,7 @@
   --color-brand-yellow: #ffd60a;
   --color-brand-pink: #f2547d;
   --color-brand-pink-soft: #fde8ee;
-  --color-flag-red: #e0342a;
+  --color-flag-red: #c9281f; /* AA: 5.5:1 on white, 4.9:1 on flag-red-soft */
   --color-flag-red-soft: #fdeeed;
 
   --color-navy: #111114; /* headings: warm black */

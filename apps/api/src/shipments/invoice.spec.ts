@@ -30,6 +30,9 @@ describe('GST invoice', () => {
   it('numbers run per financial year in India time', () => {
     expect(financialYear(new Date('2027-03-31T18:00:00Z'))).toBe('2026-27');
     expect(financialYear(new Date('2027-03-31T18:31:00Z'))).toBe('2027-28'); // 1 April, 00:01 IST
-    expect(invoiceNumber('STAR', new Date('2026-12-27T06:00:00Z'), 42)).toBe('STAR/2026-27/00042');
+    expect(invoiceNumber('STAR', new Date('2026-12-27T06:00:00Z'), 42)).toBe('STAR/2627/00042');
+    // CGST Rule 46(b): never more than 16 characters, even with the longest prefix Settings allowed before.
+    expect(invoiceNumber('ABCDEFGHIJ', new Date('2026-12-27T06:00:00Z'), 99999).length).toBeLessThanOrEqual(16);
+    expect(invoiceNumber('INV', new Date('2026-12-27T06:00:00Z'), 1)).toBe('INV/2627/00001');
   });
 });

@@ -601,6 +601,44 @@ export class IssuesService {
 
   // ---------- Room ----------
 
+  /**
+   * Scannable diff: what we declared, what the courier billed, and what it costs us, side by side,
+   * with the packing photos that prove our side. For weight disputes and courier invoice mismatches.
+   */
+  private async diff(f: { id: string; type: string; shipmentId: string | null; courierCode: string | null; createdAt: Date }, brandId: string) {
+    if (f.type === 'WEIGHT_DISPUTE' && f.shipmentId) {
+      const s = await this.prisma.shipment.findFirst({
+        where: { id: f.shipmentId, brandId },
+        select: { chargedWeightG: true, courierWeightG: true, weightExtra: true, packingProofUrls: true, photos: { select: { id: true }, orderBy: { createdAt: 'asc' }, take: 6 }, order: { select: { weightGrams: true, lengthCm: true, breadthCm: true, heightCm: true } } },
+      });
+      if (!s) return null;
+      const volumetric = Math.round((s.order.lengthCm * s.order.breadthCm * s.order.heightCm) / 5);
+      return {
+        kind: 'WEIGHT' as const,
+        rows: [{ label: 'Weight', declared: s.chargedWeightG, billed: s.courierWeightG, unit: 'g', impact: s.weightExtra == null ? null : Number(s.weightExtra) }],
+        box: { weightG: s.order.weightGrams, cm: `${s.order.lengthCm} × ${s.order.breadthCm} × ${s.order.heightCm}`, volumetricG: volumetric },
+        impact: s.weightExtra == null ? null : Number(s.weightExtra),
+        photos: [...s.photos.map((p) => `/api/photos/${p.id}`), ...s.packingProofUrls].slice(0, 6),
+      };
+    }
+    if (f.type === 'INVOICE_MISMATCH' && f.courierCode) {
+      // The case is opened in the same step as the invoice check: the invoice checked just before it.
+      const inv = await this.prisma.courierInvoice.findFirst({
+        where: { brandId, courierCode: f.courierCode, createdAt: { gte: new Date(f.createdAt.getTime() - 5 * 60_000), lte: f.createdAt } },
+        orderBy: { createdAt: 'desc' },
+        include: { lines: { where: { status: 'HELD' }, take: 50 } },
+      });
+      if (!inv) return null;
+      return {
+        kind: 'INVOICE' as const,
+        rows: inv.lines.map((l) => ({ label: `${l.awb} · ${l.kind.toLowerCase()}`, declared: l.expected == null ? null : Number(l.expected), billed: Number(l.billed), unit: '₹', impact: Math.round((Number(l.billed) - Number(l.expected ?? 0)) * 100) / 100, reason: l.reason })),
+        impact: Number(inv.held),
+        photos: [] as string[],
+      };
+    }
+    return null;
+  }
+
   private async load(id: string, brandId: string) {
     const f = await this.prisma.redFlag.findFirst({ where: { id, brandId }, include });
     if (!f) throw new NotFoundException('Issue not found');
@@ -635,6 +673,7 @@ export class IssuesService {
     const cost = (await this.costs([f], now)).get(f.id) ?? null;
     return {
       ...this.row(f, now, cost),
+      diff: await this.diff(f, brandId),
       open: !f.resolvedAt,
       // Closed in the last 7 days: the raiser or a manager may reopen it.
       canReopen: !!f.resolvedAt && now.getTime() - f.resolvedAt.getTime() <= 7 * 24 * 3_600_000,

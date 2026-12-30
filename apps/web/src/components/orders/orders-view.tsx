@@ -177,7 +177,8 @@ export function OrdersView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.metaKey || e.ctrlKey || e.altKey || preview || (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)))) return;
+      // Audit L1: a focused button or link keeps its own Enter; nothing here acts behind an open dialog.
+      if (e.metaKey || e.ctrlKey || e.altKey || preview || (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A", "SUMMARY"].includes(t.tagName) || t.closest('[role="dialog"]')))) return;
       if (e.key === "j") setCursor((c) => Math.min(rows.length - 1, c + 1));
       else if (e.key === "k") setCursor((c) => Math.max(0, c - 1));
       else if (e.key === "x" && rows[cursor]) {

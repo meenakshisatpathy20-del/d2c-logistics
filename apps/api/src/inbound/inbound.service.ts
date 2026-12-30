@@ -7,7 +7,7 @@ import { BrandService } from '../common/brand.service.js';
 import type { ScanStatus, TrackingScan } from '../couriers/courier.types.js';
 import { sameOrder } from '../common/order-number.js';
 import { checkAddress } from '../common/address-check.js';
-import { riskLevel } from '../common/rto-risk.js';
+import { inHoldout, riskLevel, ruleCodes } from '../common/rto-risk.js';
 import { brandContext } from '../common/brand-context.js';
 import { AlertsService, fullLink } from '../alerts/alerts.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -392,7 +392,7 @@ export class InboundService {
     const addr = checkAddress(order);
     // D6: the address score (0-100) and what is missing; a hard-to-find address is confirmed before we ship.
     const { risk: scored, address } = await this.risk.assess(order.brandId, { ...order, paymentMode: cod ? 'COD' : 'PREPAID' }, now);
-    await this.prisma.order.update({ where: { id: order.id }, data: { addressScore: address.score, addressMissing: address.missing.filter((m) => !m.includes('optional')), rtoRisk: scored.score } });
+    await this.prisma.order.update({ where: { id: order.id }, data: { addressScore: address.score, addressMissing: address.missing.filter((m) => !m.includes('optional')), rtoRisk: scored.score, rtoReasons: ruleCodes(scored.reasons) } });
     const weak = address.score < Number(process.env.ADDRESS_CONFIRM_SCORE ?? 50);
     if (!addr.ok || weak) {
       const why = addr.ok ? address.missing.filter((m) => !m.includes('optional')).map((m) => `missing ${m}`) : addr.warnings;
@@ -466,14 +466,17 @@ export class InboundService {
     const all = ended.reduce((n, r) => n + r._count, 0);
     const back = ended.filter((r) => r.status !== 'DELIVERED').reduce((n, r) => n + r._count, 0);
     if (all < 10 || back / all < 0.25) return null;
-    const recent = await this.prisma.auditLog.findMany({ where: { brandId: order.brandId, action: 'PREPAID_OFFER', createdAt: { gte: new Date(now.getTime() - 28 * 86_400_000) }, after: { path: ['area'], equals: area } }, select: { entityId: true } });
+    const recent = (await this.prisma.auditLog.findMany({ where: { brandId: order.brandId, action: 'PREPAID_OFFER', createdAt: { gte: new Date(now.getTime() - 28 * 86_400_000) }, after: { path: ['area'], equals: area } }, select: { entityId: true, after: true } })).filter((r) => !(r.after as { holdout?: boolean } | null)?.holdout);
     if (recent.length >= 10) {
       const took = await this.prisma.order.count({ where: { id: { in: recent.map((r) => r.entityId) }, paymentMode: 'PREPAID' } });
       if (took === 0) return null;
     }
     const discount = back / all >= 0.35 ? 30 : 20;
-    await this.prisma.auditLog.create({ data: { brandId: order.brandId, action: 'PREPAID_OFFER', entityType: 'Order', entityId: order.id, after: { area, discount, returnShare: Math.round((back / all) * 100) }, createdAt: now } });
-    return discount;
+    // Evidence audit: a random share of eligible orders (10% by default) is held back and offered nothing,
+    // so the report can show whether the discount really turns COD into prepaid, or would have anyway.
+    const holdout = inHoldout(order.id, Number(process.env.PREPAID_HOLDOUT_SHARE ?? 0.1));
+    await this.prisma.auditLog.create({ data: { brandId: order.brandId, action: 'PREPAID_OFFER', entityType: 'Order', entityId: order.id, after: { area, discount: holdout ? 0 : discount, holdout, returnShare: Math.round((back / all) * 100) }, createdAt: now } });
+    return holdout ? null : discount;
   }
 
   private async askToConfirmAddress(order: { id: string; brandId: string; orderNumber: string; customerPhone: string }, warnings: string[], now: Date) {
@@ -622,11 +625,17 @@ export class InboundService {
   async scans(courierCode: string, body: z.infer<typeof PushScanSchema>, now = new Date(), signed = false) {
     if (brandContext.getStore()) return this.scansForBrand(courierCode, body, now, null);
     const awbs = [...new Set(body.scans.map((s) => s.awb))];
-    const [parcels, returns] = await Promise.all([
+    const [parcels, returns, boxes] = await Promise.all([
       this.prisma.shipment.findMany({ where: { courierCode, awb: { in: awbs } }, select: { awb: true, brandId: true } }),
       this.prisma.returnRequest.findMany({ where: { courierCode, reverseAwb: { in: awbs } }, select: { reverseAwb: true, brandId: true } }),
+      // Audit M5: the other boxes of a multi-box order have their own AWBs; they belong to that order's brand.
+      this.prisma.shipment.findMany({ where: { courierCode, childAwbs: { hasSome: awbs } }, select: { childAwbs: true, brandId: true } }),
     ]);
-    const owner = new Map<string, string>([...parcels.map((p) => [p.awb, p.brandId] as const), ...returns.map((r) => [r.reverseAwb!, r.brandId] as const)]);
+    const owner = new Map<string, string>([
+      ...parcels.map((p) => [p.awb, p.brandId] as const),
+      ...returns.map((r) => [r.reverseAwb!, r.brandId] as const),
+      ...boxes.flatMap((b) => b.childAwbs.filter((a) => awbs.includes(a)).map((a) => [a, b.brandId] as const)),
+    ]);
     // Each scan goes to the brand that owns the AWB. An AWB no brand has is kept as received
     // and reported, never filed under our own brand.
     const groups = new Map<string, typeof body.scans>();
@@ -674,10 +683,36 @@ export class InboundService {
       this.log.warn({ courierCode, unknown });
       await this.unreadScans(courierCode, unknown, now);
     }
-    const reverse = await this.returns.pushed(courierCode, ok, now);
-    const forward = ok.filter((s) => !reverse.has(s.awb));
+    const boxes = await this.childBoxes(courierCode, ok, now);
+    const reverse = await this.returns.pushed(courierCode, ok.filter((s) => !boxes.has(s.awb)), now);
+    const forward = ok.filter((s) => !reverse.has(s.awb) && !boxes.has(s.awb));
     const r = forward.length ? await this.tracking.push(courierCode, forward, now, rawId) : { received: 0, outcomes: [] };
     return { ...r, returnPickups: ok.length - forward.length, unknown };
+  }
+
+  /**
+   * Audit M5: a scan for box 2 or 3 of an order goes on that order's history, and a delivered box is
+   * ticked off. The order's own status follows its first box; the team sees which boxes are still out.
+   */
+  private async childBoxes(courierCode: string, scans: Array<TrackingScan & { awb: string }>, now: Date) {
+    const done = new Set<string>();
+    if (!scans.length) return done;
+    const awbs = [...new Set(scans.map((s) => s.awb))];
+    const parents = await this.prisma.shipment.findMany({ where: { courierCode, childAwbs: { hasSome: awbs } }, select: { id: true, awb: true, childAwbs: true, childDelivered: true } });
+    for (const p of parents) {
+      const mine = scans.filter((s) => p.childAwbs.includes(s.awb));
+      const delivered = new Set(p.childDelivered);
+      for (const s of mine) {
+        done.add(s.awb);
+        const box = p.childAwbs.indexOf(s.awb) + 2;
+        await this.prisma.trackingEvent.create({
+          data: { shipmentId: p.id, status: s.status, location: s.location ?? null, remark: `Box ${box} of ${p.childAwbs.length + 1} (AWB ${s.awb}): ${s.remark ?? s.status}`, occurredAt: s.occurredAt ?? now, receivedAt: now },
+        });
+        if (s.status === 'DELIVERED') delivered.add(s.awb);
+      }
+      if (delivered.size !== p.childDelivered.length) await this.prisma.shipment.update({ where: { id: p.id }, data: { childDelivered: [...delivered] } });
+    }
+    return done;
   }
 
   /**

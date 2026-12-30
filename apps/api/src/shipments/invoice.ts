@@ -63,4 +63,14 @@ export function financialYear(at: Date) {
   return `${y}-${String((y + 1) % 100).padStart(2, '0')}`;
 }
 
-export const invoiceNumber = (prefix: string, at: Date, seq: number) => `${prefix}/${financialYear(at)}/${String(seq).padStart(5, '0')}`;
+/**
+ * Audit H7: CGST Rule 46(b) allows at most 16 characters, unique within the financial year.
+ * "STAR/2627/00042" (15): prefix up to 5, the year as 4 digits, a 5-digit running number.
+ */
+export const INVOICE_MAX = 16;
+export const invoiceNumber = (prefix: string, at: Date, seq: number) => {
+  const fy = financialYear(at).replace('-', '').slice(2); // "2026-27" -> "2627"
+  const run = String(seq).padStart(5, '0');
+  const room = INVOICE_MAX - fy.length - run.length - 2;
+  return `${prefix.slice(0, Math.max(1, room))}/${fy}/${run}`.slice(0, INVOICE_MAX);
+};

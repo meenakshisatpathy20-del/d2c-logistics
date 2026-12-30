@@ -100,6 +100,14 @@ export class TrackService {
     const order = await this.findOrder(ref, phone);
     // One message for both mistakes, so nobody can probe which order numbers exist.
     if (!order) throw new NotFoundException('We could not find an order with that number and mobile number.');
+    const demo = (process.env.OTP_DELIVERY ?? 'demo') === 'demo' && order.shipments.every((s) => s.isDemo);
+    // Audit H4: real codes per order are capped in the database, whatever IP asks. A demo code shown on
+    // screen sends nothing and costs nothing, so the shared demo order stays open to everyone testing.
+    if (!demo) {
+      const sendCap = await overCap(this.prisma, 'OTP_SEND', `order:${order.id}`, now);
+      if (sendCap) throw new HttpException(sendCap, HttpStatus.TOO_MANY_REQUESTS);
+      await recordAttempt(this.prisma, 'OTP_SEND', `order:${order.id}`, now);
+    }
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const challenge = createToken('track-code', { o: order.id, h: hashCode(order.id, code) }, CODE_MINUTES, now);
     const masked = `+91 ${last10(order.customerPhone).slice(0, 2)}••••••${last10(order.customerPhone).slice(-2)}`;
@@ -114,14 +122,21 @@ export class TrackService {
       now,
     });
     // Until SMS is connected, the code shows on screen, but only for demo orders.
-    const demo = (process.env.OTP_DELIVERY ?? 'demo') === 'demo' && order.shipments.every((s) => s.isDemo);
     return { challenge, sentTo: masked, ...(demo ? { demoCode: code } : {}) };
   }
 
-  verify(challenge: string, code: string, ip: string, now = new Date()) {
+  async verify(challenge: string, code: string, ip: string, now = new Date()) {
     if (!this.limit.hit(`${ip}:verify`, now.getTime())) throw new HttpException('Too many tries. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
     const c = readToken('track-code', challenge, now);
-    if (!c || c.h !== hashCode(c.o, code.trim())) throw new UnauthorizedException('That code is wrong or has expired.');
+    // Audit H4: wrong codes are counted per order in the database, so the code cannot be guessed from many IPs.
+    if (c) {
+      const capped = await overCap(this.prisma, 'OTP_FAIL', `order:${c.o}`, now);
+      if (capped) throw new HttpException(capped, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (!c || c.h !== hashCode(c.o, code.trim())) {
+      if (c) await recordAttempt(this.prisma, 'OTP_FAIL', `order:${c.o}`, now);
+      throw new UnauthorizedException('That code is wrong or has expired.');
+    }
     return { token: createToken('track-view', { o: c.o }, VIEW_MINUTES, now) };
   }
 

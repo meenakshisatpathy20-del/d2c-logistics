@@ -58,36 +58,116 @@ function textOf(m) {
   return msg.conversation ?? msg.extendedTextMessage?.text ?? msg.imageMessage?.caption ?? '';
 }
 
+// Audit M7: a message the server could not take (restart, cold start) is kept and tried again,
+// oldest first. The server drops repeats (same group, sender, time and text), so retrying is safe.
+const pending = [];
+const PENDING_MAX = 500;
+async function forward(body) {
+  try {
+    await api('/api/agent/group-message', { method: 'POST', body: JSON.stringify(body) });
+    return true;
+  } catch (e) {
+    if (pending.length < PENDING_MAX) pending.push({ body, tries: 0 });
+    console.error(`Could not send to D2C Logistics (kept to retry, ${pending.length} waiting): ${e.message}`);
+    return false;
+  }
+}
+setInterval(async () => {
+  for (const p of pending.splice(0, 20)) {
+    try {
+      await api('/api/agent/group-message', { method: 'POST', body: JSON.stringify(p.body) });
+    } catch {
+      if (++p.tries < 20) pending.push(p);
+      else console.error(`Gave up on a message from ${p.body.sender} after 20 tries`);
+    }
+  }
+}, 30_000);
+
+// Audit H5: one socket and one outbox loop at a time, whatever happens to the connection.
+let sock = null;
+let outboxTimer = null;
+let backoff = 3_000;
+const MAX_PHOTO_BYTES = 4_000_000; // the server takes 6 MB of JSON; base64 adds a third
+
+async function sendOutbox() {
+  if (!sock) return;
+  try {
+    const out = await api('/api/room/bridge/outbox');
+    const acks = [];
+    for (const o of out) {
+      const jid = groups.get(o.courierCode);
+      if (!jid) {
+        acks.push({ id: o.id, gen: o.gen, ok: false, error: `No WhatsApp group found for ${o.courierCode}` });
+        continue;
+      }
+      try {
+        await sock.sendMessage(jid, { text: o.text });
+        acks.push({ id: o.id, gen: o.gen, ok: true });
+        console.log(`← ${o.courierCode}: ${o.text.slice(0, 60)}`);
+      } catch (e) {
+        acks.push({ id: o.id, gen: o.gen, ok: false, error: e.message });
+      }
+    }
+    // Only what WhatsApp took is marked sent; the rest is tried again, then shown to the team.
+    if (acks.length) await api('/api/room/bridge/ack', { method: 'POST', body: JSON.stringify({ items: acks }) });
+  } catch (e) {
+    console.error(`Outbox: ${e.message}`);
+  }
+}
+
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('./auth');
   const { version } = await fetchLatestBaileysVersion();
-  const sock = makeWASocket({ version, auth: state, logger: log, syncFullHistory: false, markOnlineOnConnect: false });
-  sock.ev.on('creds.update', saveCreds);
+  // The old socket's listeners and loop go before a new one starts, so nothing runs twice.
+  clearInterval(outboxTimer);
+  outboxTimer = null;
+  if (sock) {
+    sock.ev.removeAllListeners();
+    try { sock.end(undefined); } catch { /* already closed */ }
+  }
+  const s = makeWASocket({ version, auth: state, logger: log, syncFullHistory: false, markOnlineOnConnect: false });
+  sock = s;
+  s.ev.on('creds.update', saveCreds);
 
-  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-    if (qr) {
-      console.log('\nScan with the company phone: WhatsApp → Linked devices → Link a device\n');
-      qrcode.generate(qr, { small: true });
-    }
-    if (connection === 'open') {
-      const all = await sock.groupFetchAllParticipating();
-      for (const g of Object.values(all)) {
-        const code = courierOf(g.subject);
-        if (code) {
-          groups.set(code, g.id);
-          names.set(g.id, code);
-        }
+  s.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    try {
+      if (qr) {
+        console.log('\nScan with the company phone: WhatsApp → Linked devices → Link a device\n');
+        qrcode.generate(qr, { small: true });
       }
-      console.log(`Linked. Courier groups: ${[...groups.keys()].join(', ') || 'none (name a group after its courier, e.g. "D2C × Xpressbees")'}${ONLY ? ` (only groups with "${ONLY}" in the name)` : ''}`);
-    }
-    if (connection === 'close') {
-      const loggedOut = lastDisconnect?.error?.output?.statusCode === DisconnectReason.loggedOut;
-      console.log(loggedOut ? 'Logged out. Delete ./auth and start again to relink.' : 'Connection closed, reconnecting…');
-      if (!loggedOut) setTimeout(start, 3000);
+      if (connection === 'open') {
+        backoff = 3_000;
+        const all = await s.groupFetchAllParticipating();
+        for (const g of Object.values(all)) {
+          const code = courierOf(g.subject);
+          if (code) {
+            groups.set(code, g.id);
+            names.set(g.id, code);
+          }
+        }
+        clearInterval(outboxTimer);
+        outboxTimer = setInterval(sendOutbox, 5000);
+        console.log(`Linked. Courier groups: ${[...groups.keys()].join(', ') || 'none (name a group after its courier, e.g. "D2C × Xpressbees")'}${ONLY ? ` (only groups with "${ONLY}" in the name)` : ''}`);
+      }
+      if (connection === 'close') {
+        clearInterval(outboxTimer);
+        outboxTimer = null;
+        const loggedOut = lastDisconnect?.error?.output?.statusCode === DisconnectReason.loggedOut;
+        if (loggedOut) {
+          // The server notices the bridge is gone (no outbox calls) and emails the team after 15 minutes.
+          console.log('Logged out. Delete ./auth and start again to relink.');
+          return;
+        }
+        console.log(`Connection closed, reconnecting in ${Math.round(backoff / 1000)} s…`);
+        setTimeout(() => void start().catch((e) => console.error(`Reconnect failed: ${e.message}`)), backoff);
+        backoff = Math.min(backoff * 2, 120_000);
+      }
+    } catch (e) {
+      console.error(`Connection update: ${e.message}`);
     }
   });
 
-  sock.ev.on('groups.update', (updates) => {
+  s.ev.on('groups.update', (updates) => {
     for (const u of updates) {
       const code = courierOf(u.subject);
       if (code && u.id) {
@@ -98,62 +178,42 @@ async function start() {
   });
 
   // Group messages in → D2C Logistics.
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  s.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
     for (const m of messages) {
-      const jid = m.key.remoteJid ?? '';
-      if (!jid.endsWith('@g.us') || m.key.fromMe) continue;
-      let code = names.get(jid);
-      if (!code) {
-        const meta = await sock.groupMetadata(jid).catch(() => null);
-        code = courierOf(meta?.subject);
-        if (!code) continue;
-        groups.set(code, jid);
-        names.set(jid, code);
-      }
-      const text = textOf(m).trim();
-      let photo;
-      if (m.message?.imageMessage) {
-        const buf = await downloadMediaMessage(m, 'buffer', {}, { logger: log, reuploadRequest: sock.updateMediaMessage }).catch(() => null);
-        if (buf) photo = `data:${m.message.imageMessage.mimetype ?? 'image/jpeg'};base64,${Buffer.from(buf).toString('base64')}`;
-      }
-      if (!text && !photo) continue;
-      const sender = m.pushName || (m.key.participant ?? '').split('@')[0];
-      const at = new Date(Number(m.messageTimestamp ?? Date.now() / 1000) * 1000).toISOString();
       try {
-        await api('/api/agent/group-message', { method: 'POST', body: JSON.stringify({ courierCode: code, sender, text, photo, at }) });
-        console.log(`→ ${code} · ${sender}: ${text.slice(0, 60)}${photo ? ' [photo]' : ''}`);
+        const jid = m.key.remoteJid ?? '';
+        if (!jid.endsWith('@g.us') || m.key.fromMe) continue;
+        let code = names.get(jid);
+        if (!code) {
+          const meta = await s.groupMetadata(jid).catch(() => null);
+          code = courierOf(meta?.subject);
+          if (!code) continue;
+          groups.set(code, jid);
+          names.set(jid, code);
+        }
+        const text = textOf(m).trim();
+        let photo;
+        if (m.message?.imageMessage) {
+          const buf = await downloadMediaMessage(m, 'buffer', {}, { logger: log, reuploadRequest: s.updateMediaMessage }).catch(() => null);
+          if (buf && buf.length <= MAX_PHOTO_BYTES) photo = `data:${m.message.imageMessage.mimetype ?? 'image/jpeg'};base64,${Buffer.from(buf).toString('base64')}`;
+          else if (buf) console.warn(`Photo from ${jid} is ${Math.round(buf.length / 1e6)} MB; sent without it`);
+        }
+        if (!text && !photo) continue;
+        const sender = m.pushName || (m.key.participant ?? '').split('@')[0];
+        const at = new Date(Number(m.messageTimestamp ?? Date.now() / 1000) * 1000).toISOString();
+        if (await forward({ courierCode: code, sender, text, photo, at })) {
+          console.log(`→ ${code} · ${sender}: ${text.slice(0, 60)}${photo ? ' [photo]' : ''}`);
+        }
       } catch (e) {
-        console.error(`Could not send to D2C Logistics: ${e.message}`);
+        console.error(`Message in: ${e.message}`);
       }
     }
   });
-
-  // What the agents say → the courier group.
-  setInterval(async () => {
-    try {
-      const out = await api('/api/room/bridge/outbox');
-      const acks = [];
-      for (const o of out) {
-        const jid = groups.get(o.courierCode);
-        if (!jid) {
-          acks.push({ id: o.id, gen: o.gen, ok: false, error: `No WhatsApp group found for ${o.courierCode}` });
-          continue;
-        }
-        try {
-          await sock.sendMessage(jid, { text: o.text });
-          acks.push({ id: o.id, gen: o.gen, ok: true });
-          console.log(`← ${o.courierCode}: ${o.text.slice(0, 60)}`);
-        } catch (e) {
-          acks.push({ id: o.id, gen: o.gen, ok: false, error: e.message });
-        }
-      }
-      // Only what WhatsApp took is marked sent; the rest is tried again, then shown to the team.
-      if (acks.length) await api('/api/room/bridge/ack', { method: 'POST', body: JSON.stringify({ items: acks }) });
-    } catch (e) {
-      console.error(`Outbox: ${e.message}`);
-    }
-  }, 5000);
 }
 
-start();
+process.on('unhandledRejection', (e) => console.error('Unhandled:', e?.message ?? e));
+start().catch((e) => {
+  console.error(`Could not start: ${e.message}`);
+  process.exit(1);
+});

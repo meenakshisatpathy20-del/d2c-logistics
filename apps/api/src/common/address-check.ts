@@ -42,8 +42,13 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z& ]/g, ' ').replace(/\
 /** The states a pin code can belong to, or null for an unknown prefix. */
 export function statesForPin(pincode: string): string[] | null {
   const p = Number(pincode.slice(0, 2));
+  // Audit M4: Army Postal Service (APO/FPO) pin codes, 90xxxx in use: real, but not tied to any state.
+  if (isArmyPin(pincode)) return [];
   return PIN_STATES.find(([a, b]) => p >= a && p <= b)?.[2] ?? null;
 }
+
+/** Army Postal Service pin codes (first digit 9): real addresses with no state to match. */
+export const isArmyPin = (pincode: string) => /^90\d{4}$/.test(pincode);
 
 const JUNK = /\b(test|testing|asdf|qwerty|xyz|abc|dummy|na|n\/a|nil|none|same|address|no address)\b/i;
 // A house, flat, plot, shop or building to find: a number, or a word that names one.
@@ -62,10 +67,10 @@ export function checkAddress(a: { addressLine: string; city?: string | null; sta
   if (JUNK.test(line) && words.length < 6) w.push('the address looks like a placeholder');
   if (/(.)\1{4,}/.test(line)) w.push('the address has repeated letters');
   if (words.length < 4) w.push('the address is too short: add house number, street and area');
-  else if (!PLACE.test(line)) w.push('no house, flat or building number');
+  else if (!PLACE.test(line) && !/[०-९]|मकान|फ्लैट|प्लॉट|दुकान|कमरा|भवन|निवास/.test(line)) w.push('no house, flat or building number');
   const state = a.state ? SHORT[norm(a.state)] ?? norm(a.state) : '';
   const states = statesForPin(a.pincode);
-  if (state && states && ALL_STATES.has(state) && !states.includes(state)) w.push(`pin code ${a.pincode} is not in ${a.state}`);
+  if (state && states && states.length && ALL_STATES.has(state) && !states.includes(state)) w.push(`pin code ${a.pincode} is not in ${a.state}`);
   if (!states) w.push(`pin code ${a.pincode} does not exist`);
   return { ok: w.length === 0, warnings: w };
 }

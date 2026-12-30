@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Put, Query, Req, UnauthorizedException } from '@nestjs/common';
 import { brandContext } from '../common/brand-context.js';
+import { BrandService } from '../common/brand.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
@@ -23,6 +24,7 @@ export class PaymentsController {
   constructor(
     private readonly payments: PaymentsService,
     private readonly prisma: PrismaService,
+    private readonly brands: BrandService,
   ) {}
 
   /**
@@ -90,13 +92,19 @@ export class PaymentsController {
   @Public()
   @Post('razorpay')
   @HttpCode(200)
-  async razorpay(@Body() body: unknown, @Req() req: Req, @Headers('x-razorpay-signature') sig?: string, @Query('brand') brand?: string) {
-    return this.forBrand<unknown>(brand, 'RAZORPAY_WEBHOOK_SECRET', (secret) => {
+  async razorpay(@Body() body: unknown, @Req() req: Req, @Headers('x-razorpay-signature') sig?: string, @Query('brand') brand?: string, @Headers('x-razorpay-event-id') eventId?: string) {
+    return this.forBrand<unknown>(brand, 'RAZORPAY_WEBHOOK_SECRET', async (secret) => {
       if (!secret || !sig || !req.rawBody) throw new UnauthorizedException();
       const want = createHmac('sha256', secret).update(req.rawBody).digest('hex');
       if (sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) throw new UnauthorizedException();
       const e = this.payments.fromRazorpay(body);
       if (!e) return { ignored: true };
+      // Audit H3: Razorpay can deliver one event more than once; each event id is applied once.
+      if (eventId && /^[\w-]{6,80}$/.test(eventId)) {
+        const brandId = await this.brands.currentBrandId();
+        const fresh = await this.prisma.paymentEventSeen.createMany({ data: [{ id: `razorpay:${eventId}`, brandId }], skipDuplicates: true });
+        if (!fresh.count) return { duplicate: true };
+      }
       return this.payments.event(e);
     });
   }

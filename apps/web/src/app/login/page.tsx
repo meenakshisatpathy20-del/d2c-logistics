@@ -12,6 +12,7 @@ import {
 import { motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useRef, useState } from "react";
+import { DemoLogins } from "@/components/ui/demo-logins";
 import { login, type LoginStep, verifyCode } from "@/lib/api";
 import { ParcelJourney } from "@/components/home/parcel-journey";
 import { Logo } from "@/components/ui/logo";
@@ -201,6 +202,17 @@ function SignIn() {
           <span className="font-semibold">Ordered something?</span> This page is
           for businesses. Track your order in the customer portal →
         </a>
+      ) : null}
+
+      {!step ? (
+        <DemoLogins
+          kind="team"
+          onPick={(e, pw) => {
+            setEmail(e);
+            setPassword(pw);
+            setError(null);
+          }}
+        />
       ) : null}
 
       {step?.demoCode ? (

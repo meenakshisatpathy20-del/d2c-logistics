@@ -8,6 +8,18 @@ import { RateLimiter } from './rate-limit.js';
 import { createSessionToken } from './session.js';
 
 const OTP_MINUTES = 5;
+
+/** The demo team (<role>@d2c.demo): kept for showing the platform, codes always on screen in demo mode. */
+export const isDemoEmail = (email?: string | null) => !!email && email.toLowerCase().endsWith('@d2c.demo');
+
+/**
+ * Audit C1: a code shown on screen makes the password the only lock. In production that is allowed only
+ * for the demo team, demo vendor and courier numbers, or on a site marked as a demo (DEMO_SITE=true).
+ */
+export const screenCodesForEveryone = () => process.env.NODE_ENV !== 'production' || process.env.DEMO_SITE === 'true';
+
+/** True while codes are shown on screen (no SMS yet) and the demo team can sign in. */
+export const demoMode = () => (process.env.OTP_DELIVERY ?? 'demo') === 'demo';
 const OTP_MAX_TRIES = 5;
 const hashCode = (challengeId: string, code: string) => createHash('sha256').update(`${challengeId}:${code}`).digest('hex');
 
@@ -39,6 +51,54 @@ export class AuthService {
   private readonly loginLimit = new RateLimiter(5, 15 * 60_000);
 
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * C1: once real SMS codes are on, the demo team is switched off, unless the site is kept as a demo
+   * on purpose (DEMO_SITE=true). The demo accounts never sit beside real ones by accident.
+   */
+  async onApplicationBootstrap() {
+    if (process.env.OTP_DELIVERY === 'sms' && process.env.DEMO_SITE !== 'true') {
+      const off = await this.prisma.user.updateMany({ where: { email: { endsWith: '@d2c.demo' }, active: true }, data: { active: false } }).catch(() => ({ count: 0 }));
+      if (off.count) this.log.warn(`Real SMS sign-in is on: ${off.count} demo accounts were switched off`);
+    }
+  }
+
+  /**
+   * The demo sign-ins, shown on the sign-in pages while the site runs as a demo (codes on screen).
+   * Nothing is returned once SMS codes are live.
+   */
+  private demoCache: { at: number; value: Awaited<ReturnType<AuthService['loadDemoLogins']>> } | null = null;
+
+  /** Cached for a minute: a public page should not cost a password hash per visit. */
+  async demoLogins() {
+    if (this.demoCache && Date.now() - this.demoCache.at < 60_000) return this.demoCache.value;
+    const value = await this.loadDemoLogins();
+    this.demoCache = { at: Date.now(), value };
+    return value;
+  }
+
+  private async loadDemoLogins() {
+    if (!demoMode()) return { on: false as const };
+    const team = await this.prisma.user.findMany({ where: { email: { endsWith: '@d2c.demo' }, active: true }, select: { name: true, email: true, role: true, passwordHash: true }, orderBy: { createdAt: 'asc' } });
+    if (!team.length) return { on: false as const };
+    const password = process.env.DEMO_PASSWORD ?? 'D2C@demo2026';
+    const same = await verifyPassword(password, team[0].passwordHash);
+    const order = await this.prisma.order.findFirst({
+      where: { customerPhone: { not: '' }, shipments: { some: { isDemo: true, status: { in: ['IN_TRANSIT', 'OUT_FOR_DELIVERY', 'PICKED_UP', 'NDR'] } } } },
+      orderBy: { createdAt: 'desc' },
+      select: { orderNumber: true, customerPhone: true },
+    });
+    const vendor = await this.prisma.user.findFirst({ where: { role: 'VENDOR', active: true, phone: { startsWith: '98000000' } }, select: { phone: true, name: true } });
+    const courier = await this.prisma.courierContact.findFirst({ where: { active: true, phone: { startsWith: '97000' } }, select: { phone: true, name: true, courierCode: true } });
+    return {
+      on: true as const,
+      password: same ? password : null,
+      team: team.map((u) => ({ name: u.name, email: u.email!, role: u.role })),
+      customer: order ? { orderNumber: order.orderNumber, phone: order.customerPhone.replace(/\D/g, '').slice(-10) } : null,
+      vendor: vendor?.phone ? { phone: vendor.phone, name: vendor.name } : null,
+      courier: courier ? { phone: courier.phone, name: courier.name, courier: courier.courierCode } : null,
+    };
+  }
 
   async login(email: string, password: string, ip: string, now = new Date()) {
     const key = `${ip}:${email.toLowerCase()}`;
@@ -74,7 +134,7 @@ export class AuthService {
     if ((process.env.OTP_DELIVERY ?? 'demo') === 'demo' && !isDemoVendorPhone(phone)) {
       throw new HttpException('Vendor sign-in by SMS starts once SMS is connected. Until then, only demo vendor numbers can sign in.', HttpStatus.SERVICE_UNAVAILABLE);
     }
-    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now, phone);
+    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now, phone, demoMode());
   }
 
   /**
@@ -100,10 +160,16 @@ export class AuthService {
     } else if (!user.active) {
       throw new UnauthorizedException('This login is switched off. Ask D2C operations.');
     }
-    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now, phone);
+    return this.challenge(user.id, `+91 ${phone.slice(0, 2)}••••••${phone.slice(-2)}`, now, phone, demoMode());
   }
 
-  private async challenge(userId: string, sentTo: string, now: Date, phone?: string | null) {
+  private async challenge(userId: string, sentTo: string, now: Date, phone?: string | null, demoLogin = false) {
+    if (demoMode() && !demoLogin && !screenCodesForEveryone()) {
+      const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+      if (!isDemoEmail(u?.email)) {
+        throw new HttpException('Sign-in codes go by SMS, which is not connected yet. Until then only the demo accounts can sign in. Ask the admin to connect SMS.', HttpStatus.SERVICE_UNAVAILABLE);
+      }
+    }
     // A real SMS costs money: capped per login and per phone, whatever IP asks.
     if (realSms()) {
       for (const key of [`user:${userId}`, ...(phone ? [`phone:${phone}`] : [])]) {

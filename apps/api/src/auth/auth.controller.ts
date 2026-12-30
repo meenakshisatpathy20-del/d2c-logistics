@@ -32,6 +32,13 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  /** The demo sign-ins for the sign-in pages, only while the site runs as a demo. */
+  @Public()
+  @Get('demo')
+  demo() {
+    return this.auth.demoLogins();
+  }
+
   @Public()
   @Post('login')
   @HttpCode(200)

@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { Camera, CalendarClock, Check, CheckCircle2, FileText, HandHelping, Loader2, LogOut, Printer, Truck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { cacheGet, cacheSet, enqueueHandover, flushHandovers, isNetworkError, LIST_KEY, onQueueChange, type QueuedHandover, queued } from "@/lib/offline";
 import { Logo } from "@/components/ui/logo";
 import { Badge, DemoBadge, type Tone } from "@/components/ui/primitives";
 import {
@@ -54,15 +55,58 @@ function shrink(file: File): Promise<string> {
 export default function VendorHome() {
   const [data, setData] = useState<VendorToday | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Offline: the list saved on this phone, and when it was saved.
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<QueuedHandover[]>([]);
+  const [synced, setSynced] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setData(await getVendorToday());
+      const fresh = await getVendorToday();
+      setData(fresh);
+      cacheSet(LIST_KEY, fresh);
+      setSavedAt(null);
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      const cached = cacheGet<VendorToday>(LIST_KEY);
+      if (cached && isNetworkError(e)) {
+        setData((d) => d ?? cached.data);
+        setSavedAt(cached.savedAt);
+      } else setError((e as Error).message);
     }
   }, []);
+
+  // Handovers saved offline go out, in order, as soon as the phone is online again.
+  const sync = useCallback(async () => {
+    const r = await flushHandovers((h) => handOverPickup(h.pickupId, { count: h.count, name: h.name, ...(h.phone ? { phone: h.phone } : {}), at: h.at }));
+    if (r.sent || r.refused.length) {
+      setSynced(
+        [r.sent ? `${r.sent} handover${r.sent > 1 ? "s" : ""} saved offline sent` : "", ...r.refused.map((x) => `Not sent (${x.item.count} parcels to ${x.item.name}): ${x.reason}`)].filter(Boolean).join(". "),
+      );
+      void load();
+    }
+  }, [load]);
+
+  useEffect(() => {
+    // The page itself opens with no signal too (production only: the dev server rebuilds files).
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) navigator.serviceWorker.register("/v-sw.js", { scope: "/v" }).catch(() => {});
+    const read = () => setWaiting(queued());
+    const first = setTimeout(() => {
+      read();
+      void sync();
+    }, 0);
+    const off = onQueueChange(read);
+    const online = () => {
+      void sync();
+      void load();
+    };
+    window.addEventListener("online", online);
+    return () => {
+      clearTimeout(first);
+      off();
+      window.removeEventListener("online", online);
+    };
+  }, [sync, load]);
 
   useEffect(() => {
     getMe().then(
@@ -110,6 +154,21 @@ export default function VendorHome() {
           </div>
         ) : (
           <>
+            {savedAt ? (
+              <p role="status" className="mb-3 rounded-xl bg-brand-amber-soft px-3 py-2 text-[13px] font-medium text-ink">
+                No signal: showing the list saved at {new Date(savedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}. Handovers are saved on this phone and sent when the signal is back.
+              </p>
+            ) : null}
+            {waiting.length ? (
+              <p role="status" className="mb-3 rounded-xl bg-brand-blue-soft px-3 py-2 text-[13px] font-medium text-ink">
+                {waiting.length} handover{waiting.length > 1 ? "s" : ""} waiting to be sent: {waiting.map((w) => `${w.count} to ${w.name}`).join(", ")}
+              </p>
+            ) : null}
+            {synced ? (
+              <p role="status" className="mb-3 rounded-xl bg-brand-green-soft px-3 py-2 text-[13px] font-medium text-ink">
+                {synced}
+              </p>
+            ) : null}
             <p className="text-[13px] font-semibold uppercase tracking-[0.12em] text-brand-orange">{data.warehouse.name}</p>
             <h1 className="mt-1 font-display text-[26px] font-bold leading-tight text-navy">
               {today.length ? `${today.length} pickup${today.length === 1 ? "" : "s"} today` : "No pickups today"}
@@ -285,12 +344,18 @@ function HandOver({ p, onChanged }: { p: UpcomingPickup; onChanged: () => void }
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [queuedNote, setQueuedNote] = useState(false);
   const n = Number(count);
   const valid = Number.isInteger(n) && n >= 1 && n <= waiting && name.trim().length >= 2 && (!phone || /^[6-9]\d{9}$/.test(phone));
 
   if (!openForm)
     return (
       <div className="border-t border-line px-4 pt-4">
+        {queuedNote ? (
+          <p role="status" className="mb-2 rounded-xl bg-brand-blue-soft px-3 py-2 text-[13px] text-ink">
+            Saved on this phone with the time. It is sent by itself when the signal is back.
+          </p>
+        ) : null}
         <button
           onClick={() => setOpenForm(true)}
           className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-brand-blue text-[14px] font-semibold text-brand-blue"
@@ -306,11 +371,18 @@ function HandOver({ p, onChanged }: { p: UpcomingPickup; onChanged: () => void }
         e.preventDefault();
         setBusy(true);
         setError(null);
+        const h = { pickupId: p.id, count: n, name: name.trim(), ...(phone ? { phone } : {}) };
         try {
-          await handOverPickup(p.id, { count: n, name: name.trim(), ...(phone ? { phone } : {}) });
+          if (typeof navigator !== "undefined" && navigator.onLine === false) throw new TypeError("offline");
+          await handOverPickup(p.id, { count: h.count, name: h.name, ...(h.phone ? { phone: h.phone } : {}) });
           onChanged();
         } catch (err) {
-          setError((err as Error).message);
+          // No signal: kept on the phone with this time, sent by itself when the phone is back online.
+          if (isNetworkError(err)) {
+            enqueueHandover(h);
+            setQueuedNote(true);
+            setOpenForm(false);
+          } else setError((err as Error).message);
         } finally {
           setBusy(false);
         }
@@ -407,7 +479,7 @@ function ParcelRow({ x, editable, onChanged }: { x: UpcomingPickup["parcels"][nu
             {x.city || x.pincode} {x.pincode} · {x.weightKg} kg ·{" "}
             <span className={cod ? "font-semibold text-brand-orange-dark" : ""}>{cod ? `COD ${formatINR(Number(x.payment.slice(4)))}` : "Prepaid"}</span>
           </p>
-          <p className="mt-0.5 font-mono text-[11.5px] text-faint">AWB {x.awb}</p>
+          <p className="mt-0.5 font-mono text-[11.5px] text-muted">AWB {x.awb}</p>
           {x.scanned ? (
             reported ? (
               <p className="mt-1.5 text-[12.5px] font-medium text-[#0e6e05]">Reported. D2C operations will make the courier collect it.</p>

@@ -37,12 +37,23 @@ export const TOOLS: Record<string, Tool> = {
   cancel_order: { label: 'Cancel an order', mode: 'PERSON', undo: 'Book the order again' },
 };
 
-export const BREAKER = { days: 14, minDecisions: 10, maxReversedShare: 0.1 };
+/**
+ * Evidence audit: these limits are starting values, not proven ones. Each can be set per deployment
+ * (env), and the oversight report (/api/evidence) shows what is really happening against each, so they
+ * can be tuned from our own numbers.
+ */
+const num = (name: string, fallback: number) => {
+  const v = Number(process.env[name]);
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+};
+export const BREAKER = { days: num('BREAKER_DAYS', 14), minDecisions: num('BREAKER_MIN_DECISIONS', 10), maxReversedShare: num('BREAKER_MAX_REVERSED', 0.1) };
 export const NEW_TOOL_DAYS = 14;
-export const APPROVALS_PER_PERSON_HOUR = 15;
-export const SAMPLE_SHARE = 0.05;
+export const APPROVALS_PER_PERSON_HOUR = num('APPROVALS_PER_PERSON_HOUR', 15);
+export const SAMPLE_SHARE = num('SAMPLE_SHARE', 0.05);
 export const SAMPLE_WEEK_MIN = 20;
-export const GROUP_MESSAGES_PER_HOUR = 20;
+export const GROUP_MESSAGES_PER_HOUR = num('GROUP_MESSAGES_PER_HOUR', 20);
+/** Audit H6: every agent message to one group in an hour, replies included. Above this, a person approves each one. */
+export const GROUP_ALL_PER_HOUR = num('GROUP_ALL_PER_HOUR', 40);
 
 const RANK: Record<Confidence, number> = { NOT_SURE: 0, LOW: 1, MEDIUM: 2, HIGH: 3 };
 export const sureEnough = (c: Confidence | null | undefined, min?: Confidence) => !min || RANK[c ?? 'NOT_SURE'] >= RANK[min];

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { BrandService } from '../common/brand.service.js';
 import { closedReason, istDateKey, istHour, slotLabel } from '../common/ist.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { groupOf, PARTY_LABEL, type Party } from '../issues/issue-rules.js';
 import { IssuesService } from '../issues/issues.service.js';
 import { PickupsService } from '../pickups/pickups.service.js';
@@ -190,9 +190,16 @@ export class AgentService {
   }
 
   private async say(brandId: string, r: Reply, now: Date, extra: Record<string, unknown> = {}) {
-    const m = await this.prisma.agentMessage.create({
-      data: { brandId, role: 'AGENT', body: r.body, data: { ...extra, items: r.items, groups: r.groups, actions: r.actions ?? 0, approvalId: r.approvalId, tips: r.tips } as Prisma.InputJsonValue, createdAt: new Date(now.getTime() + 1) },
-    });
+    // Audit M2: a routine (lists, summary) is unique per brand and key, so overlapping job runs post it once.
+    const routineKey = typeof extra.routine === 'string' ? extra.routine : null;
+    const m = await this.prisma.agentMessage
+      .create({
+        data: { brandId, role: 'AGENT', body: r.body, routineKey, data: { ...extra, items: r.items, groups: r.groups, actions: r.actions ?? 0, approvalId: r.approvalId, tips: r.tips } as Prisma.InputJsonValue, createdAt: new Date(now.getTime() + 1) },
+      })
+      .catch(async (e) => {
+        if (routineKey && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return this.prisma.agentMessage.findFirstOrThrow({ where: { brandId, routineKey } });
+        throw e;
+      });
     return { id: m.id, role: 'AGENT', by: AGENT_NAME, body: m.body, data: m.data, at: m.createdAt };
   }
 

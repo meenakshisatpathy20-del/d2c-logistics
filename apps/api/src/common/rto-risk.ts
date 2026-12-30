@@ -87,3 +87,30 @@ export function rtoRisk(o: RtoRiskInput): { score: number; reasons: string[] } {
 
 export const riskLevel = (score: number | null | undefined) =>
   score == null ? null : score >= 60 ? 'HIGH' : score >= 35 ? 'MEDIUM' : 'LOW';
+
+/**
+ * Evidence audit: a stable code for each rule, saved on the order, so the calibration report can compare
+ * the return rate of orders where a rule fired with orders where it did not.
+ */
+export const RULE_CODES: Array<[RegExp, string, string]> = [
+  [/^COD with no advance/, 'COD_NO_ADVANCE', 'COD with no advance'],
+  [/^High-value COD/, 'COD_HIGH_VALUE', 'COD of ₹2,000 or more'],
+  [/^COD of ₹1,000/, 'COD_MID_VALUE', 'COD of ₹1,000–2,000'],
+  [/^Far-off pin code/, 'FAR_PIN', 'Far-off pin code'],
+  [/^Weak address/, 'ADDRESS_WEAK', 'Address score under 60'],
+  [/^Address could be clearer/, 'ADDRESS_OK', 'Address score 60–79'],
+  [/^Short address/, 'ADDRESS_SHORT', 'Short address or no house number'],
+  [/product's parcels came back/, 'PRODUCT_RETURNS', "Product's parcels often come back"],
+  [/^Refused/, 'REFUSED_BEFORE', 'Customer refused before'],
+  [/parcels to this area came back/, 'AREA_RETURNS', 'Area with many returns'],
+  [/^First order/, 'NEW_CUSTOMER_COD', 'First order, COD'],
+];
+export const ruleCodes = (reasons: string[]) => [...new Set(reasons.flatMap((r) => RULE_CODES.filter(([re]) => re.test(r)).map(([, c]) => c)))];
+
+/** Stable 0-1 bucket for an id (the same order always lands in the same group). */
+export function bucket(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return (h >>> 0) / 4294967296;
+}
+export const inHoldout = (id: string, share: number) => share > 0 && bucket(`holdout:${id}`) < Math.min(0.5, share);

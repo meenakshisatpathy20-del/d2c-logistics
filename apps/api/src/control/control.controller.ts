@@ -4,6 +4,7 @@ import type { SessionUser } from '../auth/auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
 import { ControlService } from './control.service.js';
 import { KpiService } from './kpi.service.js';
+import { EvidenceService } from './evidence.service.js';
 import { GoalsService } from './goals.service.js';
 import { ProofService } from './proof.service.js';
 
@@ -24,6 +25,7 @@ export class ControlController {
     private readonly proof: ProofService,
     private readonly kpi: KpiService,
     private readonly goalsSvc: GoalsService,
+    private readonly evidence: EvidenceService,
   ) {}
 
   /** K9: does this parcel's scan history still match its hashes? */
@@ -87,6 +89,14 @@ export class ControlController {
     const b = z.object({ score: z.number().int().min(0).max(10), note: z.string().trim().max(500).optional() }).safeParse(body);
     if (!b.success) throw new BadRequestException(b.error.issues[0]?.message ?? 'Check the values');
     return this.goalsSvc.answerSurvey(req.user.id, b.data.score, b.data.note);
+  }
+
+  /** Evidence audit: each RTO rule, the address bands, the prepaid discount and the oversight limits against real outcomes. */
+  @Roles('ADMIN', 'OPS', 'FINANCE')
+  @Get('evidence')
+  evidenceReport(@Query('days') days?: string) {
+    const d = Number(days ?? 180);
+    return this.evidence.report(Number.isFinite(d) ? Math.min(365, Math.max(14, d)) : 180);
   }
 
   @Get('kpis')

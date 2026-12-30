@@ -35,6 +35,7 @@ import { JobsService } from './jobs.service.js';
 import { ControlController } from '../control/control.controller.js';
 import { ControlService } from '../control/control.service.js';
 import { KpiService } from '../control/kpi.service.js';
+import { EvidenceService } from '../control/evidence.service.js';
 import { ProofService } from '../control/proof.service.js';
 import { GuardService } from '../agent/guard.service.js';
 import { ReturnsModule } from '../returns/returns.module.js';
@@ -46,7 +47,7 @@ import { ReachController, ReachService } from './reach.service.js';
 @Module({
   imports: [CouriersModule, ShipmentsModule, AlertsModule, CodModule, PaymentsModule, ReturnsModule],
   controllers: [ControlController, ReachController, CallsController, InvoicesController, PickupsController, InboundController, JarvisController, TodayController, VendorController, IssuesController, PartnerController, ScorecardsController, AgentController, RoomController, IncidentsController],
-  providers: [DeliveryDayService, GuardService, ControlService, ProofService, KpiService, GoalsService, ReachService, InvoicesService, InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
+  providers: [DeliveryDayService, GuardService, ControlService, ProofService, KpiService, EvidenceService, GoalsService, ReachService, InvoicesService, InboundService, JarvisService, SavingsService, PickupsService, TrackingService, JobsService, WatchdogService, TodayService, VendorService, IssuesService, PartnerService, ScorecardsService, AgentService, TriageService, RoomService, IncidentsService],
   exports: [JobsService, ReachService],
 })
 export class JobsModule {}

@@ -6,7 +6,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import { useLive } from "@/lib/use-live";
-import { whiteContrast } from "@/lib/contrast";
+import { readableBrand, whiteContrast } from "@/lib/contrast";
 import {
   checkConnections,
   getConnections,
@@ -158,7 +158,7 @@ function BrandLookCard() {
             <input className={inputClass} value={color} onChange={(e) => setColor(e.target.value)} maxLength={7} aria-label="Colour code" />
           </span>
         </Field>
-        <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-white" style={{ backgroundColor: color }} aria-label="Preview">
+        <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-white" style={{ backgroundColor: readableBrand(color) ?? color }} aria-label="Preview">
           {logo ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={logo} alt="" className="h-7 max-w-[120px] rounded bg-white object-contain p-0.5" />
@@ -166,7 +166,7 @@ function BrandLookCard() {
           <span className="text-[14px] font-bold">{b?.name ?? "Your shop"} · Your order is on the way</span>
         </div>
         {/^#[0-9a-fA-F]{6}$/.test(color) && whiteContrast(color) < 4.5 ? (
-          <p className="text-[12.5px] font-medium text-[#b54708]">This colour is too light for white text, so customers will see our colour instead. Pick a darker shade.</p>
+          <p className="text-[12.5px] font-medium text-[#b54708]">This colour is too light for white text, so customers see a darker shade of it ({readableBrand(color)}), as in the preview. Light colours keep their shade on buttons, with dark text.</p>
         ) : null}
         {msg ? <p className={clsx("text-[13px] font-medium", msg.ok ? "text-brand-green" : "text-flag-red")}>{msg.text}</p> : null}
         <Button onClick={save} disabled={busy}>

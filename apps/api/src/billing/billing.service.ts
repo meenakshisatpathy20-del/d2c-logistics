@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { BrandService } from '../common/brand.service.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 type Tx = Prisma.TransactionClient;
@@ -85,11 +85,18 @@ export class BillingService {
     }
   }
 
-  private async entry(tx: Tx, brandId: string, kind: string, amount: number, data: { shipmentId?: string; reference?: string; note?: string; createdBy?: string; now?: Date }) {
-    const b = await tx.brand.update({ where: { id: brandId }, data: { walletBalance: { increment: amount } }, select: { walletBalance: true } });
-    return tx.walletEntry.create({
-      data: { brandId, kind, amount, balanceAfter: b.walletBalance, shipmentId: data.shipmentId, reference: data.reference, note: data.note, createdBy: data.createdBy, createdAt: data.now },
+  private async entry(tx: Tx, brandId: string, kind: string, amount: number, data: { shipmentId?: string; reference?: string; note?: string; createdBy?: string; now?: Date; onceKey?: string }) {
+    // The entry first: a once-only entry that already exists stops here, before the balance moves.
+    const e = await tx.walletEntry.create({
+      data: { brandId, kind, amount, balanceAfter: 0, shipmentId: data.shipmentId, reference: data.reference, note: data.note, createdBy: data.createdBy, onceKey: data.onceKey, createdAt: data.now },
     });
+    const b = await tx.brand.update({ where: { id: brandId }, data: { walletBalance: { increment: amount } }, select: { walletBalance: true } });
+    return tx.walletEntry.update({ where: { id: e.id }, data: { balanceAfter: b.walletBalance } });
+  }
+
+  /** A once-only entry that is already there (P2002 on onceKey): the money moved before, so nothing moves now. */
+  private static already(e: unknown) {
+    return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
   }
 
   /** In the booking's own transaction: the parcel's freight and our fee. */
@@ -97,7 +104,11 @@ export class BillingService {
     const b = await this.brand(brandId, tx);
     if (!b.billing) return;
     const total = money(shipment.chargedAmount + Number(b.platformFee));
-    await this.entry(tx, brandId, 'SHIPMENT', -total, { shipmentId: shipment.id, note: `${courierName} ${shipment.awb}: freight ${rupees(shipment.chargedAmount)} + fee ${rupees(Number(b.platformFee))}`, now });
+    const e = await this.entry(tx, brandId, 'SHIPMENT', -total, { shipmentId: shipment.id, note: `${courierName} ${shipment.awb}: freight ${rupees(shipment.chargedAmount)} + fee ${rupees(Number(b.platformFee))}`, now });
+    // Audit L3: checked again inside the booking's transaction, so parallel bookings never pass the grace credit together.
+    if (Number(e.balanceAfter) < -Number(b.graceCredit)) {
+      throw new BadRequestException(`Wallet balance and the ${rupees(Number(b.graceCredit))} grace credit are used up by bookings made at the same time. Add money to book this parcel.`);
+    }
     await this.lowBalance(tx, brandId, now);
   }
 
@@ -113,9 +124,11 @@ export class BillingService {
   async refundShipment(tx: Tx, brandId: string, shipment: { id: string; awb: string }, now: Date) {
     const b = await this.brand(brandId, tx);
     if (!b.billing) return;
+    // Audit H1: the brand's row is locked, so two refunds for one parcel cannot both read the same charges.
+    await tx.$queryRaw`SELECT 1 FROM "Brand" WHERE id = ${brandId} FOR UPDATE`;
     const charged = await tx.walletEntry.aggregate({ where: { shipmentId: shipment.id }, _sum: { amount: true } });
     const back = -Number(charged._sum.amount ?? 0);
-    if (back > 0) await this.entry(tx, brandId, 'CANCEL_REFUND', back, { shipmentId: shipment.id, note: `Cancelled before pickup: ${shipment.awb}`, now });
+    if (back > 0) await this.entry(tx, brandId, 'CANCEL_REFUND', back, { shipmentId: shipment.id, note: `Cancelled before pickup: ${shipment.awb}`, now, onceKey: `CANCEL_REFUND:${shipment.id}` });
   }
 
   /** Extra freight the courier billed for a higher weight, passed on once (the dispute stays open for a credit). */
@@ -123,14 +136,18 @@ export class BillingService {
     const b = await this.brand(brandId);
     if (!b.billing || extra <= 0) return;
     if (await this.prisma.walletEntry.findFirst({ where: { shipmentId: shipment.id, kind: 'WEIGHT_EXTRA' } })) return;
-    await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'WEIGHT_EXTRA', -money(extra), { shipmentId: shipment.id, note: `Courier weight charge on ${shipment.awb}, after the dispute was decided`, now }));
+    await this.prisma
+      .$transaction((tx) => this.entry(tx, brandId, 'WEIGHT_EXTRA', -money(extra), { shipmentId: shipment.id, note: `Courier weight charge on ${shipment.awb}, after the dispute was decided`, now, onceKey: `WEIGHT_EXTRA:${shipment.id}` }))
+      .catch((e) => { if (!BillingService.already(e)) throw e; });
   }
 
   /** A weight dispute won (or the charge reversed): the brand gets the weight charge back, once. */
   async creditWeight(shipmentId: string, now: Date) {
     const charged = await this.prisma.walletEntry.findFirst({ where: { shipmentId, kind: 'WEIGHT_EXTRA' } });
     if (!charged || (await this.prisma.walletEntry.findFirst({ where: { shipmentId, kind: 'WEIGHT_CREDIT' } }))) return;
-    await this.prisma.$transaction((tx) => this.entry(tx, charged.brandId, 'WEIGHT_CREDIT', -Number(charged.amount), { shipmentId, note: 'Weight dispute won: charge given back', now }));
+    await this.prisma
+      .$transaction((tx) => this.entry(tx, charged.brandId, 'WEIGHT_CREDIT', -Number(charged.amount), { shipmentId, note: 'Weight dispute won: charge given back', now, onceKey: `WEIGHT_CREDIT:${shipmentId}` }))
+      .catch((e) => { if (!BillingService.already(e)) throw e; });
   }
 
   /** Only our own team runs the platform's money. */
@@ -144,7 +161,13 @@ export class BillingService {
     const b = await this.prisma.brand.findUnique({ where: { id: brandId } });
     if (!b) throw new NotFoundException('Brand not found');
     if (await this.prisma.walletEntry.findFirst({ where: { brandId, kind: 'RECHARGE', reference: input.reference } })) throw new BadRequestException('This reference is already added');
-    const e = await this.prisma.$transaction((tx) => this.entry(tx, brandId, 'RECHARGE', money(input.amount), { reference: input.reference, note: input.note, createdBy: actor.id, now }));
+    // Audit H2: one recharge per UTR, enforced by the database, so a double submit cannot credit twice.
+    const e = await this.prisma
+      .$transaction((tx) => this.entry(tx, brandId, 'RECHARGE', money(input.amount), { reference: input.reference, note: input.note, createdBy: actor.id, now, onceKey: `RECHARGE:${brandId}:${input.reference.trim().toUpperCase()}` }))
+      .catch((err) => {
+        if (BillingService.already(err)) throw new BadRequestException('This reference is already added');
+        throw err;
+      });
     // Back in credit: the low-balance case closes with the transfer as its outcome.
     if (Number(e.balanceAfter) > 0) {
       await this.prisma.redFlag.updateMany({ where: { brandId, type: 'WALLET_LOW', resolvedAt: null }, data: { resolvedAt: now, outcome: `Recharged ${rupees(money(input.amount))} (UTR ${input.reference})`, waitingOn: null } });
