@@ -359,12 +359,12 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M3 | Store connections | Shopify, WooCommerce, order API, CSV upload | 🔶 Amazon, Flipkart and Magento not connected | CSV covers them now; direct connectors after 29 Dec |
 | M4 | Bulk order upload (CSV) | Orders → upload | ✅ | Done |
 | M5 | Bulk booking | Select orders → Book | ✅ | Done |
-| M6 | Bulk cancel and bulk NDR actions (reattempt, new address, return) | One at a time | ⬜ | 27 Dec (B2) |
+| M6 | Bulk cancel and bulk NDR actions (reattempt, new address, return) | One at a time | ✅ bulk deliver again, return and cancel, each with a reason | Done 27 Dec |
 | M7 | Shipping labels, 4×6 thermal | Printed from the order | ✅ | Done |
-| M8 | A4 sheet, 4 labels a page | — | ⬜ | 27 Dec (B3) |
+| M8 | A4 sheet, 4 labels a page | — | ✅ A4 sheet, 4 labels a page | Done 27 Dec |
 | M9 | Pickup manifest | Per pickup, PDF | ✅ | Done |
-| M10 | GST tax invoice with the label | — | ⬜ | 27 Dec (B1) |
-| M11 | Multi-box shipments (one order, several boxes) | — | ⬜ | 27 Dec (B4) |
+| M10 | GST tax invoice with the label | — | ✅ GST invoice printed with the labels, one number per order | Done 27 Dec |
+| M11 | Multi-box shipments (one order, several boxes) | — | ✅ up to 10 boxes per order | Done 27 Dec |
 | M12 | Several pickup addresses and warehouses | Settings → warehouses | ✅ | Done |
 | M13 | Pickup scheduling | Pickups, with the courier asked automatically | ✅ | Done |
 | M14 | Branded tracking page | Customer portal per brand | ✅ the brand's logo and colour on its customers' order page (Settings); a colour too light for white text falls back to ours | 28 Dec (L15) |
@@ -379,8 +379,8 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M23 | Wallet, recharge and billing | Shipping wallet with grace credit | ✅ | Done |
 | M24 | Weight discrepancy disputes with photos | Packing photo and size kept as proof | ✅ | Done |
 | M25 | Customer returns (reverse pickup) with check | Returns with weight check | ✅ | Done |
-| M26 | Exchange (another size) | — | ⬜ | 27 Dec (C1) |
-| M27 | Delivery code (OTP) for high-value parcels | — | ⬜ | 27 Dec (C5) |
+| M26 | Exchange (another size) | — | ✅ exchange for another size or colour, approved by a person | Done 27 Dec |
+| M27 | Delivery code (OTP) for high-value parcels | — | ✅ delivery code for high-value prepaid parcels | Done 27 Dec |
 | M28 | Shipment insurance | Warning when the value is above the courier's claim limit | ✅ an "insure" tick at booking above the claim limit, fee 1% (at least ₹20) shown first; value and fee kept for the claim | 28 Dec: "insure" tick with the cost shown, value kept for the claim |
 | M29 | Developer API with keys, and webhooks | Order and courier webhooks with per-brand secrets | ✅ API key per brand in Settings (shown once, stored as a hash), order intake and order status with the key, docs page /developers | 28 Dec: API key per brand in Settings, docs page |
 | M30 | Team members with roles | Founder, ops, finance, support, vendor, courier partner | ✅ | Done |
