@@ -60,8 +60,8 @@ export class PaymentLedgerService {
       : extra.stop
         ? 'Cancel the booking on the order before the courier picks it up, or mark the money as received'
       : type === 'PAYMENT_WRONG_ACCOUNT'
-        ? 'Customer must pay into our account; the wrong-QR payment is not ours to keep'
-        : 'Ships by itself once the money is in our account';
+        ? 'Ask the customer to pay into our account (the wrong-QR payment is not ours)'
+        : 'Ask the customer to pay again: it ships by itself once paid';
     const message = `${r.reason}${extra.stop ? ' The parcel is booked but not picked up yet: a person decides whether to cancel it.' : ''}${extra.shipped ? ' The courier already has the parcel.' : ''}`;
     const owner = await this.brands.ownerFor('FINANCE');
     const open = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: PAYMENT_TYPES }, resolvedAt: null } });

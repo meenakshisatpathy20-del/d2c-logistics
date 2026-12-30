@@ -232,6 +232,7 @@ export class ShipmentsService {
             idempotencyKey: input.idempotencyKey,
             consignee: { name: input.customerName, phone: input.customerPhone, address: input.addressLine, city: input.city ?? '', state: input.state ?? '', pincode: input.pincode },
             pickupLocation: warehouse.name,
+            pickup: { name: warehouse.contactName || warehouse.name, phone: warehouse.contactPhone, address: warehouse.address, city: warehouse.city, state: warehouse.state, pincode: warehouse.pincode },
             ewayBill: ewayBill ?? undefined,
             boxes: input.boxes ?? 1,
             orderValue: input.orderValue,
@@ -297,6 +298,7 @@ export class ShipmentsService {
           orderId: order.id,
           courierCode: picked.courierCode,
           awb: booked.awb,
+          courierRef: booked.courierRef ?? null,
           // Audit #16: what the courier was told to collect, kept even if the order changes later.
           codDue: order.paymentMode === 'COD' ? order.codAmount : 0,
           isDemo: adapter.mode === 'DEMO',
@@ -339,7 +341,7 @@ export class ShipmentsService {
     } catch (e) {
       // The courier booked it but we could not save it: cancel the AWB at the courier, so no parcel
       // is manifested that we do not know about. If the cancel fails too, a person is told.
-      const cancelled = await adapter.cancel(booked.awb).then((r) => r.cancelled).catch(() => false);
+      const cancelled = await adapter.cancel(booked.awb, booked.courierRef).then((r) => r.cancelled).catch(() => false);
       await this.orphanAwb(brandId, picked.courierName, picked.courierCode, booked.awb, input.orderNumber, cancelled, (e as Error).message, now);
       throw e;
     }

@@ -181,12 +181,8 @@ function SignIn() {
       <div className="mb-10 lg:hidden">
         <Logo />
       </div>
-      {!step ? (
-        <span className="inline-block rounded-full bg-navy px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-white">
-          Business portal
-        </span>
-      ) : null}
-      <h2 className="mt-2 font-display text-2xl font-bold text-navy">
+      {/* The portal bar above already says "Business portal": no second label here. */}
+      <h2 className="font-display text-2xl font-bold text-navy">
         {step ? "Enter the code" : "Business sign in"}
       </h2>
       <p className="mt-1.5 text-sm text-muted">

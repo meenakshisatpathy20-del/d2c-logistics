@@ -51,7 +51,7 @@ export function SetupWizard() {
           {step.key === "BRAND" ? <BrandStep onDone={refresh} /> : null}
           {step.key === "WAREHOUSE" ? <WarehouseStep onDone={refresh} /> : null}
           {step.key === "STORE" ? <StoreStep slug={data.slug} /> : null}
-          {step.key === "COURIERS" ? <p className="text-[14px] text-ink-2">Delhivery books live once its API key is added on the server; Blue Dart, Ekart, Xpressbees, Shadowfax, DTDC, Ecom Express and Amazon Shipping run in demo until their contracts and keys arrive. Booking always recommends the best one for each pincode.</p> : null}
+          {step.key === "COURIERS" ? <p className="text-[14px] text-ink-2">Delhivery, Xpressbees, Shadowfax, Ekart, Blue Dart and Amazon Shipping each book live as soon as their API keys are added on the server; until then they run in demo. Booking always recommends the best one for each pincode.</p> : null}
           {step.key === "TEST_PARCEL" ? <TestParcelStep /> : null}
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-line pt-4">

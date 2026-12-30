@@ -3,7 +3,7 @@ import { Injectable, NotFoundException, type OnModuleInit, Optional } from '@nes
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BookingRequest, BookingResult, CourierAdapter, LaneBlocks, RateQuote, RateRequest } from './courier.types.js';
 import { DemoCourierAdapter } from './demo/demo-courier.adapter.js';
-import { DelhiveryAdapter } from './live/delhivery.adapter.js';
+import { liveAdapter } from './live/registry.js';
 import { DEMO_COURIERS } from './demo/profiles.js';
 import { goLive } from '../common/go-live.js';
 
@@ -48,10 +48,8 @@ export const noAnswer = (e: unknown) => {
 
 @Injectable()
 export class CouriersService implements OnModuleInit {
-  // A courier with its API token set books live; every other courier stays in demo.
-  private readonly adapters = new Map<string, CourierAdapter>(
-    DEMO_COURIERS.map((p) => [p.code, p.code === 'DELHIVERY' && process.env.DELHIVERY_API_TOKEN ? new DelhiveryAdapter(p, process.env.DELHIVERY_API_TOKEN) : new DemoCourierAdapter(p)]),
-  );
+  // A courier with all its API keys set books live (live/registry.ts); every other courier stays in demo.
+  private readonly adapters = new Map<string, CourierAdapter>(DEMO_COURIERS.map((p) => [p.code, liveAdapter(p) ?? new DemoCourierAdapter(p)]));
   /** Couriers switched off by our team (account on hold, too many misses): never offered or used. */
   private readonly off = new Set<string>();
   /** Demo only: couriers set to fail every booking, to show failover and connection health. */

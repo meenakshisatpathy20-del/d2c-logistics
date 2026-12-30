@@ -374,7 +374,7 @@ export class TrackService {
         : await this.prisma.redFlag.create({
             data: {
               brandId: o.brandId, orderId: o.id, shipmentId: s.id, courierCode: s.courierCode, type: 'DELIVERY_PREFERENCE', severity: 'WARNING',
-              title: `${s.awb}: customer's delivery time`, message: msg, action: 'Courier confirms the delivery time is noted',
+              title: `${s.awb}: customer's delivery time`, message: msg, action: 'Tell the courier the delivery time',
               ownerId: (await this.brands.ownerFor('SUPPORT', o.brandId))?.id, waitingOn: 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 12 * HOUR), createdAt: now,
             },
           });

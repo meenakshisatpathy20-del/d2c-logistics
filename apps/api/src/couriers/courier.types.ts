@@ -88,6 +88,8 @@ export interface BookingRequest extends RateRequest {
   consignee?: Consignee;
   /** The pickup address as registered with the courier (our warehouse name). */
   pickupLocation?: string;
+  /** The warehouse's full address and contact: couriers other than Delhivery need it on every booking. */
+  pickup?: Consignee;
   orderValue?: number;
   productName?: string;
   /** GST e-way bill for parcels worth ₹50,000 or more. */
@@ -110,6 +112,8 @@ export interface BookingResult {
   labelUrl: string | null;
   /** Multi-box: an AWB for each box after the first (the first box carries the main AWB). */
   childAwbs?: string[];
+  /** The courier's own id for the booking when it is not the AWB (Amazon's shipmentId): needed to cancel. */
+  courierRef?: string;
 }
 
 export type ScanStatus =
@@ -147,7 +151,7 @@ export interface CourierAdapter {
   trackMany?(awbs: string[]): Promise<Map<string, TrackingScan[]>>;
   track(awb: string, bookedAt: Date, etaDays?: number, now?: Date): Promise<TrackingScan[]>;
   /** Cancels a booking before pickup, so the courier never sends an executive or bills it. */
-  cancel(awb: string): Promise<{ cancelled: boolean }>;
+  cancel(awb: string, courierRef?: string | null): Promise<{ cancelled: boolean }>;
   /** Tests the courier's login with a harmless call (the morning connection check). */
   ping?(): Promise<{ ok: boolean; note: string }>;
   /** The customer changed the phone or address after booking: change it on the courier's booking. */
