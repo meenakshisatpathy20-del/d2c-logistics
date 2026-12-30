@@ -294,9 +294,11 @@ export function OrdersView({
                   </button>
                 ) : null}
               </form>
-              <Select label="Brand" value={brand} onChange={(v) => setParams({ brand: v })} options={(filters?.brands ?? []).map((b) => [b, b])} />
-              <Select label="Courier" value={courier} onChange={(v) => setParams({ courier: v })} options={(filters?.couriers ?? []).map((c) => [c.code, c.name])} />
-              <Select label="Payment" value={payment} onChange={(v) => setParams({ payment: v })} options={[["COD", "COD"], ["PREPAID", "Prepaid"]]} />
+              <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto">
+                <Select label="Brand" value={brand} onChange={(v) => setParams({ brand: v })} options={(filters?.brands ?? []).map((b) => [b, b])} />
+                <Select label="Courier" value={courier} onChange={(v) => setParams({ courier: v })} options={(filters?.couriers ?? []).map((c) => [c.code, c.name])} />
+                <Select label="Payment" value={payment} onChange={(v) => setParams({ payment: v })} options={[["COD", "COD"], ["PREPAID", "Prepaid"]]} />
+              </div>
               <span className="flex-1" />
               {visibleSelected.length ? (
                 <span className="text-[13px] font-medium text-ink-2">{visibleSelected.length} selected</span>
@@ -523,7 +525,55 @@ function OrdersTable({
   const [mode] = useViewMode();
   const simple = mode === "simple";
   return (
-    <div className="overflow-x-auto">
+    <>
+    {/* Phones: one card per order, nothing to scroll sideways. */}
+    <ul className="divide-y divide-line/70 md:hidden" aria-label="Orders">
+      {rows.map((r) => {
+        const st = STATUS[r.status] ?? { label: r.status, tone: "grey" as const };
+        const problem = !!r.flag || r.status === "NDR";
+        return (
+          <li key={r.id} className={clsx("flex gap-3 px-4 py-3.5", problem && "bg-flag-red-soft/40")}>
+            <input type="checkbox" aria-label={`Select order ${r.orderNumber}`} checked={selected.has(r.id)} onChange={() => onToggle(r.id)} className="mt-1 size-5 shrink-0 accent-brand-orange" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <Link href={`/orders/${r.id}`} className="text-[15px] font-semibold text-ink">
+                  #{r.orderNumber}
+                </Link>
+                <span className="shrink-0 text-[13px] font-medium text-ink">
+                  {r.payment} {formatINR(r.amount)}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[13px] text-muted">
+                {r.customer} · {r.city || "—"} {r.pincode}
+              </p>
+              <p className="truncate text-[12.5px] text-muted">
+                {r.brand} · {r.product}
+                {r.courier ? ` · ${r.courier}` : ""}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {problem ? (
+                  <Badge tone="red" className="max-w-full">
+                    <Flag size={11} className="shrink-0" /> <span className="truncate">{(r.flag?.title ?? st.label).replace(/^#\S+:\s*/, "")}</span>
+                  </Badge>
+                ) : (
+                  <Badge tone={st.tone} dot>
+                    {st.label}
+                  </Badge>
+                )}
+                {r.rtoRisk && r.rtoRisk !== "LOW" && ["UNBOOKED", "BOOKED", "PICKUP_SCHEDULED"].includes(r.status) ? <Badge tone={RISK_TONE[r.rtoRisk]}>RTO risk {r.rtoRisk.toLowerCase()}</Badge> : null}
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3">
+                {r.status !== "DELIVERED" && r.status !== "CANCELLED" ? <p className="min-w-0 text-[12.5px] font-medium leading-snug text-ink-2">→ {nextStep(r.status, r.flag?.action)}</p> : <span />}
+                <div className="shrink-0">
+                  <RowAction row={r} onOpen={() => router.push(`/orders/${r.id}`)} />
+                </div>
+              </div>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+    <div className="hidden overflow-x-auto md:block">
       <table className={clsx("w-full text-left text-[13px]", simple ? "min-w-[820px]" : "min-w-[1040px]")}>
         <thead className="border-y border-line bg-page/60 text-[11.5px] font-semibold uppercase tracking-wide text-muted">
           <tr>
@@ -600,7 +650,7 @@ function OrdersTable({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {problem ? (
                       <Badge tone="red" className="max-w-[240px]">
-                        <Flag size={11} className="shrink-0" /> <span className="truncate" title={r.flag?.title ?? st.label}>{r.flag?.title ?? st.label}</span>
+                        <Flag size={11} className="shrink-0" /> <span className="truncate" title={r.flag?.title ?? st.label}>{(r.flag?.title ?? st.label).replace(/^#\S+:\s*/, "")}</span>
                       </Badge>
                     ) : (
                       <Badge tone={st.tone} dot>
@@ -613,7 +663,7 @@ function OrdersTable({
                   </div>
                   {!simple && r.note && r.note !== r.flag?.title ? <div className="mt-1 max-w-[220px] truncate text-xs text-muted">{r.note}</div> : null}
                   {r.status !== "DELIVERED" && r.status !== "CANCELLED" ? (
-                    <div className="mt-1 max-w-[240px] truncate text-xs font-medium text-ink-2" title="What to do next">
+                    <div className="mt-1 line-clamp-2 max-w-[260px] text-xs font-medium leading-snug text-ink-2" title="What to do next">
                       → {nextStep(r.status, r.flag?.action)}
                     </div>
                   ) : null}
@@ -636,6 +686,7 @@ function OrdersTable({
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -645,11 +696,11 @@ function RowAction({ row, onOpen }: { row: OrderRow; onOpen: () => void }) {
   if (row.paymentHold && row.status === "UNBOOKED")
     return row.flag ? (
       <a className={primary} href={`/issues/${row.flag.id}`} title={row.paymentHold.reason ?? undefined}>
-        Payment held
+        Check payment
       </a>
     ) : (
       <button className={primary} onClick={onOpen}>
-        Payment held
+        Check payment
       </button>
     );
   if (row.status === "UNBOOKED")
@@ -694,7 +745,7 @@ function Select({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className={clsx(
-        "h-9 rounded-lg border bg-white px-2.5 text-[13px] focus:border-brand-blue focus:outline-none",
+        "h-9 min-w-0 rounded-lg border bg-white px-2.5 text-[13px] focus:border-brand-blue focus:outline-none",
         value ? "border-navy font-medium text-ink" : "border-line text-ink-2",
       )}
     >

@@ -4,6 +4,8 @@
  * setting is still in place, and demo couriers are never offered or booked: a real order can never get
  * a made-up AWB.
  */
+import { liveCouriers } from '../couriers/live/registry.js';
+
 export const DEFAULT_DEMO_PASSWORD = 'D2C@demo2026';
 
 export const goLive = (env: NodeJS.ProcessEnv = process.env) => env.GO_LIVE === 'true';
@@ -17,7 +19,7 @@ export function goLiveProblems(env: NodeJS.ProcessEnv = process.env): string[] {
   if (!env.DEMO_PASSWORD || env.DEMO_PASSWORD === DEFAULT_DEMO_PASSWORD) out.push('DEMO_PASSWORD must be changed from the public default');
   if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) out.push('SESSION_SECRET must be set (32+ random characters)');
   if (!env.PUBLIC_URL?.startsWith('https://')) out.push('PUBLIC_URL must be the https address customers open');
-  if (!env.DELHIVERY_API_TOKEN) out.push('DELHIVERY_API_TOKEN must be set: no live courier to book with');
+  if (!liveCouriers(env).length) out.push('No courier has its API keys set: no live courier to book with (e.g. DELHIVERY_API_TOKEN)');
   return out;
 }
 

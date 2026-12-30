@@ -48,21 +48,24 @@ export function NeedsYou() {
               <li key={i.key}>
                 <Link
                   href={`/issues?group=${i.group}${i.waitingOnUs ? "&waiting=OURS" : ""}`}
-                  className={clsx("flex items-center gap-3 rounded-2xl border px-4 py-3 transition-colors hover:bg-page", l.ring)}
+                  className={clsx("flex items-start gap-3 rounded-2xl border px-4 py-3 transition-colors hover:bg-page focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-orange sm:items-center", l.ring)}
                 >
-                  <span className={clsx("size-2.5 shrink-0 rounded-full", l.dot)} aria-hidden />
+                  <span className={clsx("mt-1.5 size-2.5 shrink-0 rounded-full sm:mt-0", l.dot)} aria-hidden />
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[14.5px] font-semibold text-ink">{i.headline}</span>
-                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12.5px] text-muted">
-                      <span className="inline-flex items-center gap-1">
-                        {i.level === "normal" ? <Clock size={12} /> : <CircleAlert size={12} />} {l.tag}
-                        {i.overdue ? ` · ${i.overdue} overdue` : ""}
-                      </span>
+                    <span className="block text-[14.5px] font-semibold leading-snug text-ink">{i.headline}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted">
+                      {i.level === "normal" ? <Clock size={12} aria-hidden /> : <CircleAlert size={12} aria-hidden />}
+                      <span>{l.tag}</span>
+                      {i.overdue ? <span>· {i.overdue} overdue</span> : null}
                       <span>· {i.waitingOnUs ? `${i.waitingOnUs} waiting on us` : WAITING[i.waitingOn ?? ""] ?? "waiting on someone else"}</span>
                     </span>
+                    {/* On a phone the next step sits under the line instead of being hidden. */}
+                    <span className="mt-1.5 flex items-start gap-1 text-[13px] font-bold text-brand-orange-dark sm:hidden">
+                      <ArrowRight size={14} className="mt-0.5 shrink-0" aria-hidden /> {i.action}
+                    </span>
                   </span>
-                  <span className="hidden max-w-[260px] shrink-0 items-center gap-1 text-[13px] font-bold text-brand-orange-dark sm:flex" title={i.action}>
-                    <span className="truncate">{i.action}</span> <ArrowRight size={14} className="shrink-0" />
+                  <span className="hidden w-[240px] shrink-0 items-center justify-end gap-1 text-right text-[13px] font-bold leading-snug text-brand-orange-dark sm:flex">
+                    <span className="line-clamp-2">{i.action}</span> <ArrowRight size={14} className="shrink-0" aria-hidden />
                   </span>
                 </Link>
               </li>

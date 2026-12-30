@@ -158,6 +158,7 @@ export class ReturnsService {
       idempotencyKey: `return:${r.id}`,
       consignee: { name: o.customerName, phone: o.customerPhone, address: o.addressLine, city: o.city, state: o.state, pincode: o.pincode },
       pickupLocation: wh.name,
+      pickup: { name: wh.contactName || wh.name, phone: wh.contactPhone, address: wh.address, city: wh.city, state: wh.state, pincode: wh.pincode },
       orderValue: Number(o.orderValue),
     };
     const order = [r.shipment.courierCode, ...this.couriers.compareRates(req).filter((q) => q.serviceable && q.courierCode !== r.shipment.courierCode).map((q) => q.courierCode)].filter((c) => !skip.includes(c));

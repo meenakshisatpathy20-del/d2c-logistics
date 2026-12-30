@@ -289,6 +289,8 @@ model Shipment {
   codDue           Decimal?        @db.Decimal(12, 2)
   courier          Courier         @relation(fields: [courierCode], references: [code])
   awb              String
+  /// The courier's own id for the booking when it is not the AWB (Amazon's shipmentId): needed to cancel.
+  courierRef       String?
   isDemo           Boolean         @default(true)
   status           ShipmentStatus  @default(BOOKED)
   chargedAmount    Decimal         @db.Decimal(12, 2)

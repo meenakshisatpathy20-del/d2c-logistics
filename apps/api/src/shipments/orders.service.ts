@@ -377,7 +377,7 @@ export class OrdersService {
 
     let courierCancelled = false;
     if (s) {
-      courierCancelled = (await this.couriers.get(s.courierCode).cancel(s.awb).catch(() => ({ cancelled: false }))).cancelled;
+      courierCancelled = (await this.couriers.get(s.courierCode).cancel(s.awb, s.courierRef).catch(() => ({ cancelled: false }))).cancelled;
     }
     await this.prisma.$transaction(async (tx) => {
       if (s) {

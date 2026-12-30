@@ -111,9 +111,9 @@ export function IssueLine({ r }: { r: IssueRow }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3">
             <span className="text-[13.5px] font-semibold text-ink">{r.title}</span>
-            <span className="text-xs text-muted">{r.owner ? `Owner ${r.owner.name}` : "No owner"}</span>
+            <span className="text-xs text-muted">{r.owner ? `Owner: ${r.owner.name}` : "No owner yet"}</span>
           </div>
-          <p className="mt-0.5 truncate text-[12.5px] text-muted">
+          <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-snug text-muted sm:line-clamp-1">
             {r.about ? `${r.about.label} · ${r.about.sub} · ` : ""}
             {r.message}
           </p>
