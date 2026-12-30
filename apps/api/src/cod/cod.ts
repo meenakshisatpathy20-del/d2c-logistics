@@ -3,13 +3,26 @@ import { cells, money } from '../payments/payment-guard.js';
 /** Days a courier has to pay us a delivered parcel's COD (COD_REMIT_DAYS; most pay weekly). */
 export const remitDays = () => Number(process.env.COD_REMIT_DAYS ?? 7);
 
-export type PayoutRow = { awb: string; amount: number; reference: string; remittedAt: Date | null };
+export type CollectedVia = 'CASH' | 'UPI';
+export type PayoutRow = { awb: string; amount: number; reference: string; remittedAt: Date | null; mode: CollectedVia | null };
+
+/**
+ * Cash or the delivery agent's UPI QR, from a payout file cell or a delivered scan's remark. Couriers
+ * often settle UPI collections on a different day from cash, so Finance looks at them apart.
+ */
+export function collectedVia(text: string | null | undefined): CollectedVia | null {
+  const t = (text ?? '').toLowerCase();
+  if (/\b(upi|qr|bhim|gpay|google pay|phonepe|paytm|online|digital|card|pos)\b/.test(t)) return 'UPI';
+  if (/\bcash\b/.test(t)) return 'CASH';
+  return null;
+}
 
 const HEADERS = {
   awb: ['awb', 'awb no', 'awb number', 'waybill', 'tracking number', 'tracking id'],
   amount: ['amount', 'cod amount', 'cod', 'remitted amount', 'remittance amount', 'net amount', 'collected amount'],
   reference: ['utr', 'utr no', 'reference', 'ref', 'remittance id', 'payout id', 'batch', 'transaction id'],
   remittedAt: ['date', 'remitted on', 'remittance date', 'payout date', 'paid on', 'credited on'],
+  mode: ['payment mode', 'collection mode', 'collection type', 'mode', 'cod mode', 'paid via', 'payment type'],
 };
 
 /** A courier's COD payout file: one row per AWB. The first line is the header. */
@@ -32,7 +45,7 @@ export function parsePayout(csv: string): { rows: PayoutRow[]; errors: string[] 
       return;
     }
     const d = idx.remittedAt >= 0 && c[idx.remittedAt] ? new Date(c[idx.remittedAt]) : null;
-    rows.push({ awb, amount, reference, remittedAt: d && !Number.isNaN(d.getTime()) ? d : null });
+    rows.push({ awb, amount, reference, remittedAt: d && !Number.isNaN(d.getTime()) ? d : null, mode: idx.mode >= 0 ? collectedVia(c[idx.mode]) : null });
   });
   return { rows, errors };
 }

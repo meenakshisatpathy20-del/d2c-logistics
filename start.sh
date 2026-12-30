@@ -9,6 +9,11 @@ PRISMA=$(bin prisma/build/index.js apps/api)
 TSX=$(bin tsx/cli apps/api)
 NEXT=$(bin next/dist/bin/next apps/web)
 cd apps/api
+# GO_LIVE=true with a demo setting still in place: stop before touching the database.
+node dist/go-live-check.js
+# Azure stops the container with SIGTERM: pass it to both servers so requests finish and jobs stop cleanly.
+API_PID=""; WEB_PID=""
+trap 'echo "Stopping"; kill -TERM $API_PID $WEB_PID 2>/dev/null; wait; exit 0' TERM INT
 # A new or sleeping database can take a moment to accept connections: try for up to 2 minutes.
 n=0
 until node "$PRISMA" migrate deploy; do
@@ -33,7 +38,8 @@ cd ../web
 API_INTERNAL_URL="${API_INTERNAL_URL:-http://localhost:4000}" node "$NEXT" start -p "${PORT:-8080}" &
 WEB_PID=$!
 # If either stops, the container stops too, so the host restarts it instead of serving half an app.
-while kill -0 "$API_PID" 2>/dev/null && kill -0 "$WEB_PID" 2>/dev/null; do sleep 5; done
+# "sleep & wait" so a SIGTERM is handled at once, not after the sleep.
+while kill -0 "$API_PID" 2>/dev/null && kill -0 "$WEB_PID" 2>/dev/null; do sleep 5 & wait $!; done
 echo "API or website stopped; exiting so the host restarts the app"
 kill "$API_PID" "$WEB_PID" 2>/dev/null || true
 exit 1

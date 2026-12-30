@@ -1,10 +1,10 @@
 import { BadRequestException, Body, Controller, Headers, HttpCode, NotFoundException, Post, UnauthorizedException } from '@nestjs/common';
-import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { Public } from '../auth/public.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { safeEqual } from '../common/safe-equal.js';
 
-const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const same = (a: string | undefined, b: string | undefined) => safeEqual(a, b);
 
 /** The parcel's PIN for the delivery number: the last 6 digits of its AWB, printed on the label. */
 export const callPin = (awb: string) => awb.replace(/\D/g, '').slice(-6).padStart(6, '0');

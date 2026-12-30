@@ -1,5 +1,4 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
-import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Public } from '../auth/public.decorator.js';
@@ -8,6 +7,7 @@ import { IncidentsService } from '../incidents/incidents.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RoomService } from './room.service.js';
 import { TriageService } from './triage.service.js';
+import { safeEqual } from '../common/safe-equal.js';
 
 type Req = { user?: SessionUser };
 
@@ -21,7 +21,7 @@ const PanelSchema = z
 
 function tokenOk(token?: string) {
   const want = process.env.AGENT_INBOUND_TOKEN;
-  return !!want && !!token && token.length === want.length && timingSafeEqual(Buffer.from(token), Buffer.from(want));
+  return safeEqual(token, want);
 }
 
 /** Resolve Hub: the courier WhatsApp groups and the agents working in them. */

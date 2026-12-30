@@ -3,7 +3,6 @@
 import clsx from "clsx";
 import { DemoLogins } from "@/components/ui/demo-logins";
 import { ArrowLeft, CalendarDays, PhoneCall, Volume2, Check, Clock, CreditCard, Crosshair, Languages, MapPin, MessageCircle, PackageCheck, PackageX, Phone, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Logo } from "@/components/ui/logo";
@@ -228,9 +227,8 @@ export function TrackView() {
         </a>
       </header>
       <main className="mx-auto max-w-xl px-5">
-        <AnimatePresence mode="wait">
           {view ? (
-            <motion.div key="view" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+            <div key="view" className="fade-up">
               {phoneToken ? (
                 <button onClick={backToOrders} disabled={busy} className="mt-4 flex items-center gap-1.5 text-[14px] font-semibold text-ink-2">
                   <ArrowLeft size={16} /> All my orders
@@ -238,9 +236,9 @@ export function TrackView() {
               ) : null}
               <OrderCard v={view} />
               <Actions v={view} token={token!} onDone={() => load(token!)} jump={params.get("do")} />
-            </motion.div>
+            </div>
           ) : orders ? (
-            <motion.div key="orders" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mt-5">
+            <div key="orders" className="fade-up mt-5">
               <h1 className="font-display text-[26px] font-bold leading-tight text-navy">Your orders</h1>
               <p className="mt-1 text-[14px] text-muted">Every order on your mobile number. Tap one to track it or get help.</p>
               <ul className="mt-4 space-y-2.5">
@@ -268,9 +266,9 @@ export function TrackView() {
                 ))}
               </ul>
               {err ? <p className="mt-3 text-[13px] font-semibold text-flag-red">{err}</p> : null}
-            </motion.div>
+            </div>
           ) : (
-            <motion.div key="find" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-5 rounded-[28px] bg-brand-orange p-6 text-white shadow-[0_20px_50px_rgba(31,79,209,0.25)]">
+            <div key="find" className="fade-up mt-5 rounded-[28px] bg-brand-orange p-6 text-white shadow-[0_20px_50px_rgba(31,79,209,0.25)]">
               <h1 className="font-display text-[28px] font-bold leading-tight">Where is my order?</h1>
               <p className="mt-1 text-[15px] text-white/85">No call needed. Track it, pick a delivery day or tell us if something is wrong.</p>
               <div role="tablist" className="mt-5 grid grid-cols-2 gap-1 rounded-2xl bg-white/15 p-1 text-[13.5px] font-semibold">
@@ -312,9 +310,8 @@ export function TrackView() {
                 </form>
               )}
               {err ? <p className="mt-3 rounded-xl bg-white/15 px-3 py-2 text-[13px] font-semibold">{err}</p> : null}
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
         <p className="mt-8 text-center text-[12px] text-muted">Track your order · ऑर्डर ट्रैक करें · Free, no app needed</p>
       </main>
     </div>
@@ -372,14 +369,12 @@ function OrderCard({ v }: { v: View }) {
         <ol className="grid grid-cols-5 gap-1 px-5 pt-5">
           {STEPS.map((s, i) => (
             <li key={s.key} className="flex flex-col items-center text-center">
-              <motion.span
-                initial={{ scale: 0.6 }}
-                animate={{ scale: 1 }}
-                transition={{ delay: i * 0.08 }}
-                className={clsx("grid size-8 place-items-center rounded-full text-[13px] font-bold", i <= rank ? "bg-brand-green text-white" : "bg-page text-faint")}
+              <span
+                style={{ animationDelay: `${i * 80}ms` }}
+                className={clsx("pop-in grid size-8 place-items-center rounded-full text-[13px] font-bold", i <= rank ? "bg-brand-green text-white" : "bg-page text-faint")}
               >
                 {i <= rank ? <Check size={15} /> : i + 1}
-              </motion.span>
+              </span>
               <span className={clsx("mt-1.5 text-[11.5px] font-semibold leading-tight", i <= rank ? "text-ink" : "text-muted")}>{s.label}</span>
               <span className="text-[10.5px] text-muted">{s.hi}</span>
             </li>

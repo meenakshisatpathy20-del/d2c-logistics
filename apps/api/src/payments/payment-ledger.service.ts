@@ -47,27 +47,29 @@ export class PaymentLedgerService {
    * The customer is told once per problem (SMS, demo until approved) and our
    * finance person owns it. Returns the issue id.
    */
-  async hold(brandId: string, o: OrderRef, r: GuardResult, now: Date, extra: { shipped?: boolean; stopped?: boolean } = {}): Promise<string> {
+  async hold(brandId: string, o: OrderRef, r: GuardResult, now: Date, extra: { shipped?: boolean; stop?: boolean } = {}): Promise<string> {
     const type = TYPE_FOR[r.status] ?? 'PAYMENT_PENDING';
     const title =
       type === 'PAYMENT_REFUNDED'
-        ? `#${o.orderNumber}: payment refunded${extra.shipped ? ' but the parcel already shipped' : extra.stopped ? ', shipment stopped' : ''}`
+        ? `#${o.orderNumber}: payment refunded${extra.shipped ? ' but the parcel already shipped' : extra.stop ? ': cancel the booking before pickup' : ''}`
         : type === 'PAYMENT_WRONG_ACCOUNT'
           ? `#${o.orderNumber}: paid to the wrong account`
           : `#${o.orderNumber}: prepaid, money not received`;
     const action = extra.shipped
       ? 'Ask the courier to return it (RTO), or collect the money from the customer'
+      : extra.stop
+        ? 'Cancel the booking on the order before the courier picks it up, or mark the money as received'
       : type === 'PAYMENT_WRONG_ACCOUNT'
         ? 'Customer must pay into our account; the wrong-QR payment is not ours to keep'
         : 'Ships by itself once the money is in our account';
-    const message = `${r.reason}${extra.stopped ? ' The booking was cancelled before pickup, so nothing left our hands.' : ''}${extra.shipped ? ' The courier already has the parcel.' : ''}`;
+    const message = `${r.reason}${extra.stop ? ' The parcel is booked but not picked up yet: a person decides whether to cancel it.' : ''}${extra.shipped ? ' The courier already has the parcel.' : ''}`;
     const owner = await this.brands.ownerFor('FINANCE');
     const open = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: PAYMENT_TYPES }, resolvedAt: null } });
     let id: string;
     if (open && open.type === type) {
       id = open.id;
       if (open.message !== message) {
-        await this.prisma.redFlag.update({ where: { id }, data: { title, message, action, ...(extra.shipped ? { severity: 'CRITICAL' } : {}) } });
+        await this.prisma.redFlag.update({ where: { id }, data: { title, message, action, ...(extra.shipped || extra.stop ? { severity: 'CRITICAL' } : {}) } });
         await this.event(id, `Payment check again: ${r.reason}`, now);
       }
     } else {
@@ -78,14 +80,14 @@ export class PaymentLedgerService {
           brandId,
           orderId: o.id,
           type,
-          severity: extra.shipped || type === 'PAYMENT_WRONG_ACCOUNT' ? 'CRITICAL' : 'WARNING',
+          severity: extra.shipped || extra.stop || type === 'PAYMENT_WRONG_ACCOUNT' ? 'CRITICAL' : 'WARNING',
           title,
           message,
           action,
           ownerId: owner?.id ?? null,
           waitingOn: turn,
           waitingSince: now,
-          dueAt: new Date(now.getTime() + (extra.shipped ? 2 : 24) * HOUR),
+          dueAt: new Date(now.getTime() + (extra.shipped || extra.stop ? 2 : 24) * HOUR),
           createdAt: now,
         },
       });

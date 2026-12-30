@@ -2,12 +2,13 @@ import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Pu
 import { brandContext } from '../common/brand-context.js';
 import { BrandService } from '../common/brand.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import type { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Public } from '../auth/public.decorator.js';
 import { MONEY, Roles } from '../auth/roles.decorator.js';
 import { ImportSchema, PayeesSchema, PaymentEventSchema, PaymentsService, ProofSchema } from './payments.service.js';
+import { safeEqual } from '../common/safe-equal.js';
 
 type Req = { user?: SessionUser; rawBody?: Buffer };
 
@@ -79,7 +80,7 @@ export class PaymentsController {
   @HttpCode(200)
   event(@Body() body: unknown, @Headers('x-payment-token') token?: string, @Query('brand') brand?: string) {
     return this.forBrand(brand, 'PAYMENT_WEBHOOK_TOKEN', (want) => {
-      if (!want || !token || token.length !== want.length || !timingSafeEqual(Buffer.from(token), Buffer.from(want))) throw new UnauthorizedException();
+      if (!want || !safeEqual(token, want)) throw new UnauthorizedException();
       return this.payments.event(parse(PaymentEventSchema, body));
     });
   }
@@ -96,7 +97,7 @@ export class PaymentsController {
     return this.forBrand<unknown>(brand, 'RAZORPAY_WEBHOOK_SECRET', async (secret) => {
       if (!secret || !sig || !req.rawBody) throw new UnauthorizedException();
       const want = createHmac('sha256', secret).update(req.rawBody).digest('hex');
-      if (sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) throw new UnauthorizedException();
+      if (!safeEqual(sig, want)) throw new UnauthorizedException();
       const e = this.payments.fromRazorpay(body);
       if (!e) return { ignored: true };
       // Audit H3: Razorpay can deliver one event more than once; each event id is applied once.

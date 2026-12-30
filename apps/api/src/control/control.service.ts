@@ -3,7 +3,7 @@ import { BrandService } from '../common/brand.service.js';
 import { CouriersService } from '../couriers/couriers.service.js';
 import { heartbeat } from '../jobs/jobs.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { type Check, CHECK_LABEL, lagBreach, silentBreach, unreadableBreach } from './health.js';
+import { BRIDGE_STALE_MIN, type Check, CHECK_LABEL, lagBreach, silentBreach, unreadableBreach } from './health.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -51,8 +51,8 @@ export class ControlService {
             brandId, type: 'COURIER_HEALTH', severity: 'WARNING', courierCode: r.courierCode, ownerId: owner?.id,
             title: `${CHECK_LABEL[r.check]}: ${r.name}`,
             message: `${r.name}: ${r.text} Two checks in a row, 15 minutes apart.`,
-            action: r.check === 'SYNC' ? 'Check the courier login and API, then retry' : 'Ask the courier what is wrong on their side',
-            waitingOn: r.check === 'SYNC' ? 'OURS' : 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 4 * HOUR), createdAt: now,
+            action: r.check === 'BRIDGE' ? 'Restart the WhatsApp bridge; scan the QR if it asks' : r.check === 'SYNC' ? 'Check the courier login and API, then retry' : 'Ask the courier what is wrong on their side',
+            waitingOn: r.check === 'SYNC' || r.check === 'BRIDGE' ? 'OURS' : 'COURIER', waitingSince: now, dueAt: new Date(now.getTime() + 4 * HOUR), createdAt: now,
           },
         });
         alerts++;
@@ -97,6 +97,21 @@ export class ControlService {
     // The job loop itself: a missed run means no courier is being checked.
     if (heartbeat.lastOkAt && now.getTime() - heartbeat.lastOkAt.getTime() > 15 * 60_000) {
       out.push({ courierCode: '*', name: 'All couriers', check: 'SYNC', breach: true, value: Math.round((now.getTime() - heartbeat.lastOkAt.getTime()) / 60_000), normal: 1, text: 'the background checks have not finished a run in over 15 minutes.' });
+    }
+    // Dead-man's switch for the WhatsApp bridge: a group message still waiting after 5 minutes means it is
+    // disconnected or needs its QR scanned again. Messages already show in the panel to send by hand;
+    // this tells Ops (case + alert) instead of waiting for someone to notice. Only where a bridge is set up.
+    if (process.env.AGENT_INBOUND_TOKEN) {
+      const stale = await this.prisma.chatMessage.findMany({
+        where: { brandId, toGroup: true, outbox: { in: ['PENDING', 'PANEL', 'CLAIMED'] }, sentAt: { gte: new Date(now.getTime() - 2 * HOUR), lt: new Date(now.getTime() - BRIDGE_STALE_MIN * 60_000) } },
+        select: { sentAt: true },
+        orderBy: { sentAt: 'asc' },
+      });
+      const waitMin = stale.length ? Math.round((now.getTime() - stale[0].sentAt.getTime()) / 60_000) : 0;
+      out.push({
+        courierCode: '*', name: 'Courier groups', check: 'BRIDGE', breach: stale.length > 0, value: waitMin, normal: 0,
+        text: `${stale.length} message${stale.length === 1 ? '' : 's'} to courier groups waiting for ${waitMin} min. Open the bridge and scan the QR again if asked; until then send them from the room panel by hand.`,
+      });
     }
     return out;
   }

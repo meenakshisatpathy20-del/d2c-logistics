@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import type { z } from 'zod';
 import { Public } from '../auth/public.decorator.js';
 import { Roles, SHIPPERS } from '../auth/roles.decorator.js';
@@ -8,6 +8,7 @@ import { BrandService } from '../common/brand.service.js';
 import { brandContext } from '../common/brand-context.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { hashApiKey } from '../common/api-key.js';
+import { safeEqual } from '../common/safe-equal.js';
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body);
@@ -15,7 +16,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   return r.data;
 }
 
-const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const same = (a: string | undefined, b: string | undefined) => safeEqual(a, b);
 
 /** Orders from the store and scans from couriers, as they happen. Every hook is off until its secret is set. */
 @Controller()

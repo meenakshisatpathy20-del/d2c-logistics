@@ -447,7 +447,7 @@ export class InboundService {
       to: `+91 ${order.customerPhone}`,
       kind: 'CUSTOMER_COD_CHECK',
       title: 'Please confirm your cash-on-delivery order',
-      body: `D2C: Please confirm your order ${order.orderNumber} (${amount} cash on delivery) so we can ship it, or pay online${off ? ` and get ₹${off} off` : ''} and skip cash: ${fullLink('/track')}`,
+      body: `D2C: Please confirm your order ${order.orderNumber} (${amount} cash on delivery) so we can ship it, or pay online${off ? ` and get ₹${off} off` : ''} and skip cash: ${fullLink(`/track?o=${encodeURIComponent(order.orderNumber)}`)}`,
       dedupeKey: `cod-check:${order.id}`,
       now,
     });
@@ -503,7 +503,7 @@ export class InboundService {
       to: `+91 ${order.customerPhone}`,
       kind: 'CUSTOMER_ADDRESS_CHECK',
       title: 'Please confirm your address',
-      body: `D2C: Please confirm your delivery address for order ${order.orderNumber} so it reaches you first time: ${fullLink('/track')}`,
+      body: `D2C: Please confirm your delivery address for order ${order.orderNumber} so it reaches you first time: ${fullLink(`/track?o=${encodeURIComponent(order.orderNumber)}`)}`,
       dedupeKey: `address-check:${order.id}`,
       now,
     });
