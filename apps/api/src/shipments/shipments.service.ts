@@ -3,7 +3,7 @@ import { RiskService } from './risk.service.js';
 import { randomInt } from 'node:crypto';
 import { ewayMessage, needsEway } from '../common/eway.js';
 import { termsFor } from '../couriers/claims.js';
-import { sendCustomerUpdate } from '../alerts/customer-updates.js';
+import { langOf, sendCustomerUpdate } from '../alerts/customer-updates.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
@@ -299,6 +299,8 @@ export class ShipmentsService {
           isDemo: adapter.mode === 'DEMO',
           status: 'BOOKED',
           chargedAmount: booked.chargedAmount,
+          // M28: insured only when it is worth it (value above the claim limit); value and fee kept for a claim.
+          ...(input.insure && input.orderValue > cap ? { insured: true, insuredValue: input.orderValue, insuranceFee: insuranceFee(input.orderValue) } : {}),
           chargedWeightG: booked.chargedWeightGrams,
           boxCount: input.boxes ?? 1,
           childAwbs: booked.childAwbs ?? [],
@@ -355,7 +357,7 @@ export class ShipmentsService {
     if (ord) {
       await sendCustomerUpdate(this.alerts, {
         brandId, shipmentId: shipment.id, step: 'BOOKED', phone: ord.customerPhone, orderNumber: ord.orderNumber,
-        courier: summary.courierName, cod: ord.paymentMode === 'COD' ? Number(ord.codAmount) : 0, now,
+        courier: summary.courierName, cod: ord.paymentMode === 'COD' ? Number(ord.codAmount) : 0, now, email: ord.customerEmail, lang: langOf(ord),
       });
     }
     return { ...summary, failedOver: failures };
@@ -603,3 +605,6 @@ export function promiseFrom(courierDate: Date | null | undefined, daysSlow: numb
 export function withZoneDay(d: Date | null, addressLine: string): Date | null {
   return d && zoneType(addressLine) === 'UNPLANNED' ? new Date(d.getTime() + 86_400_000) : d;
 }
+
+/** M28: insurance on a parcel above the courier's claim limit: 1% of the declared value, at least ₹20. */
+export const insuranceFee = (value: number) => Math.max(20, Math.round(value * 0.01));

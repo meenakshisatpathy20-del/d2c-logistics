@@ -9,6 +9,7 @@ export default function ReturnsPage() {
   return (
     <>
       <PageHeader
+        help="returns"
         title="Returns"
         subtitle="Customers ask on their tracking page. You approve, the courier picks it up, the warehouse checks it, finance refunds. Nothing is refunded without a person."
       />

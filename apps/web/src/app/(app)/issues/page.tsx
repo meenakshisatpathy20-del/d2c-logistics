@@ -9,6 +9,7 @@ export default function IssuesPage() {
   return (
     <>
       <PageHeader
+        help="issues"
         title="Issues"
         subtitle="Every problem in one place: who is on it from each side, whose turn it is, and what happened. Solved only when the parcel moves or the money is in."
       />

@@ -58,7 +58,16 @@ export function Oversight() {
         <button disabled={busy !== null} onClick={() => go(a.id, () => decideAgent(a.id, true))} className="rounded-lg bg-brand-green px-3 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-50">
           {a.needs > 1 ? (a.approvedOnce ? "Second approval" : "First approval") : "Approve"}
         </button>
-        <button disabled={busy !== null} onClick={() => go(a.id, () => decideAgent(a.id, false))} className="rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-medium text-ink-2 disabled:opacity-50">
+        <button
+          disabled={busy !== null}
+          onClick={() => {
+            // L9: a refusal says why, so the agent's record and the next person can learn from it.
+            const reason = window.prompt("Why not? (the agent's record keeps it)");
+            if (!reason || reason.trim().length < 3) return;
+            void go(a.id, () => decideAgent(a.id, false, reason.trim()));
+          }}
+          className="rounded-lg border border-line px-3 py-1.5 text-[12.5px] font-medium text-ink-2 disabled:opacity-50"
+        >
           No
         </button>
         {a.needs > 1 ? <span className="text-[12px] font-medium text-flag-red">Above ₹5,000: two different people approve</span> : null}
@@ -76,7 +85,32 @@ export function Oversight() {
       <div className="grid gap-5 xl:grid-cols-2">
         <Card className="p-5">
           <h3 className="text-[15px] font-semibold text-ink">Waiting for your OK ({cards.data?.now.length ?? 0})</h3>
-          {cards.data?.now.length ? <ul className="mt-3 space-y-2">{cards.data.now.map((a) => <Card_ key={a.id} a={a} />)}</ul> : <p className="mt-2 text-[13px] text-muted">Nothing waiting.</p>}
+          {cards.data?.now.length ? <ul className="mt-3 space-y-2">{cards.data.now.map((a) => <Card_ key={a.id} a={a} />)}</ul> : <p className="mt-2 text-[13px] text-muted">Nothing waiting. When an agent wants to do something that changes money or a booking, it asks here first.</p>}
+          {cards.data?.recent.length ? (
+            <div className="mt-4 rounded-xl bg-page p-3">
+              <p className="text-[13px] font-semibold text-ink">Just approved: change your mind within 10 minutes</p>
+              <ul className="mt-2 space-y-2">
+                {cards.data.recent.map((a) => (
+                  <li key={a.id} className="text-[12.5px]">
+                    <span className="text-ink">{a.summary}</span>
+                    <span className="block text-muted">
+                      {a.result ? `${a.result} · ` : ""}until {when(a.undoBy)}
+                      {a.undo ? ` · To undo: ${a.undo}` : ""}
+                    </span>
+                    <button
+                      disabled={busy !== null}
+                      onClick={() => {
+                        if (window.confirm(`Mark this as a mistake?${a.undo ? ` Then: ${a.undo}` : ""}`)) void go(`r${a.id}`, () => reverseDecision(a.decisionId));
+                      }}
+                      className="mt-1 rounded-lg border border-line bg-white px-2.5 py-1 font-semibold text-ink-2 disabled:opacity-50"
+                    >
+                      I changed my mind
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {cards.data?.digest.length ? (
             <details className="mt-4">
               <summary className="cursor-pointer text-[13px] font-semibold text-ink-2">In the digest ({cards.data.digest.length}): more than one person should handle in an hour</summary>

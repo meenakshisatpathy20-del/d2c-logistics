@@ -4,7 +4,7 @@
 
 Built by the D2C Ecommerce India team. Product owner: Meenakshi Satpathy.
 
-Live demo: [d2clogisticsms01.azurewebsites.net](https://d2clogisticsms01.azurewebsites.net) · Day-by-day changelog: [docs/changelog.md](docs/changelog.md) · Build plan: [docs/build-plan-26-29-dec.md](docs/build-plan-26-29-dec.md)
+Live demo: [d2clogisticsms01.azurewebsites.net](https://d2clogisticsms01.azurewebsites.net) · Day-by-day changelog: [docs/changelog.md](docs/changelog.md) · Build plan: [docs/build-plan-26-29-dec.md](docs/build-plan-26-29-dec.md) · Project report: [docs/project-report.md](docs/project-report.md) · New brands: `/join` · API: `/developers`
 
 ---
 
@@ -88,6 +88,21 @@ The booking team got what they use every day: a GST invoice with the labels, an 
 
 And the screens got simpler. The home page now opens with **"Needs you today"**: problems grouped by cause, the costliest first. Every order says what to do next in plain words. A new company sets itself up in 5 steps. Each role sees only its own menu. A **Simple / Full** switch gives new users only what needs them, and gives the logistics team every panel.
 
+### 28–30 December: a control tower, fewer failed deliveries, and the customer's own brand
+
+The last three build days went after the biggest losses, using 76 research papers and the chat itself:
+
+- **A control tower for the operations team.** Many stuck parcels become one incident with an impact score. Each courier is compared with its own normal, and every status says the next step in plain words. Scan history is tamper-proof: each scan is chained to the one before, and each day is sealed with one hash.
+- **AI agents with real oversight.** Every agent action goes through a named tool with a risk mode: it does it, drafts it, or a person (or two people, above ₹5,000) approves it. No person gets more than 15 approval cards an hour; the rest wait in a digest. A refusal keeps its reason, and an approval can be taken back within 10 minutes. A tool whose decisions keep being reversed pauses itself.
+- **Fewer returns.** Every order gets an address score (0–100) and a return-risk score with the reasons, the same at intake, booking and on the order page. A weak address or a risky COD order is confirmed with the customer first. Couriers are picked by their on-time record on that lane first, then by price, and the delivery promise uses the courier's slow days, not its best.
+- **Fewer failed attempts.** At 8 am, and at 6 pm the evening before for risky parcels, customers pick a time, keep the cash ready or pay online, sometimes with a small capped discount. An attempt the customer disputes, and the courier cannot prove, does not count toward the three. Couriers with many disputes are picked less often.
+- **The customer page, in the shop's own brand.** It shows the shop's logo and colour, a 🔊 Listen button in Hindi or English, and one main action first. "Call me" gives a promised call-back time, every request shows its reference and reply-by time, and every message link opens the exact screen. It passes the WCAG 2.2 AA accessibility check.
+- **What the Velocity panel had, and more.** An "insure" tick above the courier's claim limit, an API key per brand with a docs page, customer updates by email, Download CSV on every main list, and Ctrl+K search by order, AWB, phone or name.
+- **Proof that it works.** The "Is it working?" page sets each goal (RTO, first attempt, COD on time, case fix time, NPS) with a target and an owner. Reports shows the money lost to returns. Customers and brands are asked "would you recommend us?".
+- **For new brands.** A public page at `/join` explains what the platform fixes and takes call-back requests.
+
+Every case in the Velocity group from 13 Nov to 29 Dec was replayed against the platform; the table is in the [build plan](docs/build-plan-26-29-dec.md).
+
 ---
 
 ## What a day looks like now
@@ -98,7 +113,7 @@ And the screens got simpler. The home page now opens with **"Needs you today"**:
 | 8 am | Every customer whose parcel is due today is asked "will you be home?", with the COD amount to keep ready; each courier login is tested |
 | 9 am | The founder's briefing; each courier group gets its pickup list; each vendor gets theirs |
 | All day | Orders arrive and are checked; courier scans arrive and are checked; problems open as cases on whoever's turn it is; Chaser asks, reminds and escalates in the groups; customers are told at each step |
-| 6 pm | The second pickup list in each courier group |
+| 6 pm | The second pickup list in each courier group; customers whose risky parcel arrives tomorrow pick a time and see the cash to keep ready |
 | 9 pm | The daily summary to admins |
 
 ## The AI team
@@ -115,7 +130,8 @@ And the screens got simpler. The home page now opens with **"Needs you today"**:
 
 - **Live:** the platform on Azure, Delhivery bookings and tracking, the customer and business portals, and the courier groups through the WhatsApp bridge.
 - **Waiting on accounts:** the other couriers (each needs its account and API keys), and SMS templates approved under DLT.
-- **Next:** a full run with real orders at volume once more couriers are live, plus the remaining items in the [build plan](docs/build-plan-26-29-dec.md).
+- **Built and tested (30 Dec):** everything in the build plan up to 30 Dec, and the Velocity features except the ones that need a partner (early COD, cargo, international, same-day).
+- **Next:** the 31 Dec publish run on the live site (every role, speed on a low-end phone), then a full run with real orders once more couriers are live. What is still unproven is listed in the [project report](docs/project-report.md#6-what-is-not-proven-yet).
 
 ## Try it in 2 minutes
 
@@ -305,4 +321,4 @@ cd apps/api && pnpm lint && pnpm test && pnpm test:e2e && pnpm build
 cd apps/web && pnpm lint && pnpm build
 ```
 
-The same checks run automatically on every push (`.github/workflows/ci.yml`): today 211 end-to-end and 177 unit tests, in India time and in UTC.
+The same checks run automatically on every push (`.github/workflows/ci.yml`): today 251 end-to-end and 198 unit tests, in India time and in UTC.

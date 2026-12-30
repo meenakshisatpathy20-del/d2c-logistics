@@ -21,5 +21,5 @@ export function proxy(request: NextRequest) {
 export const config = {
   // Everything except sign-in, the public pages (front page, customer portal and its help), the API, Next's files and public images.
   // The how-to guide (/help) is for the business side only, so it needs a sign-in.
-  matcher: ["/((?!login|v/login|p/login|track|t$|welcome|api|_next|brand|brands|favicon.ico).*)"],
+  matcher: ["/((?!login|v/login|p/login|track|t$|welcome|join|developers|api|_next|brand|brands|favicon.ico).*)"],
 };

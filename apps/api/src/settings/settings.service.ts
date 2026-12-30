@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { hashApiKey } from '../common/api-key.js';
 import { hoursLabel, SLOT_HOURS, SLOT_STARTS, type WorkingHours } from '../common/ist.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
@@ -37,6 +39,11 @@ export const WarehouseSchema = z.object({
   saturdayClosesAt: z.number().int().min(8).max(23).nullable().optional(),
 });
 /** The brand's own tax details, printed on its GST invoices. */
+export const BrandLookSchema = z.object({
+  logoUrl: z.string().trim().url().max(500).refine((u) => u.startsWith('https://'), 'Use an https:// link').nullable().optional(),
+  brandColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #1f4fd1').nullable().optional(),
+});
+
 export const BrandTaxSchema = z.object({
   legalName: z.string().trim().min(2).max(120).optional(),
   gstin: z
@@ -125,6 +132,37 @@ export class SettingsService {
     const after = await this.prisma.brand.update({ where: { id: brandId }, data: input, select: { name: true, legalName: true, gstin: true, gstRate: true, invoicePrefix: true, invoiceSeq: true, deliveryCodeAbove: true } });
     await this.prisma.auditLog.create({ data: { brandId, actorId, action: 'BRAND_TAX_UPDATED', entityType: 'Brand', entityId: brandId, before: { ...before, gstRate: Number(before.gstRate), deliveryCodeAbove: Number(before.deliveryCodeAbove) }, after: { ...after, gstRate: Number(after.gstRate), deliveryCodeAbove: Number(after.deliveryCodeAbove) } } });
     return after;
+  }
+
+  /** M14/L15: the brand's logo and colour on its customers' order page. */
+  async brandLook() {
+    const brandId = await this.brands.currentBrandId();
+    return this.prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { name: true, slug: true, logoUrl: true, brandColor: true } });
+  }
+
+  async updateBrandLook(actorId: string, input: z.infer<typeof BrandLookSchema>) {
+    const brandId = await this.brands.currentBrandId();
+    const before = await this.brandLook();
+    const after = await this.prisma.brand.update({ where: { id: brandId }, data: { logoUrl: input.logoUrl ?? null, brandColor: input.brandColor ?? null }, select: { name: true, slug: true, logoUrl: true, brandColor: true } });
+    await this.prisma.auditLog.create({ data: { brandId, actorId, action: 'BRAND_LOOK_UPDATED', entityType: 'Brand', entityId: brandId, before, after } });
+    return after;
+  }
+
+  /** M29: whether the brand has an API key, and its first characters (never the key). */
+  async apiKeyInfo() {
+    const brandId = await this.brands.currentBrandId();
+    const b = await this.prisma.brand.findUniqueOrThrow({ where: { id: brandId }, select: { slug: true, apiKeyPrefix: true, apiKeyCreatedAt: true } });
+    return { brand: b.slug, hasKey: !!b.apiKeyPrefix, prefix: b.apiKeyPrefix, createdAt: b.apiKeyCreatedAt };
+  }
+
+  /** M29: a new key (the old one stops working). Shown once; only its hash is kept. */
+  async rotateApiKey(actorId: string) {
+    const brandId = await this.brands.currentBrandId();
+    const key = `d2c_live_${randomBytes(24).toString('base64url')}`;
+    const prefix = key.slice(0, 13);
+    await this.prisma.brand.update({ where: { id: brandId }, data: { apiKeyHash: hashApiKey(key), apiKeyPrefix: prefix, apiKeyCreatedAt: new Date() } });
+    await this.prisma.auditLog.create({ data: { brandId, actorId, action: 'API_KEY_CREATED', entityType: 'Brand', entityId: brandId, after: { prefix } } });
+    return { key, prefix, note: 'Copy it now: it is shown only once. The old key stopped working.' };
   }
 
   async brandList(actor: { brandId: string; role: string }) {

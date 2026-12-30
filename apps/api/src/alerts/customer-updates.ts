@@ -7,9 +7,9 @@ import { fullLink } from './alerts.service.js';
  * went wrong. Nobody on the team has to call. SMS (and WhatsApp once Meta
  * approves the templates); kept as Demo in Messages until SMS is connected.
  */
-export type CustomerStep = 'BOOKED' | 'OUT_FOR_DELIVERY' | 'NDR' | 'RTO_INITIATED' | 'DELIVERED' | 'NEW_DATE' | 'MORNING_CHECK';
+export type CustomerStep = 'BOOKED' | 'OUT_FOR_DELIVERY' | 'NDR' | 'RTO_INITIATED' | 'DELIVERED' | 'NEW_DATE' | 'MORNING_CHECK' | 'EVENING_BEFORE';
 
-type Info = { orderNumber: string; courier: string; cod: number; remark?: string | null; code?: string | null; date?: string; was?: string };
+type Info = { orderNumber: string; courier: string; cod: number; discount?: number | null; remark?: string | null; code?: string | null; date?: string; was?: string };
 
 export type Lang = 'en' | 'hi';
 /** The customer's language: set on the order (store or portal), else the platform default. */
@@ -29,6 +29,8 @@ function hindiText(step: CustomerStep, o: Info, link: string) {
       return `ऑर्डर ${o.orderNumber} हमें वापस भेजा जा रहा है. अब भी चाहिए? आज ही बताएं: ${link}`;
     case 'DELIVERED':
       return `ऑर्डर ${o.orderNumber} डिलीवर हो गया. कैसा रहा? रेटिंग दें. नहीं मिला? 48 घंटे में बताएं: ${link}`;
+    case 'EVENING_BEFORE':
+      return `ऑर्डर ${o.orderNumber} कल पहुँचेगा.${pay}${o.discount ? ` अभी ऑनलाइन पेमेंट करें तो ₹${o.discount} की छूट.` : ''} कब घर पर होंगे? सुबह, दोपहर या शाम चुनें: ${link}`;
     case 'MORNING_CHECK':
       return `आज आपका ऑर्डर ${o.orderNumber} ${o.courier} से आ सकता है.${pay} क्या आप घर पर होंगे? एक टैप में बताएं, लोकेशन भेजें या दूसरा दिन चुनें: ${link}`;
     case 'NEW_DATE':
@@ -50,6 +52,8 @@ export function customerText(step: CustomerStep, o: Info, link: string, lang: La
       return `Order ${o.orderNumber} is being sent back to us. Still want it? Tell us today: ${link}`;
     case 'DELIVERED':
       return `Order ${o.orderNumber} is delivered. How did it go? Rate it in one tap. Did not get it? Tell us within 48 hours: ${link}`;
+    case 'EVENING_BEFORE':
+      return `Your order ${o.orderNumber} arrives tomorrow.${pay}${o.discount ? ` Pay online now and get ₹${o.discount} off.` : ''} When will you be home? Pick morning, afternoon or evening: ${link}`;
     case 'MORNING_CHECK':
       return `Your order ${o.orderNumber} may arrive today with ${o.courier}.${pay} Will you be home? Confirm in one tap, share your location or pick another day: ${link}`;
     case 'NEW_DATE':
@@ -57,14 +61,24 @@ export function customerText(step: CustomerStep, o: Info, link: string, lang: La
   }
 }
 
+/** M15: email subjects, short and plain. */
+const EMAIL_SUBJECT: Record<CustomerStep, string> = {
+  BOOKED: 'on its way', OUT_FOR_DELIVERY: 'arrives today', NDR: 'we could not deliver', RTO_INITIATED: 'being sent back',
+  DELIVERED: 'delivered', NEW_DATE: 'new delivery date', MORNING_CHECK: 'may arrive today', EVENING_BEFORE: 'arrives tomorrow',
+};
+
+/** I4: the screen each message opens on the order page. */
+const DO: Partial<Record<CustomerStep, string>> = { MORNING_CHECK: 'time', EVENING_BEFORE: 'time', OUT_FOR_DELIVERY: 'day', NEW_DATE: 'day', RTO_INITIATED: 'reattempt', DELIVERED: 'rate' };
+
 export async function sendCustomerUpdate(
   alerts: AlertsService,
-  m: { brandId: string; shipmentId: string; step: CustomerStep; phone: string; orderNumber: string; courier: string; cod: number; remark?: string | null; now: Date; lang?: Lang; path?: string; attemptAt?: Date; code?: string | null; date?: string; was?: string; dayKey?: string },
+  m: { brandId: string; shipmentId: string; step: CustomerStep; phone: string; orderNumber: string; courier: string; cod: number; discount?: number | null; email?: string | null; remark?: string | null; now: Date; lang?: Lang; path?: string; attemptAt?: Date; code?: string | null; date?: string; was?: string; dayKey?: string },
 ) {
   // A failed delivery gets its own one-tap link ("did the courier come?"), no sign-in needed.
-  const path = m.path ?? `/track?o=${encodeURIComponent(m.orderNumber)}`;
+  // I4: every message opens the exact screen for what it asks, not a menu.
+  const path = m.path ?? `/track?o=${encodeURIComponent(m.orderNumber)}${DO[m.step] ? `&do=${DO[m.step]}` : ''}`;
   const link = fullLink(path);
-  return alerts.send({
+  const sms = await alerts.send({
     brandId: m.brandId,
     channel: 'SMS',
     to: `+91 ${m.phone.replace(/\D/g, '').slice(-10)}`,
@@ -78,4 +92,15 @@ export async function sendCustomerUpdate(
     dedupeKey: `customer:${m.shipmentId}:${m.step}${m.attemptAt ? `:${m.attemptAt.toISOString()}` : ''}${m.dayKey ? `:${m.dayKey}` : ''}`,
     now: m.now,
   });
+  // M15: the same update by email when the store gave us the customer's email.
+  if (m.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.email)) {
+    await alerts.send({
+      brandId: m.brandId, channel: 'EMAIL', to: m.email, kind: `CUSTOMER_${m.step}`,
+      title: `Order ${m.orderNumber}: ${EMAIL_SUBJECT[m.step]}`,
+      body: customerText(m.step, m, link, m.lang), link: path,
+      dedupeKey: `customer-email:${m.shipmentId}:${m.step}${m.attemptAt ? `:${m.attemptAt.toISOString()}` : ''}${m.dayKey ? `:${m.dayKey}` : ''}`,
+      now: m.now,
+    });
+  }
+  return sms;
 }

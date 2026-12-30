@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadCsv } from "@/components/ui/download-csv";
 import { useState } from "react";
 import { Badge, Button, Card, inputClass } from "@/components/ui/primitives";
 import { checkInvoice, getCouriers, getInvoice, getInvoices, type InvoiceLine } from "@/lib/api";
@@ -46,7 +47,10 @@ export function CourierInvoices({ canCheck }: { canCheck: boolean }) {
 
   return (
     <Card className="mt-6 p-5">
-      <h2 className="text-[15px] font-semibold text-ink">Courier invoices</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[15px] font-semibold text-ink">Courier invoices</h2>
+        <DownloadCsv name="courier-invoices" rows={(data ?? []) as unknown as Record<string, unknown>[]} />
+      </div>
       <p className="mt-1 max-w-2xl text-[13px] text-muted">
         Paste the courier&apos;s invoice before paying it. Each line is checked against our booking, the rate card, the weight decision and the parcel&apos;s status. Wrong
         lines are held and go back to the courier as one case; credit notes they promised are matched and closed.

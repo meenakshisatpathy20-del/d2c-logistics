@@ -1,5 +1,6 @@
 "use client";
 
+import { toCsv } from "@/components/ui/download-csv";
 import clsx from "clsx";
 import { Ban, ChevronLeft, ChevronRight, Columns3, Download, Flag, Loader2, Printer, RotateCcw, Rows3, Search, Send, Undo2, X } from "lucide-react";
 import Link from "next/link";
@@ -727,14 +728,13 @@ async function exportCsv(query: { tab: OrderTab; q: string; brand: string; couri
     rows.push(...res.rows);
     if (page >= res.pages) break;
   }
-  const head = ["order", "date", "brand", "product", "customer", "city", "pincode", "payment", "amount", "advance", "courier", "awb", "status"];
-  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = rows.map((r) =>
-    [r.orderNumber, r.createdAt, r.brand, r.product, r.customer, r.city, r.pincode, r.payment, r.amount, r.advance, r.courier, r.awb, STATUS[r.status]?.label ?? r.status]
-      .map(esc)
-      .join(","),
+  const csv = toCsv(
+    rows.map((r) => ({
+      order: r.orderNumber, date: r.createdAt, brand: r.brand, product: r.product, customer: r.customer, city: r.city, pincode: r.pincode,
+      payment: r.payment, amount: r.amount, advance: r.advance, courier: r.courier, awb: r.awb, status: STATUS[r.status]?.label ?? r.status,
+    })),
   );
-  const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
+  const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`;

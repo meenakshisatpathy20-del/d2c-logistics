@@ -17,9 +17,14 @@ export default function WelcomePage() {
     <div className="min-h-screen bg-page">
       <header className="mx-auto flex max-w-5xl items-center justify-between px-5 pt-6">
         <Logo compact />
-        <Link href="/track/help" className="text-[13px] font-semibold text-brand-blue hover:underline">
-          Help with an order
-        </Link>
+        <span className="flex gap-4">
+          <Link href="/join" className="text-[13px] font-semibold text-brand-blue hover:underline">
+            New brand? Ship with us
+          </Link>
+          <Link href="/track/help" className="text-[13px] font-semibold text-brand-blue hover:underline">
+            Help with an order
+          </Link>
+        </span>
       </header>
       <main className="mx-auto max-w-5xl px-5 pb-16 pt-10">
         <h1 className="font-display text-[30px] font-bold leading-tight text-navy sm:text-[36px]">Who are you?</h1>

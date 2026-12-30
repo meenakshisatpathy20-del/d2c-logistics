@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Pos
 import { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
-import { BrandTaxSchema, MemberPatchSchema, NewBrandSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
+import { BrandLookSchema, BrandTaxSchema, MemberPatchSchema, NewBrandSchema, NewMemberSchema, SettingsService, WarehousePatchSchema, WarehouseSchema } from './settings.service.js';
 
 type Req = { user?: SessionUser };
 
@@ -52,6 +52,32 @@ export class SettingsController {
   @Patch('brand/tax')
   updateBrandTax(@Body() body: unknown, @Req() req: Req) {
     return this.settings.updateBrandTax(req.user!.id, parse(BrandTaxSchema, body));
+  }
+
+  /** M14: the logo and colour this brand's customers see. */
+  @Get('brand/look')
+  brandLook() {
+    return this.settings.brandLook();
+  }
+
+  @Roles('ADMIN')
+  @Patch('brand/look')
+  updateBrandLook(@Body() body: unknown, @Req() req: Req) {
+    return this.settings.updateBrandLook(req.user!.id, parse(BrandLookSchema, body));
+  }
+
+  /** M29: the brand's API key for its store or OMS. */
+  @Roles('ADMIN')
+  @Get('api-key')
+  apiKey() {
+    return this.settings.apiKeyInfo();
+  }
+
+  @Roles('ADMIN')
+  @Post('api-key')
+  @HttpCode(200)
+  rotateApiKey(@Req() req: Req) {
+    return this.settings.rotateApiKey(req.user!.id);
   }
 
   /** The 5-step guided setup for a new company, with what is done. */

@@ -41,6 +41,8 @@ export const BookOrderSchema = z.object({
   ewayBill: z.string().trim().regex(/^\d{12}$/, 'E-way bill number is 12 digits').optional(),
   /** A risky COD order the customer has not confirmed yet ships only with a reason (kept on its case). */
   shipAnyway: z.string().trim().min(5, 'Give a reason to ship before the customer answers').max(300).optional(),
+  /** M28: insure a parcel worth more than the courier's claim limit (fee shown before booking). */
+  insure: z.boolean().optional(),
   idempotencyKey: z.string().trim().min(8).max(120),
 });
 export type BookOrder = z.infer<typeof BookOrderSchema>;

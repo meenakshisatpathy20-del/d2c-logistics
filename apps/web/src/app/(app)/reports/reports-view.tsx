@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpTip } from "@/components/ui/help-tip";
 import { Loader2, Send } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useState } from "react";
@@ -374,7 +375,7 @@ function RtoMoneyCard() {
     <Card className="p-5 lg:col-span-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-ink">Money lost to returns</h2>
+          <h2 className="flex items-center gap-1 text-[15px] font-semibold text-ink">Money lost to returns <HelpTip topic="money" /></h2>
           <p className="mt-0.5 text-[13px] text-muted">What each returned parcel costs us, and what the fast reattempt saved.</p>
         </div>
         <div className="flex rounded-lg border border-line p-0.5 text-[12.5px]">

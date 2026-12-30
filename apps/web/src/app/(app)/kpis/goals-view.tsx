@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpTip } from "@/components/ui/help-tip";
 import clsx from "clsx";
 import { Target } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -128,7 +129,7 @@ export function GoalsView() {
       <Card className="p-5">
         <div className="flex items-center gap-2">
           <Target size={16} className="text-brand-blue" />
-          <h3 className="text-[15px] font-semibold text-ink">Targets: what we are aiming for</h3>
+          <h3 className="flex items-center gap-1 text-[15px] font-semibold text-ink">Targets: what we are aiming for <HelpTip topic="goals" /></h3>
         </div>
         <p className="mb-2 mt-0.5 text-[12px] text-muted">{data.howScored}</p>
         <div className="space-y-4">

@@ -333,6 +333,11 @@ export function OrderDetailView({ id }: { id: string }) {
                   warn={!!live.courierWeightG && live.courierWeightG > live.chargedWeightG}
                 />
               </dl>
+              {live.insurance ? (
+                <p className="border-t border-line px-5 py-3 text-[12.5px] text-ink-2">
+                  Insured for {formatINR(live.insurance.value)} (fee {formatINR(live.insurance.fee)}): a loss or damage is claimed for the full value.
+                </p>
+              ) : null}
               {o.shipments.length > 1 ? (
                 <p className="border-t border-line px-5 py-3 text-xs text-muted">
                   Earlier bookings: {o.shipments.filter((s) => s.id !== live.id).map((s) => `${s.courier} ${s.awb} (${SCAN[s.status] ?? s.status})`).join(", ")}

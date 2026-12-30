@@ -359,16 +359,16 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M3 | Store connections | Shopify, WooCommerce, order API, CSV upload | 🔶 Amazon, Flipkart and Magento not connected | CSV covers them now; direct connectors after 29 Dec |
 | M4 | Bulk order upload (CSV) | Orders → upload | ✅ | Done |
 | M5 | Bulk booking | Select orders → Book | ✅ | Done |
-| M6 | Bulk cancel and bulk NDR actions (reattempt, new address, return) | One at a time | ⬜ | 27 Dec (B2) |
+| M6 | Bulk cancel and bulk NDR actions (reattempt, new address, return) | One at a time | ✅ bulk deliver again, return and cancel, each with a reason | Done 27 Dec |
 | M7 | Shipping labels, 4×6 thermal | Printed from the order | ✅ | Done |
-| M8 | A4 sheet, 4 labels a page | — | ⬜ | 27 Dec (B3) |
+| M8 | A4 sheet, 4 labels a page | — | ✅ A4 sheet, 4 labels a page | Done 27 Dec |
 | M9 | Pickup manifest | Per pickup, PDF | ✅ | Done |
-| M10 | GST tax invoice with the label | — | ⬜ | 27 Dec (B1) |
-| M11 | Multi-box shipments (one order, several boxes) | — | ⬜ | 27 Dec (B4) |
+| M10 | GST tax invoice with the label | — | ✅ GST invoice printed with the labels, one number per order | Done 27 Dec |
+| M11 | Multi-box shipments (one order, several boxes) | — | ✅ up to 10 boxes per order | Done 27 Dec |
 | M12 | Several pickup addresses and warehouses | Settings → warehouses | ✅ | Done |
 | M13 | Pickup scheduling | Pickups, with the courier asked automatically | ✅ | Done |
-| M14 | Branded tracking page | Customer portal per brand | 🔶 brand logo and colour not yet | 28 Dec (L15) |
-| M15 | Customer updates by SMS and email | SMS (MSG91); email for staff | 🔶 customer email updates | 28 Dec |
+| M14 | Branded tracking page | Customer portal per brand | ✅ the brand's logo and colour on its customers' order page (Settings); a colour too light for white text falls back to ours | 28 Dec (L15) |
+| M15 | Customer updates by SMS and email | SMS (MSG91); email for staff | ✅ every customer update also goes by email when the store gave one | 28 Dec |
 | M16 | NDR panel | Issues → Delivery & NDR; customer answers on the portal | ✅ | Done |
 | M17 | RTO management | Returns, warehouse check-in, damage claims | ✅ | Done |
 | M18 | RTO risk score before shipping | One risk score per order with reasons (value band, product returns, address score, past returns, area), the same at intake, booking and the order page | ✅ built 29 Dec (D4) | done |
@@ -379,12 +379,12 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M23 | Wallet, recharge and billing | Shipping wallet with grace credit | ✅ | Done |
 | M24 | Weight discrepancy disputes with photos | Packing photo and size kept as proof | ✅ | Done |
 | M25 | Customer returns (reverse pickup) with check | Returns with weight check | ✅ | Done |
-| M26 | Exchange (another size) | — | ⬜ | 27 Dec (C1) |
-| M27 | Delivery code (OTP) for high-value parcels | — | ⬜ | 27 Dec (C5) |
-| M28 | Shipment insurance | Warning when the value is above the courier's claim limit | 🔶 no insure option yet | 28 Dec: "insure" tick with the cost shown, value kept for the claim |
-| M29 | Developer API with keys, and webhooks | Order and courier webhooks with per-brand secrets | 🔶 no self-serve API keys or docs page | 28 Dec: API key per brand in Settings, docs page |
+| M26 | Exchange (another size) | — | ✅ exchange for another size or colour, approved by a person | Done 27 Dec |
+| M27 | Delivery code (OTP) for high-value parcels | — | ✅ delivery code for high-value prepaid parcels | Done 27 Dec |
+| M28 | Shipment insurance | Warning when the value is above the courier's claim limit | ✅ an "insure" tick at booking above the claim limit, fee 1% (at least ₹20) shown first; value and fee kept for the claim | 28 Dec: "insure" tick with the cost shown, value kept for the claim |
+| M29 | Developer API with keys, and webhooks | Order and courier webhooks with per-brand secrets | ✅ API key per brand in Settings (shown once, stored as a hash), order intake and order status with the key, docs page /developers | 28 Dec: API key per brand in Settings, docs page |
 | M30 | Team members with roles | Founder, ops, finance, support, vendor, courier partner | ✅ | Done |
-| M31 | Reports and downloads | Reports, scorecards, money saved | 🔶 not every list downloads | 28 Dec: "Download CSV" on every list |
+| M31 | Reports and downloads | Reports, scorecards, money saved | ✅ Download CSV on orders, issues, returns, courier invoices and COD payouts (Excel-safe) | 28 Dec: "Download CSV" on every list |
 | M32 | Support tickets | Issues, with owner, clock and promise | ✅ | Done |
 | M33 | Heavy and B2B (cargo) shipping | — | ⬜ | After 29 Dec |
 | M34 | International shipping | — | ⬜ | After 29 Dec |
@@ -407,6 +407,43 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 - **N2:** objectives and key results on the KPI page, money first. Each scores 0 at the worst acceptable value and 1 at the target, and admins set the targets and owners.
 - **N3:** purpose, job stories and six personas on the help page and in the README.
 - **Checks:** 12 new end-to-end tests. Fresh database: 242/242 in IST and 242/242 in UTC, unit 198/198, lint clean, web build clean.
+
+### Done on 30 Dec
+
+- **I1, I2, I3, I4, I7 (customer page):** a 🔊 Listen button reads the order out in Hindi or English. Requests show "Step 1 of 2" and then "Step 2 of 2 · Done" with the reference. "Call me" opens a case for a person with a promised call-back time (within 2 hours from 9 am to 5 pm, otherwise 11 am). Every message link opens the exact screen (?do=time, day, reattempt, rate). Every request shows its reference and its reply-by time.
+- **I5, I6:** at 6 pm, parcels due tomorrow with a risk of 60 or more, or COD of ₹1,000 or more, get one message. It asks the customer to pick a time and keep the cash ready. High-risk, high-value COD also gets a discount for paying online, capped at half the expected return cost and never above ₹30. The 8 am message reminds them of the cash again.
+- **L5, L9:** refusing an agent request needs a reason, which stays in its record. Approvals from the last 10 minutes can be marked "I changed my mind", with the steps to undo them. The refund and wallet forms say what the click will do first.
+- **L7:** a "?" beside Orders, Issues, Returns, COD payouts, money lost and the targets, in English and Hindi, linking to the guide. Empty screens say what will appear.
+- **L8:** Ctrl+K from anywhere. Typing an order number, AWB, phone or name shows the order with its parcel, its open cases and its money; anything else goes to the AI.
+- **L10–L12, L15:** the customer page uses the shop's logo and colour, puts one main action first (pay online, deliver again or confirm address), and has 44 px tap targets.
+- **L14:** an axe-core check (WCAG 2.2 AA) of the customer page and the join page: 0 violations after fixing 13 contrast issues.
+- **M14, M15, M28, M29, M31:** see the table above.
+- **N4:** a public page at /join that explains, in a founder's words, what the platform fixes, with a sign-up request form. Bots are ignored and repeats limited. The platform team sees the requests in Settings and marks each call.
+- **Demo:** run in a browser as a new brand (join, developer docs), as the founder (look, API key, Ctrl+K, help, approvals, CSVs) and as a customer on a phone screen (brand colour, Listen, the time screen from a message link, Call me, references). There were no page errors and no failed requests. It found the main button in our colour and "Done" said twice; both are fixed.
+- **Checks:** 9 new end-to-end tests. Fresh database: 251/251 in IST and 251/251 in UTC, unit 198/198, lint clean, web build clean.
+- **Not built:** the 20-second help clips (L7) need recorded video. L13 (speed on a cheap phone) is not measured yet; it is planned for the 31 Dec publish run.
+
+### Replay of the Velocity group chat (13 Nov to 29 Dec)
+
+Each real case from the D2C Velocity WhatsApp group, and what the platform does with it now.
+
+| Case in the chat | What happens now | Proof |
+|---|---|---|
+| Pickups not done, AWBs ageing for days; a pending-pickups CSV sent every morning by hand | The 9 am pickup list goes to each vendor and courier by itself. A missed slot opens a case on the courier, and a courier that keeps missing pickups is no longer recommended. | Tests: ageing list, missed pickups not recommended |
+| "Picked up but not scanned", "scanned but not picked up" | The vendor records the handover with a code. No pickup scan 3 hours later opens a case with the proof. | Test: handover, 3-hour watchdog |
+| "Warehouse was closed" on a Saturday; "items not ready" from Xpressbees | The claim is checked against the warehouse's declared hours, and the vendor answers with a photo. | Tests: warehouse-closed claim |
+| "DA asks the seller to come to a far-off location" | A firm reply: the executive collects from the vendor. | Test: "too far, drop at the hub" |
+| Invoice paid but booking blocked; payment not adjusted for days | A short wallet never stops a packed order: it ships on grace credit. We book on our own courier contracts. | Test: grace credit |
+| Wrong charges, partial payment, asking for a credit note | Each invoice line is checked: only the right amount is approved, wrong lines are held in one case, and a promised credit note is matched. | Test: courier invoice check |
+| COD order paid online later; the label still said COD and the courier refused delivery (AWB 80200394713) | The store update turns the order prepaid once the money is in, and the courier is told in its group not to collect. | Tests: paid later in the store |
+| RTO asked, but marked delivered; refund given | A delivery after the return started becomes a claim on the courier and never settles the money. | Tests: delivered instead of returned |
+| COD delivered without collecting payment (CN of ₹614) | Each COD parcel is matched to the payout by AWB. A parcel not paid in time opens a case on the courier. | Test: COD not paid in time |
+| NDR because the contact details were missing | An order with no phone or a bad pincode opens an issue at intake, before booking. | Test: no phone or bad pincode |
+| Pincode 560064 blocked by the courier (embargo) | A "non-serviceable" scan is learned, and that pincode books the next courier. | Test: non-serviceable is learned |
+| Short shipments, reimbursement | A box far lighter than when it left opens a claim at check-in. | Test: returned box lighter |
+| "Courier authentication failed" for BD Air | A connection check per courier in Settings, before booking fails. | Settings → Couriers |
+| Contact person left; messages not acknowledged | Every case has a named owner on both sides. An overdue case climbs to the manager, the courier's account manager and the founder. | Test: escalation ladder |
+| Velocity outage on 24 Dec: "unable to log in and book" | No aggregator in the middle: we book straight with each courier, so one company's outage does not stop shipping. | Direct booking |
 
 ### N. Inbound gaps (HubSpot Inbound course, 28 Dec)
 

@@ -39,7 +39,20 @@ export const REQUESTS = {
   PHONE: { type: 'DETAILS_CHANGED', title: 'Customer gave another number for the delivery person', severity: 'WARNING' },
   CONFIRM_COD: { type: 'COD_CONFIRM', title: 'Customer confirmed cash on delivery', severity: 'WARNING' },
   NOT_MY_ORDER: { type: 'COD_CONFIRM', title: 'Customer says they did not place this order', severity: 'CRITICAL' },
+  CALL_ME: { type: 'CALL_BACK', title: 'Customer asked us to call', severity: 'WARNING' },
 } as const;
+
+/**
+ * I3: when a person will call back. Asked between 9 am and 5 pm (IST), within 2 hours;
+ * asked later, by 11 am the next morning; asked before 9 am, by 11 am that day.
+ */
+export function callBackBy(now: Date): Date {
+  const ist = new Date(now.getTime() + 5.5 * HOUR);
+  const h = ist.getUTCHours() + ist.getUTCMinutes() / 60;
+  if (h >= 9 && h < 17) return new Date(now.getTime() + 2 * HOUR);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + (h >= 17 ? 1 : 0), 11, 0) - 5.5 * HOUR);
+}
+const callTime = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit' });
 export type RequestKind = keyof typeof REQUESTS;
 
 /** What the customer reads about their own requests: plain words, never our case wording. */
@@ -51,6 +64,7 @@ const CUSTOMER_TITLE: Record<string, string> = {
   ADDRESS_UNCLEAR: 'Confirm your address',
   PAY_ONLINE: 'Pay online instead of cash',
   DELAYED: 'You told us the order is late',
+  CALL_BACK: 'You asked us to call you',
 };
 const customerOutcome = (o: string | null) =>
   !o ? null : /by API|booking/.test(o) ? 'The courier has the new details' : /newer change/.test(o) ? 'Sent again with your newer change' : /^Booked$/.test(o) ? 'Shipped' : o;
@@ -220,6 +234,7 @@ export class TrackService {
     const o = await this.prisma.order.findUniqueOrThrow({
       where: { id },
       include: {
+        brand: { select: { name: true, logoUrl: true, brandColor: true } },
         shipments: { orderBy: { createdAt: 'desc' }, include: { courier: true, events: { orderBy: { occurredAt: 'asc' } }, returnRequest: true } },
         redFlags: { where: { raisedById: null, type: { in: Object.values(REQUESTS).map((r) => r.type) } }, orderBy: { createdAt: 'desc' }, take: 5 },
       },
@@ -227,6 +242,8 @@ export class TrackService {
     const s = o.shipments.find((x) => x.status !== 'CANCELLED') ?? o.shipments[0];
     const status: string = s?.status ?? 'NOT_SHIPPED';
     return {
+      // M14/L15: the shop's own name, logo and colour; never ours, never the courier's.
+      brand: { name: o.brand.name, logoUrl: o.brand.logoUrl, color: o.brand.brandColor },
       orderNumber: o.orderNumber,
       customerName: o.customerName.split(' ')[0],
       city: o.city,
@@ -265,7 +282,7 @@ export class TrackService {
       // Shown only to the customer, until delivered: they give it to the delivery person.
       deliveryCode: s?.deliveryCode && !['DELIVERED', 'CANCELLED', 'RTO_INITIATED', 'RTO_DELIVERED'].includes(status) ? s.deliveryCode : null,
       canRate: status === 'DELIVERED' && !!s && !(await this.prisma.deliveryRating.findUnique({ where: { shipmentId: s.id }, select: { id: true } })),
-      requests: o.redFlags.map((f) => ({ title: f.type === 'DETAILS_CHANGED' ? `New ${/phone and address/.test(f.title) ? 'phone and address' : /phone/.test(f.title) ? 'phone number' : 'address'} sent to the courier` : CUSTOMER_TITLE[f.type] ?? f.title, at: f.createdAt, open: !f.resolvedAt, outcome: customerOutcome(f.outcome) })),
+      requests: o.redFlags.map((f) => ({ title: f.type === 'DETAILS_CHANGED' ? `New ${/phone and address/.test(f.title) ? 'phone and address' : /phone/.test(f.title) ? 'phone number' : 'address'} sent to the courier` : CUSTOMER_TITLE[f.type] ?? f.title, at: f.createdAt, open: !f.resolvedAt, outcome: customerOutcome(f.outcome), ref: customerRef(f.id), replyBy: f.resolvedAt ? null : f.type === 'CALL_BACK' ? f.dueAt : new Date(f.createdAt.getTime() + 48 * HOUR), call: f.type === 'CALL_BACK' })),
       language: o.language === 'hi' ? 'hi' : 'en',
       // A5: the delivery time and second address the customer chose.
       deliverySlot: o.deliverySlot,
@@ -444,10 +461,10 @@ export class TrackService {
         title: toPerson ? `Asked ${asks + 1} times: call the customer · ${r.title}` : r.title,
         message: `Order ${o.orderNumber} · ${text}`,
         ownerId: owner?.id,
-        dueAt: new Date(now.getTime() + (toPerson || r.severity === 'CRITICAL' ? 2 : 4) * HOUR),
-        action: body.kind === 'QUESTION' ? 'Reply to the customer' : body.kind === 'PAY_ONLINE' ? 'Send the customer a payment link; once paid, tell the courier not to collect cash' : body.kind === 'DAMAGED' ? 'Ask the customer for photos, then claim from the courier' : body.kind === 'REATTEMPT' ? 'Tell the courier to stop the return' : body.kind === 'NOT_RECEIVED' || body.kind === 'NOBODY_CAME' ? 'Ask the courier for proof' : 'Pass it to the courier',
+        dueAt: body.kind === 'CALL_ME' ? callBackBy(now) : new Date(now.getTime() + (toPerson || r.severity === 'CRITICAL' ? 2 : 4) * HOUR),
+        action: body.kind === 'CALL_ME' ? `Call the customer by ${callTime(callBackBy(now))}` : body.kind === 'QUESTION' ? 'Reply to the customer' : body.kind === 'PAY_ONLINE' ? 'Send the customer a payment link; once paid, tell the courier not to collect cash' : body.kind === 'DAMAGED' ? 'Ask the customer for photos, then claim from the courier' : body.kind === 'REATTEMPT' ? 'Tell the courier to stop the return' : body.kind === 'NOT_RECEIVED' || body.kind === 'NOBODY_CAME' ? 'Ask the courier for proof' : 'Pass it to the courier',
         // The courier's turn for delivery problems, so the agents chase it in the WhatsApp group.
-        waitingOn: body.kind === 'DAMAGED' || toPerson ? 'OURS' : firstTurn(r.type),
+        waitingOn: body.kind === 'DAMAGED' || body.kind === 'CALL_ME' || toPerson ? 'OURS' : firstTurn(r.type),
         waitingSince: now,
         createdAt: now,
       },
@@ -468,6 +485,10 @@ export class TrackService {
       LATE: 'Sorry for the wait. We have asked the courier for the reason and a delivery date, and will update you here.',
       DAMAGED: 'Sorry about this. Our team will contact you for photos and sort out a replacement or refund.',
     };
+    if (body.kind === 'CALL_ME') {
+      const by = callBackBy(now);
+      return { ok: true, reference: ref, callBy: by, message: hi ? `हमारी टीम ${callTime(by)} तक आपको ${o.customerPhone.slice(-4).padStart(10, '•')} पर फ़ोन करेगी. रेफ़रेंस ${ref}.` : `A person from our team will call you on ${o.customerPhone.slice(-4).padStart(10, '•')} by ${callTime(by)}. Your reference is ${ref}.` };
+    }
     if (toPerson) {
       return { ok: true, reference: ref, person: true, message: `Sorry you have had to ask again. A person from our team will call you within 2 hours on your order's number. Your reference is ${ref}.` };
     }

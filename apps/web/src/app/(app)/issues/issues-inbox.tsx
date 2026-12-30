@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadCsv } from "@/components/ui/download-csv";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -109,6 +110,7 @@ export function IssuesInbox() {
             </button>
           ))}
         </div>
+        <DownloadCsv name="issues" rows={(data?.rows ?? []) as unknown as Record<string, unknown>[]} />
       </div>
 
       {raising ? (

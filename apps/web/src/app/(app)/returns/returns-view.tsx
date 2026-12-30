@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadCsv } from "@/components/ui/download-csv";
 import clsx from "clsx";
 import { useCallback, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
@@ -32,11 +33,13 @@ export function ReturnsView() {
             {t !== "ALL" && data?.counts[t] ? <span className="ml-1 font-bold">{data.counts[t]}</span> : null}
           </button>
         ))}
+        <span className="flex-1" />
+        <DownloadCsv name="returns" rows={(data?.rows ?? []) as unknown as Record<string, unknown>[]} />
       </div>
       {!data ? (
         <div className="h-48 animate-pulse" />
       ) : data.rows.length === 0 ? (
-        <p className="px-5 py-14 text-center text-sm text-muted">Nothing here.</p>
+        <p className="px-5 py-14 text-center text-sm text-muted">Nothing here. Returns and exchanges that customers ask for on their order page appear here, for a person to approve or refuse.</p>
       ) : (
         <ul className="divide-y divide-line">
           {data.rows.map((r) => (
@@ -148,6 +151,9 @@ function ReturnItem({ r, onDone }: { r: ReturnRow; onDone: () => void }) {
           <Button size="sm" disabled={busy}>
             {busy ? "Saving…" : "Save"}
           </Button>
+          {/* L9: say what the click will do before it is done. */}
+          {form === "refunded" && r.refundAmount ? <p className="w-full text-[12.5px] text-ink-2">Records {rupees(r.refundAmount)} as refunded to the customer with this reference, and tells them by SMS. Pay it in your bank or UPI first.</p> : null}
+          {form === "reject" ? <p className="w-full text-[12.5px] text-ink-2">The customer sees this reason on their order page. Nothing is picked up and nothing is refunded.</p> : null}
         </form>
       ) : null}
       {err ? <p className="mt-2 rounded-lg bg-flag-red-soft px-3 py-2 font-medium text-flag-red">{err}</p> : null}
