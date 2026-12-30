@@ -152,7 +152,7 @@ export class InboundService {
 
   /**
    * The store sent an order we already have: the customer changed something
-   * after it was placed. Velocity ignored these ("changes after the order is
+   * after it was placed. Aggregators ignore these ("changes after the order is
    * fetched are not synced"), so a paid order went out with a COD label and
    * the executive refused to deliver. Here a new phone or address goes to the
    * order and on to the courier; a switch to prepaid is checked against the
@@ -546,14 +546,14 @@ export class InboundService {
   }
 
   /**
-   * Switch-over from Velocity/Shiprocket: paste their export (order number,
+   * Switch-over for a brand moving from another platform: paste their export (order number,
    * AWB, one per line). Those orders are never booked again here. An order we
    * already booked ourselves is listed back as a double booking to cancel on
    * one side.
    */
   async importBookedElsewhere(csv: string, platform: string) {
     const brandId = await this.brands.currentBrandId();
-    const name = platform.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 30) || 'OLD_PLATFORM';
+    const name = platform.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 30) || 'PREVIOUS_PLATFORM';
     let added = 0;
     const doubles: string[] = [];
     const skipped: string[] = [];

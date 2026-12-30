@@ -13,7 +13,7 @@ export class AppController {
     return this.appService.health();
   }
 
-  /** What is live and what is still demo, for the founder before switching from the old aggregator. */
+  /** What is live and what is still demo, for the founder before a brand moves its shipping here. */
   @Roles('ADMIN')
   @Get('go-live')
   goLive() {

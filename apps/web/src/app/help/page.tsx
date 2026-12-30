@@ -81,8 +81,8 @@ const GUIDES: Guide[] = [
   },
 ];
 
-/** What an aggregator like Velocity gives us, where it is here, and what we do on top. */
-const VELOCITY: { feature: string; here: string; better: string }[] = [
+/** The standard shipping-platform features, where each is here, and what we do on top. */
+const STANDARD: { feature: string; here: string; better: string }[] = [
   { feature: "Compare courier rates and book", here: "Orders → book; Rate calculator", better: "Booked directly with the courier, no aggregator fee. The recommended courier is picked from our own pickup and delivery record." },
   { feature: "Labels and manifest", here: "Orders → label and manifest", better: "Printed straight from the order; packing proof photo kept with it." },
   { feature: "Pickup requests", here: "Pickups; Courier groups", better: "Agents ask in the courier's WhatsApp group, remind every 2 hours, escalate to the manager, and move parcels to another courier when ignored." },
@@ -120,7 +120,7 @@ export default function HelpPage() {
       <main className="mx-auto max-w-4xl px-5 pb-16 pt-8">
         <h1 className="font-display text-[30px] font-bold leading-tight text-navy">How to use D2C Logistics</h1>
         <p className="mt-1.5 text-[15px] text-muted">
-          Our own shipping platform: we book directly with the couriers, without an aggregator. Find your role below.
+          A shipping platform for every Indian e-commerce brand: book directly with couriers, with every standard feature and the tools aggregators do not have. Find your role below.
         </p>
         <section aria-label="Why we exist" className="mt-5 rounded-3xl bg-navy p-6 text-white">
           <p className="text-[12px] font-semibold uppercase tracking-wide text-white/70">Why we exist</p>
@@ -140,8 +140,8 @@ export default function HelpPage() {
           <a href="#who" className="rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-semibold text-ink hover:border-brand-blue">
             Who it is for
           </a>
-          <a href="#velocity" className="rounded-full bg-navy px-3 py-1.5 text-[13px] font-semibold text-white">
-            Compared with Velocity
+          <a href="#features" className="rounded-full bg-navy px-3 py-1.5 text-[13px] font-semibold text-white">
+            Every feature
           </a>
         </nav>
 
@@ -178,20 +178,20 @@ export default function HelpPage() {
           </div>
         </section>
 
-        <section id="velocity" className="mt-10 scroll-mt-6">
-          <h2 className="font-display text-[24px] font-bold text-navy">Everything Velocity did, and more</h2>
-          <p className="mt-1 text-[14.5px] text-muted">Where each aggregator feature is here, and what we do on top.</p>
+        <section id="features" className="mt-10 scroll-mt-6">
+          <h2 className="font-display text-[24px] font-bold text-navy">Every shipping feature, and more</h2>
+          <p className="mt-1 text-[14.5px] text-muted">The standard features of a shipping platform, where each one is here, and what we do on top.</p>
           <div className="mt-4 overflow-x-auto rounded-3xl border border-line bg-white">
             <table className="w-full min-w-[640px] text-[13.5px]">
               <thead className="bg-page text-left text-[12px] text-muted">
                 <tr>
-                  <th className="px-4 py-2.5">Velocity feature</th>
+                  <th className="px-4 py-2.5">Feature</th>
                   <th className="px-4 py-2.5">Where it is here</th>
                   <th className="px-4 py-2.5">What we do better</th>
                 </tr>
               </thead>
               <tbody>
-                {VELOCITY.map((r) => (
+                {STANDARD.map((r) => (
                   <tr key={r.feature} className="border-t border-line align-top">
                     <td className="px-4 py-3 font-semibold text-ink">
                       <span className="inline-flex items-start gap-1.5">

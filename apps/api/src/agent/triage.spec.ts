@@ -83,11 +83,11 @@ describe('26 Dec: chat exports from a phone set to US English', () => {
   });
   it('does not take a date in a message for an AWB', async () => {
     const { chatRefs } = await import('./triage.js');
-    expect(chatRefs('16-Nov-26 Velocity Payment.pdf 77285459375')).toEqual(['77285459375']);
+    expect(chatRefs('16-Nov-26 Aggregator Payment.pdf 77285459375')).toEqual(['77285459375']);
   });
 });
 
-describe('26 Dec: courier replies from the Velocity chat', () => {
+describe('26 Dec: courier replies from the aggregator chat', () => {
   const at = new Date('2026-11-27T09:30:00Z');
   it.each(['Pickups are done', '375723939877 375724071903 Pickups are done', 'both shipments has been sacnned', 'it is done'])('"%s" says it is done', (m) => expect(read(m, at).kind).toBe('DONE'));
   it('a pickup attempt told in the past is an excuse, not a promise', () => {

@@ -86,15 +86,15 @@ describe('WhatsApp courier group: the agents answer each real pain point correct
     expect(await say('XPRESSBEES', '~ Haritha (Xpressbees)', 'COD remittance for last week will be done by Friday')).toMatch(/Noted .*7:00 pm.*UTR/);
   });
 
-  it('an AWB we do not have is called out; a Velocity AWB from the switch-over is sent back to Velocity', async () => {
+  it('an AWB we do not have is called out; an AWB from the switch-over is sent back to the previous platform', async () => {
     expect(await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'AWB 99887766554433 status please')).toContain('is not one of our parcels');
     // No case is left open in Issues for a parcel that is not ours.
     expect(await prisma.redFlag.count({ where: { title: { contains: '99887766554433' }, resolvedAt: null } })).toBe(0);
     // A later excuse with no AWB is not filed on that unknown number.
     await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'pickup attempted, warehouse band tha');
     expect(await prisma.redFlag.count({ where: { title: { contains: '99887766554433' }, resolvedAt: null } })).toBe(0);
-    await founder.post('/api/switch-over/booked-elsewhere').send({ csv: `Order ID,AWB\n${run}-VEL,376023685631\n`, platform: 'Velocity' }).expect(201);
-    expect(await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'AWB 376023685631 pickup pending?')).toContain('booked on Velocity');
+    await founder.post('/api/switch-over/booked-elsewhere').send({ csv: `Order ID,AWB\n${run}-VEL,376023685631\n`, platform: 'Oldship' }).expect(201);
+    expect(await say('XPRESSBEES', 'Ravi N. (Xpressbees)', 'AWB 376023685631 pickup pending?')).toContain('booked on Oldship');
   });
 
   it('a paid order still waiting for the customer to confirm the address is not booked by the payment alone', async () => {

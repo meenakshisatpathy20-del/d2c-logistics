@@ -463,7 +463,7 @@ export class TrackingService {
       await this.raise(brandId, s.id, silent.type, 'CRITICAL', 'OPS', {
         title: lost ? `No scan for ${Math.floor(silentHours / 24)} days: likely lost` : silent.what(Math.floor(silentHours)),
         message: `${s.courier.name} · last seen at ${lastPlace} · ${s.order.city}`,
-        action: lost ? 'Raise a lost claim' : 'Send RCA to courier',
+        action: lost ? 'Raise a lost claim' : 'Ask the courier where it is',
         dueAt: new Date(now.getTime() + 4 * HOUR),
         now,
       });

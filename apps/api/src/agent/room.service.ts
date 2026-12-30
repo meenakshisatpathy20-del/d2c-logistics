@@ -367,7 +367,7 @@ export class RoomService {
       return;
     }
 
-    // An AWB we do not have: say so at once (a typo, or a parcel booked on the old platform).
+    // An AWB we do not have: say so at once (a typo, or a parcel booked on the brand's previous platform).
     if (d.refs.length && !flag.shipmentId) {
       const known = await this.prisma.shipment.count({ where: { brandId: d.brandId, awb: { in: d.refs } } });
       if (!known) {
@@ -376,13 +376,13 @@ export class RoomService {
           ? `@${name}, AWB ${old.awb} was booked on ${old.platform.charAt(0) + old.platform.slice(1).toLowerCase()} (order ${old.orderNumber}), not here. Please follow it up there.`
           : `@${name}, AWB ${awbs} is not one of our parcels with ${d.courier.name}. Please check the number.`;
         // Nothing of ours to chase: close the case at once so it does not sit in Issues.
-        const outcome = old ? 'Booked on the old platform' : 'Not our parcel';
+        const outcome = old ? 'Booked on the previous platform' : 'Not our parcel';
         await this.guard.act({
           brandId: d.brandId, agent: 'TRIAGE', tool: 'close_case_not_ours', why: `Close the case: AWB ${awbs} is ${old ? `booked on ${old.platform}` : 'not in our records'}`, confidence: 'HIGH', rule: 'No parcel with this AWB in our records', evidence: [`AWB ${awbs} searched in ${d.courier.name} parcels: none found`], courierCode: d.courier.code, subjectId: flag.id,
           params: { flagId: flag.id, outcome }, now: d.now,
           run: () => this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome, faultParty: 'NONE', waitingOn: null, waitingSince: null, promiseAt: null } }),
         });
-        await this.post(d.brandId, d.courier.code, 'TRIAGE', say, { toGroup: true, reason: old ? 'Booked on the old platform during the switch-over.' : 'No parcel with this AWB in our records.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        await this.post(d.brandId, d.courier.code, 'TRIAGE', say, { toGroup: true, reason: old ? 'Booked on the previous platform during the switch-over.' : 'No parcel with this AWB in our records.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
     }

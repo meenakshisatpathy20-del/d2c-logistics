@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SHIPMENTS_CHANGED } from "./api";
 
 /**
@@ -11,14 +11,21 @@ export function useLive<T>(load: () => Promise<T>, everyMs = 30_000) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Keep the latest loader in a ref: a caller may pass a new inline function on every render
+  // (useLive(() => get(x))), and that must not restart the timer and fetch again in a loop.
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  });
+
   const refresh = useCallback(async () => {
     try {
-      setData(await load());
+      setData(await loadRef.current());
       setError(null);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [load]);
+  }, []);
 
   useEffect(() => {
     // Start loading after the first paint; later refreshes run on a timer and on bookings.

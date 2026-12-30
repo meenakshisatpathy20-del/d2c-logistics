@@ -52,7 +52,9 @@ export function attention(cases: OpenCase[], now: Date) {
     const waitingOn = others.sort((a, b) => others.filter((x) => x === b).length - others.filter((x) => x === a).length)[0] ?? null;
     const score = (critical ? 100 : 30) + overdue * 15 + Math.min(150, cod / 200) + Math.min(60, value / 1000) + list.length * 5 + ours * 5;
     const who = first.courierName ? ` at ${first.courierName}` : '';
-    const money = cod > 0 ? ` · ${rupees(cod)} COD at risk` : value > 0 && groupOf(first.type) !== 'PICKUPS' ? ` · ${rupees(value)} of orders` : '';
+    // COD is at risk only while the parcel is still to be delivered or paid: not for a weight bill or a payout case.
+    const codAtStake = !['WEIGHT', 'MONEY'].includes(groupOf(first.type));
+    const money = cod > 0 && codAtStake ? ` · ${rupees(cod)} COD at risk` : value > 0 && groupOf(first.type) !== 'PICKUPS' ? ` · ${rupees(value)} of orders` : '';
     const unit = groupOf(first.type) === 'MONEY' && !first.orderId ? 'case' : groupOf(first.type) === 'PICKUPS' ? 'pickup' : 'order';
     return {
       key: `${first.type}:${first.courierCode ?? ''}`,

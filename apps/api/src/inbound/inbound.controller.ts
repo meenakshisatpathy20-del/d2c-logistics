@@ -112,12 +112,12 @@ export class InboundController {
     return brandContext.run({ brandId }, () => this.inbound.receive(this.inbound.fromWoo(body)));
   }
 
-  /** Switch-over: orders already booked on Velocity/Shiprocket, never to be booked again here. */
+  /** Switch-over: orders already booked on the brand's previous platform, never to be booked again here. */
   @Roles(...SHIPPERS)
   @Post('switch-over/booked-elsewhere')
   importElsewhere(@Body() body: { csv?: unknown; platform?: unknown }) {
     if (typeof body?.csv !== 'string' || !body.csv.trim() || body.csv.length > 2_000_000) throw new BadRequestException('Paste the order numbers (and AWBs), one per line');
-    return this.inbound.importBookedElsewhere(body.csv, typeof body.platform === 'string' ? body.platform : 'VELOCITY');
+    return this.inbound.importBookedElsewhere(body.csv, typeof body.platform === 'string' ? body.platform : 'PREVIOUS PLATFORM');
   }
 
   @Roles(...SHIPPERS)
