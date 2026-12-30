@@ -235,6 +235,8 @@ model Order {
   invoiceNumber    String?
   invoiceAt        DateTime?
   rtoRisk          Int? // 0-100, rule-based first
+  /// Evidence audit: the rules that fired, kept so each rule can be checked against what really happened.
+  rtoReasons       String[]    @default([])
   /// D6: address score 0-100 at intake, and what is missing in plain words
   addressScore     Int?
   addressMissing   String[]    @default([])
@@ -294,6 +296,10 @@ model Shipment {
   /// One order in several boxes: how many, and the AWB of each box after the first.
   boxCount         Int             @default(1)
   childAwbs        String[]        @default([])
+  /// Audit M5: child AWBs with a delivery scan; the order is delivered only when every box is.
+  childDelivered   String[]        @default([])
+  /// Audit L6: the e-way bill's validity (1 day per 200 km from pickup); a case opens before it runs out.
+  ewayValidUntil   DateTime?
   /// Delivery code (OTP) the customer gives the executive, for high-value prepaid parcels.
   deliveryCode     String?
   /// One reason code for the last failed delivery or return (common/reason-code.ts), whatever the courier wrote.
@@ -788,8 +794,11 @@ model AgentMessage {
   role      String // USER, AGENT
   body      String
   data      Json? // structured result: counts, links, pending approval id
+  /// Audit M2: a routine (9 am lists, summary, briefing) is posted once per brand and key, even if two job runs overlap.
+  routineKey String?
   createdAt DateTime @default(now())
 
+  @@unique([brandId, routineKey])
   @@index([brandId, createdAt])
 }
 
@@ -1007,10 +1016,21 @@ model WalletEntry {
   reference    String?
   note         String?
   createdBy    String?
+  /// Audit H1/H2: entries that may happen only once (one refund per parcel, one recharge per UTR) carry a unique key.
+  onceKey      String?  @unique
   createdAt    DateTime @default(now())
 
   @@index([brandId, createdAt])
   @@index([shipmentId])
+}
+
+/// Audit H3: each payment gateway event (and each refund) is applied once, however often it is delivered.
+model PaymentEventSeen {
+  id        String   @id
+  brandId   String
+  createdAt DateTime @default(now())
+
+  @@index([brandId, createdAt])
 }
 
 /// COD collected for a brand, paid out to it (bank transfer or into its wallet).

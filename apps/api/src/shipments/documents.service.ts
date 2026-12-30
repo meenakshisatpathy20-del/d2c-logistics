@@ -95,6 +95,8 @@ export class DocumentsService {
   /** Gives the order its invoice number once: the next in the brand's series for this financial year. */
   private async numberFor(orderId: string, brandId: string, now = new Date()) {
     return this.prisma.$transaction(async (tx) => {
+      // Audit M1: the order's row is locked, so two label prints at once give it one number, not two.
+      await tx.$queryRaw`SELECT 1 FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
       const o = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { invoiceNumber: true, invoiceAt: true } });
       if (o.invoiceNumber) return { number: o.invoiceNumber, at: o.invoiceAt ?? now };
       const b = await tx.brand.update({ where: { id: brandId }, data: { invoiceSeq: { increment: 1 } }, select: { invoiceSeq: true, invoicePrefix: true } });

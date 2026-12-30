@@ -13,6 +13,8 @@ const PackedSchema = z.object({ shipmentIds: z.array(z.string().min(5)).min(1).m
 const PhotoSchema = z.object({ dataUrl: z.string().max(5_000_000) });
 const HandoverSchema = z.object({
   count: z.number().int().min(1, 'How many parcels did you hand over?').max(500),
+  /** Offline handover: when it really happened, saved on the phone and sent once back online (up to 24 h ago). */
+  at: z.coerce.date().optional(),
   name: z.string().trim().min(2, "Write the pickup executive's name").max(80),
   phone: z
     .string()
@@ -63,7 +65,10 @@ export class VendorController {
   @HttpCode(200)
   handover(@Param('id') id: string, @Body() body: unknown, @Req() req: Req) {
     const h = parse(HandoverSchema, body);
-    return this.vendor.handOver(actor(req), id, { count: h.count, name: h.name, phone: h.phone || undefined });
+    const now = new Date();
+    // A time from the phone is used only if it is in the last 24 hours and not in the future.
+    const at = h.at && h.at.getTime() <= now.getTime() + 60_000 && now.getTime() - h.at.getTime() <= 24 * 3_600_000 ? h.at : now;
+    return this.vendor.handOver(actor(req), id, { count: h.count, name: h.name, phone: h.phone || undefined }, at);
   }
 
   @Roles('VENDOR')

@@ -22,6 +22,8 @@ export const PaymentEventSchema = z.object({
   gateway: z.string().trim().max(30).optional(),
   errorCode: z.string().trim().max(60).optional(),
   at: z.coerce.date().optional(),
+  /** The gateway's own id for a refund, so a refund delivered twice is counted once. */
+  refundId: z.string().trim().max(80).optional(),
 });
 export type PaymentEvent = z.infer<typeof PaymentEventSchema>;
 
@@ -63,15 +65,24 @@ export class PaymentsService {
   async event(e: PaymentEvent, now = new Date()) {
     const brandId = await this.brands.currentBrandId();
     const at = e.at ?? now;
-    const existing = await this.prisma.payment.findUnique({ where: { brandId_reference: { brandId, reference: e.reference } } });
+    // Audit H3: one transaction with the payment's row locked, so a refund and a late "captured" never
+    // overwrite each other, and a refund delivered twice is applied once.
+    const existing = await this.prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`INSERT INTO "PaymentEventSeen" ("id", "brandId") VALUES (${`lock:${brandId}:${e.reference}`}, ${brandId}) ON CONFLICT ("id") DO NOTHING`;
+    await tx.$queryRaw`SELECT 1 FROM "PaymentEventSeen" WHERE "id" = ${`lock:${brandId}:${e.reference}`} FOR UPDATE`;
+    const existing = await tx.payment.findUnique({ where: { brandId_reference: { brandId, reference: e.reference } } });
+    if (e.event === 'refund.processed' && e.refundId) {
+      const fresh = await tx.paymentEventSeen.createMany({ data: [{ id: `refund:${brandId}:${e.reference}:${e.refundId}`, brandId }], skipDuplicates: true });
+      if (!fresh.count) return existing;
+    }
     if (e.event === 'payment.reversed') {
       // A chargeback or reversal: the money left us, the same as a full refund.
       if (!existing) throw new BadRequestException(`No payment ${e.reference} to reverse`);
-      await this.prisma.payment.update({ where: { id: existing.id }, data: { refundedAmount: existing.amount, status: 'REFUNDED', refundedAt: at } });
+      await tx.payment.update({ where: { id: existing.id }, data: { refundedAmount: existing.amount, status: 'REFUNDED', refundedAt: at } });
     } else if (e.event === 'refund.processed') {
       if (!existing) throw new BadRequestException(`No payment ${e.reference} to refund`);
       const refunded = Math.min(Number(existing.amount), Number(existing.refundedAmount) + e.amount);
-      await this.prisma.payment.update({
+      await tx.payment.update({
         where: { id: existing.id },
         data: { refundedAmount: refunded, status: refunded + 1 >= Number(existing.amount) ? 'REFUNDED' : 'PARTIALLY_REFUNDED', refundedAt: at },
       });
@@ -90,9 +101,11 @@ export class PaymentsService {
       // A refund already recorded is never undone by a late "captured" retry.
       // Nor does a late "authorized" downgrade money that was already captured.
       const keep = existing && (existing.status.includes('REFUNDED') || (existing.status === 'CAPTURED' && data.status === 'AUTHORIZED'));
-      if (existing) await this.prisma.payment.update({ where: { id: existing.id }, data: keep ? { orderNumber: e.orderNumber } : data });
-      else await this.prisma.payment.create({ data: { ...data, brandId, reference: e.reference, createdAt: now } });
+      if (existing) await tx.payment.update({ where: { id: existing.id }, data: keep ? { orderNumber: e.orderNumber } : data });
+      else await tx.payment.create({ data: { ...data, brandId, reference: e.reference, createdAt: now } });
     }
+    return existing;
+    });
     return this.recheck(brandId, existing?.orderNumber ?? e.orderNumber, now, `${e.event} ${e.reference}`);
   }
 
@@ -121,6 +134,7 @@ export class PaymentsService {
       event,
       orderNumber: orderNumber || 'UNKNOWN',
       reference: str(pay.id ?? ''),
+      refundId: refund && event === 'refund.processed' && refund.id ? str(refund.id) : undefined,
       amount: paise / 100,
       method: pay.method ? str(pay.method) : undefined,
       payee: pay.vpa ? str(pay.vpa) : undefined,

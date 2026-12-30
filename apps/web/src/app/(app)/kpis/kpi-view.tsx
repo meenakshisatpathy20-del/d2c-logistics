@@ -5,6 +5,7 @@ import { Gauge } from "lucide-react";
 import { Card } from "@/components/ui/primitives";
 import { getKpis, type QualityRow } from "@/lib/api";
 import { useLive } from "@/lib/use-live";
+import { EvidenceView } from "./evidence-view";
 import { GoalsView } from "./goals-view";
 
 const tone = (score: number) => (score >= 90 ? "text-emerald-700 bg-emerald-50" : score >= 75 ? "text-amber-700 bg-amber-50" : "text-red-700 bg-red-50");
@@ -68,6 +69,7 @@ export function KpiView() {
         <h2 className="text-[17px] font-semibold text-ink">Is it working? Last {data.days} days</h2>
       </div>
       <GoalsView />
+      <EvidenceView />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Cases that were right" value={data.casePrecisionPct === null ? "—" : `${data.casePrecisionPct}%`} hint={`${data.casesJudged} judged by a person`} />
         <Tile label="Time to take a case on" value={hrs(data.medianHoursToAcknowledge)} hint="Half of cases are taken on faster" />

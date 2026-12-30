@@ -3,7 +3,14 @@ import { AlertsService } from '../alerts/alerts.service.js';
 import { BrandService } from '../common/brand.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { APPROVALS_PER_PERSON_HOUR, BREAKER, breakerOpen, type Confidence, GROUP_MESSAGES_PER_HOUR, modeNow, SAMPLE_SHARE, SAMPLE_WEEK_MIN, sureEnough, TOOLS } from './guard.js';
+import { APPROVALS_PER_PERSON_HOUR, BREAKER, breakerOpen, type Confidence, GROUP_ALL_PER_HOUR, GROUP_MESSAGES_PER_HOUR, modeNow, SAMPLE_SHARE, SAMPLE_WEEK_MIN, sureEnough, TOOLS } from './guard.js';
+
+/** Batch triage: digest items under this many rupees may be approved together. */
+export const LOW_RISK_BELOW = Number(process.env.LOW_RISK_BELOW ?? 50);
+const BATCH_MAX = 50;
+/** Never batched, whatever the amount: a person decides each one (refunds and cancellations above all). */
+const NEVER_BATCH = new Set(['refund_customer', 'cancel_order', 'switch_courier', 'REFUND', 'CANCEL_ORDER', 'SWITCH_COURIER']);
+export const lowRisk = (a: { kind: string; amount: unknown; needs: number }) => a.amount !== null && Number(a.amount) < LOW_RISK_BELOW && a.needs < 2 && !NEVER_BATCH.has(a.kind);
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -69,7 +76,14 @@ export class GuardService {
       return { done: false, outcome: 'ABSTAINED', decisionId: x.id, why: [`confidence below ${tool.minConfidence?.toLowerCase()}`] };
     }
     const { reversed, decided } = await this.record(d.brandId, d.tool, d.now);
-    const overLimit = d.tool === 'chase_in_group' && d.courierCode ? (await this.groupMessagesLastHour(d.brandId, d.courierCode, d.now)) >= GROUP_MESSAGES_PER_HOUR : false;
+    // Audit H6: chasing has its own 20 an hour; replies count too, so a flood of courier messages
+    // cannot make the agent flood the group back (and get the company number banned).
+    const overLimit =
+      d.courierCode && d.tool === 'chase_in_group'
+        ? (await this.groupMessagesLastHour(d.brandId, d.courierCode, d.now, ['chase_in_group'])) >= GROUP_MESSAGES_PER_HOUR
+        : d.courierCode && d.tool === 'reply_in_group'
+          ? (await this.groupMessagesLastHour(d.brandId, d.courierCode, d.now, ['chase_in_group', 'reply_in_group'])) >= GROUP_ALL_PER_HOUR
+          : false;
     const m = modeNow(tool, { amount: d.amount, now: d.now, reversed, decided, overLimit });
     if (m.mode === 'AUTO') {
       const result = await d.run();
@@ -134,6 +148,30 @@ export class GuardService {
     }
   }
 
+  /**
+   * Batch triage: a person approves, in one go, the small digest items they are looking at: each under
+   * ₹50, one-person, never a refund or cancellation. Each runs through the same single approval as a
+   * tap would, and each gets its own audit entry, so the record is the same as approving them one by one.
+   */
+  async batchApproveLowRisk(ids: string[], actor: Actor, now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const rows = await this.prisma.agentApproval.findMany({ where: { brandId, id: { in: ids.slice(0, BATCH_MAX) }, status: 'PENDING', digest: true } });
+    const batchId = `batch_${now.getTime().toString(36)}_${actor.id.slice(-6)}`;
+    const results: { id: string; status: string; result: string }[] = [];
+    for (const a of rows) {
+      if (!lowRisk(a)) {
+        results.push({ id: a.id, status: 'SKIPPED', result: 'Not low-risk: decide it on its own' });
+        continue;
+      }
+      const r = await this.decide(a.id, true, actor, now).catch((e: Error) => ({ status: 'FAILED', result: e.message }));
+      await this.prisma.auditLog.create({
+        data: { brandId, actorId: actor.id || null, action: 'AGENT_APPROVAL_BATCH', entityType: 'AgentApproval', entityId: a.id, after: { batchId, kind: a.kind, amount: a.amount === null ? null : Number(a.amount), summary: a.summary, status: r.status, result: r.result.slice(0, 300) }, createdAt: now },
+      });
+      results.push({ id: a.id, status: r.status, result: r.result });
+    }
+    return { batchId, approved: results.filter((r) => r.status === 'DONE').length, results };
+  }
+
   /** The approvals waiting for a person: evidence first. Over the budget they sit in the digest. */
   async approvals() {
     const brandId = await this.brands.currentBrandId();
@@ -148,7 +186,7 @@ export class GuardService {
     const recent = done
       .filter((a) => a.decisionId && !decisions.find((d) => d.id === a.decisionId)?.reversedAt)
       .map((a) => ({ ...card(a), decisionId: a.decisionId!, result: a.result, undoBy: new Date(a.decidedAt!.getTime() + UNDO_MINUTES * 60_000) }));
-    return { now: rows.filter((a) => !a.digest).map(card), digest: rows.filter((a) => a.digest).map(card), recent };
+    return { now: rows.filter((a) => !a.digest).map(card), digest: rows.filter((a) => a.digest).map((a) => ({ ...card(a), lowRisk: lowRisk(a) })), recent, lowRiskBelow: LOW_RISK_BELOW };
   }
 
   /** J6: a person says an agent decision was wrong (or the case it closed was reopened). */
@@ -274,8 +312,8 @@ export class GuardService {
   }
 
   /** F2: unprompted messages to one courier group in the last hour (answers in a conversation do not count). */
-  private groupMessagesLastHour(brandId: string, courierCode: string, now: Date) {
-    return this.prisma.agentDecision.count({ where: { brandId, courierCode, tool: 'chase_in_group', outcome: 'DONE', createdAt: { gte: new Date(now.getTime() - HOUR), lte: now } } });
+  private groupMessagesLastHour(brandId: string, courierCode: string, now: Date, tools: string[]) {
+    return this.prisma.agentDecision.count({ where: { brandId, courierCode, tool: { in: tools }, outcome: 'DONE', createdAt: { gte: new Date(now.getTime() - HOUR), lte: now } } });
   }
 
   private async breakerAlert(brandId: string, tool: string, reversed: number, decided: number, now: Date) {

@@ -15,7 +15,25 @@ until node "$PRISMA" migrate deploy; do
   n=$((n+1)); [ "$n" -ge 12 ] && echo "Database not reachable" && exit 1
   echo "Database not ready, retrying in 10 s ($n/12)"; sleep 10
 done
-node "$TSX" prisma/seed.ts
+# Base data. Safe to repeat; with two copies starting at once one may clash, which must not stop the boot.
+# SKIP_SEED=true skips it once the database is set up.
+if [ "${SKIP_SEED:-false}" != "true" ]; then
+  node "$TSX" prisma/seed.ts || echo "Seed did not finish (another copy may be running it); continuing"
+fi
 API_PORT=4000 node dist/main &
+API_PID=$!
+# The website starts once the API answers, so the first visitors never see a 502.
+n=0
+until node -e "fetch('http://localhost:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; do
+  n=$((n+1)); [ "$n" -ge 60 ] && echo "API did not start" && exit 1
+  kill -0 "$API_PID" 2>/dev/null || { echo "API stopped while starting"; exit 1; }
+  sleep 1
+done
 cd ../web
-API_INTERNAL_URL="${API_INTERNAL_URL:-http://localhost:4000}" exec node "$NEXT" start -p "${PORT:-8080}"
+API_INTERNAL_URL="${API_INTERNAL_URL:-http://localhost:4000}" node "$NEXT" start -p "${PORT:-8080}" &
+WEB_PID=$!
+# If either stops, the container stops too, so the host restarts it instead of serving half an app.
+while kill -0 "$API_PID" 2>/dev/null && kill -0 "$WEB_PID" 2>/dev/null; do sleep 5; done
+echo "API or website stopped; exiting so the host restarts the app"
+kill "$API_PID" "$WEB_PID" 2>/dev/null || true
+exit 1

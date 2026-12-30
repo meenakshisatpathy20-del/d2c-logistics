@@ -53,7 +53,7 @@ export const BrandTaxSchema = z.object({
     .regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, 'GSTIN is 15 characters, like 27ABCDE1234F1Z5')
     .optional(),
   gstRate: z.number().refine((v) => [0, 3, 5, 12, 18, 28].includes(v), 'GST rate is 0, 3, 5, 12, 18 or 28').optional(),
-  invoicePrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,10}$/, 'Prefix: 2 to 10 letters or numbers').optional(),
+  invoicePrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,5}$/, 'Prefix: 2 to 5 letters or numbers (a GST invoice number may have at most 16 characters)').optional(),
   /** Prepaid orders worth this much or more need the customer's delivery code at the door (0 = every prepaid order). */
   deliveryCodeAbove: z.number().min(0).max(10_000_000).optional(),
 });

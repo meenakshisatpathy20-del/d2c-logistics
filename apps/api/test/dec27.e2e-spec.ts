@@ -109,7 +109,9 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     const r = await pdf(`/api/shipments/${s.id}/invoice.pdf`).expect(200).expect('content-type', /pdf/);
     expect((r.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
     const first = (await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } })).invoiceNumber;
-    expect(first).toMatch(/^INV\/20\d\d-\d\d\/\d{5}$/);
+    // Audit H7: CGST Rule 46(b) allows 16 characters at most.
+    expect(first).toMatch(/^INV\/\d{4}\/\d{5}$/);
+    expect(first!.length).toBeLessThanOrEqual(16);
     await pdf(`/api/shipments/${s.id}/invoice.pdf`).expect(200);
     expect((await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } })).invoiceNumber).toBe(first);
 

@@ -1,13 +1,15 @@
 "use client";
 
 import clsx from "clsx";
+import { DemoLogins } from "@/components/ui/demo-logins";
 import { ArrowLeft, CalendarDays, PhoneCall, Volume2, Check, Clock, CreditCard, Crosshair, Languages, MapPin, MessageCircle, PackageCheck, PackageX, Phone, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Logo } from "@/components/ui/logo";
 import { API_URL } from "@/lib/api";
-import { readableBrand } from "@/lib/contrast";
+import { BottomDrawer } from "@/components/ui/drawer";
+import { brandSwatch, readableBrand } from "@/lib/contrast";
 import { PortalBar } from "@/components/ui/portal-bar";
 
 type View = {
@@ -278,7 +280,7 @@ export function TrackView() {
                     ["order", "One order number"],
                   ] as const
                 ).map(([m, label]) => (
-                  <button key={m} role="tab" aria-selected={mode === m} onClick={() => switchMode(m)} className={clsx("h-10 rounded-xl", mode === m ? "bg-white text-navy" : "text-white/90")}>
+                  <button key={m} role="tab" aria-selected={mode === m} onClick={() => switchMode(m)} className={clsx("h-10 rounded-xl", mode === m ? "bg-white text-navy" : "text-white")}>
                     {label}
                   </button>
                 ))}
@@ -289,6 +291,17 @@ export function TrackView() {
                   <input className={input} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your mobile number" inputMode="tel" aria-label="Mobile number" required />
                   <button disabled={busy} className="h-12 w-full rounded-2xl bg-brand-yellow text-[16px] font-bold text-navy disabled:opacity-60">{busy ? "Finding…" : mode === "phone" ? "Send me a code" : "Find my order"}</button>
                 </form>
+              ) : null}
+              {!challenge ? (
+                <DemoLogins
+                  kind="customer"
+                  tone="dark"
+                  onPick={(o, ph) => {
+                    switchMode("order");
+                    setRef(o);
+                    setPhone(ph);
+                  }}
+                />
               ) : (
                 <form onSubmit={verify} className="mt-3 space-y-3">
                   <p className="text-[14px] text-white/85">We sent a 6-digit code to {challenge.sentTo}.</p>
@@ -402,9 +415,13 @@ function OrderCard({ v }: { v: View }) {
 
 /** I4: the screen a message link opens on (?do=…). */
 const JUMP: Record<string, Kind> = { day: "RESCHEDULE", reattempt: "REATTEMPT", pay: "PAY_ONLINE", question: "QUESTION", return: "RETURN" };
+/** What goes in the "Change delivery details" sheet: the screen itself shows the parcel and one thing to do. */
+const DRAWER_KINDS: Kind[] = ["RESCHEDULE", "ADDRESS", "PHONE"];
 
 function Actions({ v, token, onDone, jump }: { v: View; token: string; onDone: () => void; jump?: string | null }) {
   const [open, setOpen] = useState<Kind | null>(jump && JUMP[jump] ? JUMP[jump] : null);
+  // Progressive disclosure: delivery changes live in a bottom sheet, opened by one button.
+  const [sheet, setSheet] = useState(jump === "time" || (!!jump && DRAWER_KINDS.includes(JUMP[jump])));
   useEffect(() => {
     // The delivery-time and rating boxes are always open: scroll to them.
     const el = jump === "time" ? document.getElementById("delivery-time") : jump === "rate" ? document.getElementById("rate") : jump && JUMP[jump] ? document.getElementById(`act-${JUMP[jump]}`) : null;
@@ -490,6 +507,7 @@ function Actions({ v, token, onDone, jump }: { v: View; token: string; onDone: (
       });
       setMsg(r.message);
       setDone(r.reference ?? null);
+      if (open && DRAWER_KINDS.includes(open)) setSheet(false);
       setOpen(null);
       setText("");
       setPin(null);
@@ -500,6 +518,80 @@ function Actions({ v, token, onDone, jump }: { v: View; token: string; onDone: (
       setBusy(false);
     }
   };
+
+  const card = (o: (typeof options)[number]) => {
+    const Icon = o.icon;
+    const isMain = o.kind === main;
+    return (
+      <div key={o.kind} id={`act-${o.kind}`} className={clsx("overflow-hidden rounded-2xl border bg-white", isMain ? "border-brand-orange" : "border-line")} style={isMain && readableBrand(v.brand.color) ? { borderColor: readableBrand(v.brand.color)! } : undefined}>
+        <button
+          onClick={() => setOpen(open === o.kind ? null : o.kind)}
+          aria-expanded={open === o.kind}
+          className={clsx("flex min-h-12 w-full items-center gap-3 px-4 py-3.5 text-left text-[15px] font-semibold", isMain ? "bg-brand-orange text-white" : "text-ink")}
+          // L15: the shop's colour on the one main action.
+          // U4: the brand colour kept: white text if it reads, dark text on a light colour, or the colour darkened.
+          style={isMain && brandSwatch(v.brand.color) ? { backgroundColor: brandSwatch(v.brand.color)!.bg, color: brandSwatch(v.brand.color)!.fg } : undefined}
+        >
+          <Icon size={18} className={isMain ? "" : "text-brand-orange"} aria-hidden /> {hi ? o.hi : o.label}
+        </button>
+        {open === o.kind ? (
+          <form onSubmit={send} className="space-y-2 border-t border-line px-4 pb-4 pt-3">
+            <StepBar step={1} hi={hi} />
+            {o.kind === "RESCHEDULE" || o.kind === "REATTEMPT" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required={o.kind === "RESCHEDULE"} aria-label="Delivery day" /> : null}
+            {o.kind === "RETURN" ? (
+              <select className={input} value={reason} onChange={(e) => setReason(e.target.value)} required aria-label="Why are you returning it?">
+                <option value="">{hi ? "वापस क्यों कर रहे हैं?" : "Why are you returning it?"}</option>
+                {Object.entries(v.returnReasons).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {hi ? (REASON_HI[k] ?? label) : label}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {o.kind === "RETURN" ? (
+              <input className={input} value={swap} onChange={(e) => setSwap(e.target.value)} maxLength={80} placeholder={hi ? "बदलना है? नया साइज़ या रंग लिखें (वरना पैसे वापस)" : "Want an exchange? Write the size or colour (leave empty for a refund)"} aria-label="Exchange for" />
+            ) : null}
+            {o.kind === "ADDRESS" ? (
+              <>
+                <input className={input} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={hi ? "मकान नंबर, गली, इलाका" : "House number, street, area"} required={!pin} aria-label="New address" />
+                <input className={input} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder={`Pincode (${v.pincode})`} inputMode="numeric" aria-label="Pincode" />
+                <button type="button" onClick={locate} disabled={locating} className={clsx("flex h-11 w-full items-center justify-center gap-2 rounded-2xl border text-[14px] font-bold", pin ? "border-brand-green bg-brand-green-soft text-[#0f7a3e]" : "border-line bg-white text-ink")}>
+                  <Crosshair size={16} /> {pin ? (hi ? "लोकेशन मिल गई" : "Location pinned") : locating ? "…" : hi ? "मेरी अभी की लोकेशन दें" : "Use my current location"}
+                </button>
+                <p className="text-[12px] text-muted">{hi ? "लोकेशन से डिलीवरी वाले को आपका सही दरवाज़ा मिलेगा (DIGIPIN)." : "Your pin is turned into a DIGIPIN and sent to the courier, so the delivery person finds your door."}</p>
+              </>
+            ) : null}
+            {o.kind === "PHONE" ? (
+              <input className={input} value={mobile} onChange={(e) => setMobile(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder={hi ? "10 अंकों का मोबाइल नंबर" : "10-digit mobile number"} inputMode="numeric" required aria-label="Another mobile number" />
+            ) : null}
+            <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : o.kind === "DAMAGED" ? "What was wrong? Our team will ask for photos" : o.kind === "CONFIRM_ADDRESS" || o.kind === "ADDRESS" ? (hi ? "पास की पहचान, जैसे SBI ATM के सामने (ज़रूरी नहीं)" : "Landmark, e.g. opposite SBI ATM (optional)") : "Anything we should know (optional)"} required={o.kind === "QUESTION" || o.kind === "DAMAGED"} aria-label="Message" />
+            {err ? <p className="text-[13px] font-semibold text-flag-red">{err}</p> : null}
+            <button disabled={busy} className="h-11 w-full rounded-2xl bg-brand-orange text-[15px] font-bold text-white disabled:opacity-60">{busy ? "…" : hi ? "भेजें" : "Send"}</button>
+          </form>
+        ) : null}
+      </div>
+    );
+  };
+  const shown = options.filter((o) => o.show);
+  const primary = shown.find((o) => o.kind === main) ?? null;
+  // The sheet is for a parcel still on its way that can still be changed; otherwise there is nothing to change.
+  const sheetOn = v.canChange && live;
+  const inSheet = sheetOn ? shown.filter((o) => DRAWER_KINDS.includes(o.kind) && o.kind !== main) : [];
+  const rest = shown.filter((o) => o.kind !== main && !inSheet.includes(o));
+  const closeSheet = useCallback(() => {
+    setSheet(false);
+    setOpen((k) => (k && DRAWER_KINDS.includes(k) ? null : k));
+  }, []);
+  /* I3: a person calls back, with a time we keep. */
+  const callMe = (
+    <button
+      disabled={busy || callOpen}
+      onClick={() => quick("CALL_ME")}
+      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 border-navy bg-white px-4 text-[15px] font-bold text-navy disabled:opacity-60"
+    >
+      <PhoneCall size={18} aria-hidden /> {callOpen ? (hi ? "हम आपको फ़ोन करेंगे" : "We will call you: see your requests below") : hi ? "मुझे फ़ोन करें" : "Call me"}
+    </button>
+  );
 
   return (
     <section className="mt-4 space-y-2">
@@ -530,7 +622,6 @@ function Actions({ v, token, onDone, jump }: { v: View; token: string; onDone: (
       ) : null}
       {v.return ? <ReturnBox r={v.return} hi={hi} /> : null}
       {v.canRate ? <Rate token={token} hi={hi} onDone={onDone} /> : null}
-      {v.canChange && !v.delivered ? <DeliveryTime token={token} hi={hi} slot={v.deliverySlot} alt={v.altAddress} onDone={onDone} /> : null}
       {v.addressCheck ? (
         <div className="rounded-2xl border border-brand-amber bg-brand-amber-soft px-4 py-3 text-[14px] text-[#8a4b00]">
           <p className="font-bold">Please confirm your address before we ship</p>
@@ -544,66 +635,28 @@ function Actions({ v, token, onDone, jump }: { v: View; token: string; onDone: (
           <p>{msg}</p>
         </div>
       ) : null}
-      {/* I3: a person calls back, with a time we keep. */}
-      <button
-        disabled={busy || callOpen}
-        onClick={() => quick("CALL_ME")}
-        className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 border-navy bg-white px-4 text-[15px] font-bold text-navy disabled:opacity-60"
-      >
-        <PhoneCall size={18} /> {callOpen ? (hi ? "हम आपको फ़ोन करेंगे" : "We will call you: see your requests below") : hi ? "मुझे फ़ोन करें" : "Call me"}
-      </button>
-      {[...options.filter((o) => o.show && o.kind === main), ...options.filter((o) => o.show && o.kind !== main)].map((o) => {
-        const Icon = o.icon;
-        const isMain = o.kind === main;
-        return (
-          <div key={o.kind} id={`act-${o.kind}`} className={clsx("overflow-hidden rounded-2xl border bg-white", isMain ? "border-brand-orange" : "border-line")} style={isMain && readableBrand(v.brand.color) ? { borderColor: readableBrand(v.brand.color)! } : undefined}>
-            <button
-              onClick={() => setOpen(open === o.kind ? null : o.kind)}
-              aria-expanded={open === o.kind}
-              className={clsx("flex min-h-12 w-full items-center gap-3 px-4 py-3.5 text-left text-[15px] font-semibold", isMain ? "bg-brand-orange text-white" : "text-ink")}
-              // L15: the shop's colour on the one main action.
-              style={isMain && readableBrand(v.brand.color) ? { backgroundColor: readableBrand(v.brand.color)! } : undefined}
-            >
-              <Icon size={18} className={isMain ? "text-white" : "text-brand-orange"} /> {hi ? o.hi : o.label}
-            </button>
-            {open === o.kind ? (
-              <form onSubmit={send} className="space-y-2 border-t border-line px-4 pb-4 pt-3">
-                <StepBar step={1} hi={hi} />
-                {o.kind === "RESCHEDULE" || o.kind === "REATTEMPT" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required={o.kind === "RESCHEDULE"} aria-label="Delivery day" /> : null}
-                {o.kind === "RETURN" ? (
-                  <select className={input} value={reason} onChange={(e) => setReason(e.target.value)} required aria-label="Why are you returning it?">
-                    <option value="">{hi ? "वापस क्यों कर रहे हैं?" : "Why are you returning it?"}</option>
-                    {Object.entries(v.returnReasons).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {hi ? (REASON_HI[k] ?? label) : label}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-                {o.kind === "RETURN" ? (
-                  <input className={input} value={swap} onChange={(e) => setSwap(e.target.value)} maxLength={80} placeholder={hi ? "बदलना है? नया साइज़ या रंग लिखें (वरना पैसे वापस)" : "Want an exchange? Write the size or colour (leave empty for a refund)"} aria-label="Exchange for" />
-                ) : null}
-                {o.kind === "ADDRESS" ? (
-                  <>
-                    <input className={input} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={hi ? "मकान नंबर, गली, इलाका" : "House number, street, area"} required={!pin} aria-label="New address" />
-                    <input className={input} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder={`Pincode (${v.pincode})`} inputMode="numeric" aria-label="Pincode" />
-                    <button type="button" onClick={locate} disabled={locating} className={clsx("flex h-11 w-full items-center justify-center gap-2 rounded-2xl border text-[14px] font-bold", pin ? "border-brand-green bg-brand-green-soft text-[#0f7a3e]" : "border-line bg-white text-ink")}>
-                      <Crosshair size={16} /> {pin ? (hi ? "लोकेशन मिल गई" : "Location pinned") : locating ? "…" : hi ? "मेरी अभी की लोकेशन दें" : "Use my current location"}
-                    </button>
-                    <p className="text-[12px] text-muted">{hi ? "लोकेशन से डिलीवरी वाले को आपका सही दरवाज़ा मिलेगा (DIGIPIN)." : "Your pin is turned into a DIGIPIN and sent to the courier, so the delivery person finds your door."}</p>
-                  </>
-                ) : null}
-                {o.kind === "PHONE" ? (
-                  <input className={input} value={mobile} onChange={(e) => setMobile(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder={hi ? "10 अंकों का मोबाइल नंबर" : "10-digit mobile number"} inputMode="numeric" required aria-label="Another mobile number" />
-                ) : null}
-                <textarea className={clsx(input, "h-24 py-3")} value={text} onChange={(e) => setText(e.target.value)} placeholder={o.kind === "QUESTION" ? "Your question" : o.kind === "DAMAGED" ? "What was wrong? Our team will ask for photos" : o.kind === "CONFIRM_ADDRESS" || o.kind === "ADDRESS" ? (hi ? "पास की पहचान, जैसे SBI ATM के सामने (ज़रूरी नहीं)" : "Landmark, e.g. opposite SBI ATM (optional)") : "Anything we should know (optional)"} required={o.kind === "QUESTION" || o.kind === "DAMAGED"} aria-label="Message" />
-                {err ? <p className="text-[13px] font-semibold text-flag-red">{err}</p> : null}
-                <button disabled={busy} className="h-11 w-full rounded-2xl bg-brand-orange text-[15px] font-bold text-white disabled:opacity-60">{busy ? "…" : hi ? "भेजें" : "Send"}</button>
-              </form>
-            ) : null}
-          </div>
-        );
-      })}
+      {primary ? card(primary) : null}
+      {sheetOn ? (
+        <button
+          type="button"
+          onClick={() => setSheet(true)}
+          aria-haspopup="dialog"
+          className={clsx("flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-[15px] font-bold", primary ? "border-2 border-navy bg-white text-navy" : "bg-navy text-white")}
+        >
+          <Truck size={18} aria-hidden /> {hi ? "डिलीवरी की जानकारी बदलें" : "Change delivery details"}
+        </button>
+      ) : null}
+      {!sheetOn ? callMe : null}
+      {rest.length ? <p className="pt-2 text-[13px] font-semibold text-muted">{hi ? "मदद चाहिए?" : "Need help?"}</p> : null}
+      {rest.map(card)}
+      <BottomDrawer open={sheetOn && sheet} onClose={closeSheet} title={hi ? "डिलीवरी की जानकारी बदलें" : "Change delivery details"} closeLabel={hi ? "बंद करें" : "Close"}>
+        <div className="space-y-2">
+          {err && !open ? <p className="text-[13px] font-semibold text-flag-red">{err}</p> : null}
+          {inSheet.map(card)}
+          {v.canChange && !v.delivered ? <DeliveryTime token={token} hi={hi} slot={v.deliverySlot} alt={v.altAddress} onDone={onDone} /> : null}
+          {callMe}
+        </div>
+      </BottomDrawer>
       {v.requests.length ? (
         <div className="rounded-2xl bg-white px-4 py-3">
           <p className="text-[13px] font-semibold text-ink">{hi ? "आपकी रिक्वेस्ट" : "Your requests"}</p>
@@ -783,12 +836,46 @@ function BrandMark({ b }: { b: View["brand"] }) {
   );
 }
 
-/** I1/L10: the order read out loud, for people who find reading hard. Hindi or English. */
+/** Voices the phone has; they load late on Android Chrome, so this waits for them once. */
+function useVoices() {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[] | null>(null);
+  useEffect(() => {
+    const has = typeof window !== "undefined" && "speechSynthesis" in window;
+    const read = () => setVoices(has ? window.speechSynthesis.getVoices() : []);
+    if (has) window.speechSynthesis.addEventListener("voiceschanged", read);
+    // Read once at once (as a task), then again after 1.5 s: some phones never fire voiceschanged.
+    const first = setTimeout(read, 0);
+    const t = setTimeout(read, 1500);
+    return () => {
+      if (has) window.speechSynthesis.removeEventListener("voiceschanged", read);
+      clearTimeout(first);
+      clearTimeout(t);
+    };
+  }, []);
+  return voices;
+}
+
+/** M8: the best voice for a language: an exact match (hi-IN), then any of that language (hi). */
+export function pickVoice(voices: SpeechSynthesisVoice[], lang: string) {
+  const want = lang.toLowerCase();
+  return voices.find((x) => x.lang.toLowerCase().replace("_", "-") === want) ?? voices.find((x) => x.lang.toLowerCase().startsWith(want.split("-")[0])) ?? null;
+}
+
+/**
+ * I1/L10: the order read out loud, for people who find reading hard. Hindi or English.
+ * M8: a phone with no Hindi voice reads it in English (and says so) instead of mangling Hindi with
+ * an English voice; with no speech at all the button is not shown.
+ */
 function Listen({ v }: { v: View }) {
   const [on, setOn] = useState(false);
-  const hi = v.language === "hi";
+  const [note, setNote] = useState<string | null>(null);
+  const voices = useVoices();
+  const wantHi = v.language === "hi";
+  if (voices === null || typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const hiVoice = pickVoice(voices, "hi-IN");
+  // Voices can be empty on a desktop browser that speaks with its default: then try, and let onerror tell us.
+  const hi = wantHi && (hiVoice !== null || voices.length === 0);
   const say = () => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     if (on) {
       window.speechSynthesis.cancel();
       return setOn(false);
@@ -798,15 +885,38 @@ function Listen({ v }: { v: View }) {
     const cash = v.payOnDelivery > 0 && !v.delivered ? (hi ? `डिलीवरी पर ${v.payOnDelivery} रुपये देने हैं.` : `Please keep ${v.payOnDelivery} rupees ready.`) : "";
     const u = new SpeechSynthesisUtterance(`${head}. ${when} ${cash}`);
     u.lang = hi ? "hi-IN" : "en-IN";
+    const voice = hi ? hiVoice : pickVoice(voices, "en-IN") ?? pickVoice(voices, "en-GB");
+    try {
+      if (voice) u.voice = voice;
+    } catch {
+      // A browser that will not take this voice still reads with its default one.
+    }
     u.rate = 0.95;
     u.onend = () => setOn(false);
-    window.speechSynthesis.speak(u);
-    setOn(true);
+    u.onerror = () => {
+      setOn(false);
+      setNote(wantHi ? "इस फ़ोन पर आवाज़ नहीं चल पाई।" : "This phone could not read it out.");
+    };
+    if (wantHi && !hi) setNote("इस फ़ोन में हिंदी आवाज़ नहीं है, इसलिए अंग्रेज़ी में सुना रहे हैं।");
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(u);
+      setOn(true);
+    } catch {
+      setNote(wantHi ? "इस फ़ोन पर आवाज़ नहीं चल पाई।" : "This phone could not read it out.");
+    }
   };
   return (
-    <button onClick={say} aria-pressed={on} aria-label={hi ? "सुनें" : "Listen"} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-black/25 px-3 text-[13px] font-semibold">
-      <Volume2 size={16} /> {on ? (hi ? "रोकें" : "Stop") : hi ? "सुनें" : "Listen"}
-    </button>
+    <div className="flex shrink-0 flex-col items-end gap-1">
+      <button onClick={say} aria-pressed={on} aria-label={wantHi ? "सुनें" : "Listen"} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-black/25 px-3 text-[13px] font-semibold">
+        <Volume2 size={16} aria-hidden /> {on ? (wantHi ? "रोकें" : "Stop") : wantHi ? "सुनें" : "Listen"}
+      </button>
+      {note ? (
+        <p role="status" className="max-w-[180px] text-right text-[11.5px] text-white">
+          {note}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

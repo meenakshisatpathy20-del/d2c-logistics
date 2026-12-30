@@ -1,7 +1,9 @@
+import { ruleCodes } from '../common/rto-risk.js';
 import { zoneType } from '../common/zone.js';
 import { RiskService } from './risk.service.js';
 import { randomInt } from 'node:crypto';
-import { ewayMessage, needsEway } from '../common/eway.js';
+import { ewayMessage, ewayValidUntil, needsEway } from '../common/eway.js';
+import { cityOf, distanceKm } from '../tracking/places.js';
 import { termsFor } from '../couriers/claims.js';
 import { langOf, sendCustomerUpdate } from '../alerts/customer-updates.js';
 import { AlertsService } from '../alerts/alerts.service.js';
@@ -169,6 +171,7 @@ export class ShipmentsService {
       // The store's own item list (names, SKUs, quantities) is kept; a hand-typed product replaces it.
       items: !input.productName && Array.isArray(existing?.items) && existing.items.length ? (existing.items as Prisma.InputJsonValue) : [{ name: input.productName ?? 'Order items', qty: 1, price: input.orderValue }],
       rtoRisk: risk.score,
+      rtoReasons: ruleCodes(risk.reasons),
       addressScore: address.score,
       addressMissing: address.missing.filter((m) => !m.includes('optional')),
       ...(ewayBill ? { ewayBill } : {}),
@@ -304,6 +307,7 @@ export class ShipmentsService {
           chargedWeightG: booked.chargedWeightGrams,
           boxCount: input.boxes ?? 1,
           childAwbs: booked.childAwbs ?? [],
+          ewayValidUntil: ewayBill ? ewayValidUntil(now, ((a, b) => (a && b ? distanceKm(a.at, b.at) : null))(cityOf(warehouse.city), cityOf(input.city))) : null,
           // High-value prepaid: the customer gives this code at the door, so "delivered, not received" cannot happen quietly.
           deliveryCode: input.paymentMode === 'PREPAID' && input.orderValue >= Number((await tx.brand.findUniqueOrThrow({ where: { id: brandId }, select: { deliveryCodeAbove: true } })).deliveryCodeAbove) ? String(randomInt(1000, 10000)) : null,
           etaDays: picked.etaDays,

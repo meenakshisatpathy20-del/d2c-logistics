@@ -1,5 +1,5 @@
 import { RiskService } from './risk.service.js';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import type { Prisma } from '../generated/prisma/client.js';
 import { BrandService } from '../common/brand.service.js';
@@ -381,13 +381,10 @@ export class OrdersService {
     }
     await this.prisma.$transaction(async (tx) => {
       if (s) {
-        await tx.shipment.update({
-          where: { id: s.id },
-          data: {
-            status: 'CANCELLED',
-            events: { create: { status: 'CANCELLED', location: null, remark: `Cancelled: ${reason}`, occurredAt: now, receivedAt: now } },
-          },
-        });
+        // Audit H1: claimed inside the transaction, so two cancels at once refund the wallet once.
+        const claimed = await tx.shipment.updateMany({ where: { id: s.id, status: { not: 'CANCELLED' } }, data: { status: 'CANCELLED' } });
+        if (!claimed.count) throw new ConflictException('This parcel was already cancelled');
+        await tx.trackingEvent.create({ data: { shipmentId: s.id, status: 'CANCELLED', location: null, remark: `Cancelled: ${reason}`, occurredAt: now, receivedAt: now } });
         if (s.pickupId) await tx.pickup.update({ where: { id: s.pickupId }, data: { parcelCount: { decrement: 1 } } });
         await this.billing.refundShipment(tx, brandId, s, now);
         await tx.redFlag.updateMany({ where: { shipmentId: s.id, resolvedAt: null }, data: { resolvedAt: now, note: 'Shipment cancelled' } });

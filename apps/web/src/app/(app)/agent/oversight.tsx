@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { ShieldCheck } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Card } from "@/components/ui/primitives";
-import { type ApprovalCard, checkDecision, decideAgent, getAgentDecisions, getAgentKpis, getApprovalCards, getToCheck, getTrackRecord, reverseDecision } from "@/lib/api";
+import { type ApprovalCard, checkDecision, batchApproveLowRisk, decideAgent, getAgentDecisions, getAgentKpis, getApprovalCards, getToCheck, getTrackRecord, reverseDecision } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { useLive } from "@/lib/use-live";
 
@@ -112,8 +112,33 @@ export function Oversight() {
             </div>
           ) : null}
           {cards.data?.digest.length ? (
-            <details className="mt-4">
+            <details className="mt-4" open={cards.data.digest.some((a) => a.lowRisk)}>
               <summary className="cursor-pointer text-[13px] font-semibold text-ink-2">In the digest ({cards.data.digest.length}): more than one person should handle in an hour</summary>
+              {(() => {
+                const low = cards.data.digest.filter((a) => a.lowRisk);
+                if (!low.length) return null;
+                const total = low.reduce((n, a) => n + (a.amount ?? 0), 0);
+                return (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-green bg-brand-green-soft px-3 py-2">
+                    <p className="text-[13px] text-ink">
+                      <b>{low.length}</b> low-risk item{low.length > 1 ? "s" : ""} (each under {formatINR(cards.data.lowRiskBelow ?? 50)}, {formatINR(total)} in all). Each is approved and logged on its own.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        go("batch", async () => {
+                          const r = await batchApproveLowRisk(low.map((a) => a.id));
+                          setMsg(`Approved ${r.approved} of ${low.length}. Each has its own entry in the audit log (batch ${r.batchId}).`);
+                        })
+                      }
+                      className="min-h-10 rounded-lg bg-brand-green px-3 text-[13px] font-semibold text-white disabled:opacity-50"
+                    >
+                      Batch approve low-risk (&lt; {formatINR(cards.data.lowRiskBelow ?? 50)})
+                    </button>
+                  </div>
+                );
+              })()}
               <ul className="mt-2 space-y-2">{cards.data.digest.map((a) => <Card_ key={a.id} a={a} />)}</ul>
             </details>
           ) : null}

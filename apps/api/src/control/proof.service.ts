@@ -3,6 +3,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
+/** What an old order's address reads once its customer details are removed (audit M10). */
+export const REMOVED = '[removed after 180 days]';
+
 const DAY = 86_400_000;
 const IST = 330 * 60_000;
 const istDay = (d: Date) => new Date(d.getTime() + IST).toISOString().slice(0, 10);
@@ -65,7 +68,32 @@ export class ProofService {
     if (new Date(now.getTime() + IST).getUTCHours() < 1) return null;
     this.dayDone.set(brandId, today);
     const sealed = await this.sealDay(brandId, istDay(new Date(now.getTime() - DAY)));
-    return { sealed: sealed.day, ...(await this.retention(brandId, now)) };
+    return { sealed: sealed.day, ewayExpiring: await this.ewayExpiring(brandId, now), ...(await this.retention(brandId, now)) };
+  }
+
+  /** Audit L6: a parcel still on the way whose e-way bill runs out in the next 30 hours gets one case to extend it. */
+  async ewayExpiring(brandId: string, now = new Date()) {
+    const due = await this.prisma.shipment.findMany({
+      where: { brandId, ewayValidUntil: { not: null, lte: new Date(now.getTime() + 30 * 3_600_000) }, status: { in: ['BOOKED', 'PICKUP_SCHEDULED', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'NDR'] } },
+      select: { id: true, orderId: true, awb: true, ewayValidUntil: true, order: { select: { orderNumber: true, ewayBill: true } } },
+      take: 200,
+    });
+    let opened = 0;
+    for (const s of due) {
+      if (await this.prisma.redFlag.findFirst({ where: { shipmentId: s.id, type: 'EWAY_EXPIRING', resolvedAt: null } })) continue;
+      const owner = await this.brands.ownerFor('OPS', brandId);
+      const ends = s.ewayValidUntil!.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      await this.prisma.redFlag.create({
+        data: {
+          brandId, orderId: s.orderId, shipmentId: s.id, type: 'EWAY_EXPIRING', severity: 'WARNING', ownerId: owner?.id, waitingOn: 'OURS', waitingSince: now, createdAt: now,
+          title: `Order #${s.order.orderNumber}: e-way bill ${s.order.ewayBill ?? ''} runs out ${ends}`,
+          message: `AWB ${s.awb} is still on the way. Extend the e-way bill on the GST portal before it runs out, or the parcel can be held at a check post.`,
+          action: 'Extend the e-way bill', dueAt: s.ewayValidUntil!,
+        },
+      });
+      opened++;
+    }
+    return opened;
   }
 
   /**
@@ -79,7 +107,16 @@ export class ProofService {
       data: { fingerprint: null },
     });
     const attempts = await this.prisma.authAttempt.deleteMany({ where: { at: { lt: new Date(now.getTime() - 2 * DAY) } } });
-    return { rawCleared: raw.count, fingerprintsCleared: fingerprints.count, attemptsCleared: attempts.count };
+    // Audit M10 (DPDP Act 2023): 180 days after an order is closed its customer details have served
+    // their purpose. The name and state stay for the GST invoice (kept 8 years); the rest is removed.
+    const masked = await this.prisma.$executeRaw`
+      UPDATE "Order" SET
+        "customerPhone" = 'XXXXXX' || right("customerPhone", 4),
+        "altPhone" = NULL, "customerEmail" = NULL, "addressLat" = NULL, "addressLng" = NULL,
+        "addressLine" = ${REMOVED}
+      WHERE "brandId" = ${brandId} AND "updatedAt" < ${new Date(now.getTime() - 180 * DAY)}
+        AND status IN ('DELIVERED', 'RTO', 'CANCELLED') AND "addressLine" <> ${REMOVED}`;
+    return { rawCleared: raw.count, fingerprintsCleared: fingerprints.count, attemptsCleared: attempts.count, ordersMasked: masked };
   }
 
   /** The dispute pack for one parcel: scans, the courier's own messages, the chain check and the day seals. */

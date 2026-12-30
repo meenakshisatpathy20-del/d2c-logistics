@@ -215,7 +215,7 @@ export class RoomService {
     const topics = courierQuestion(d.body);
     if (!topics) return false;
     if (!d.refs.length) {
-      await this.post(d.brandId, d.courier.code, 'TRIAGE', `@${first(d.sender)}, please share the AWB and I will send the details here.`, { toGroup: true, reason: 'Asked for parcel details without an AWB.', at });
+      await this.post(d.brandId, d.courier.code, 'TRIAGE', `@${first(d.sender)}, please share the AWB and I will send the details here.`, { toGroup: true, reason: 'Asked for parcel details without an AWB.', at, key: `ask-awb:${d.courier.code}:${d.sender}:${Math.floor(at.getTime() / 3_600_000)}` });
       return true;
     }
     const ships = await this.prisma.shipment.findMany({

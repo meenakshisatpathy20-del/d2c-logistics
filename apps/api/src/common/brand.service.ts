@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { brandContext } from './brand-context.js';
 
@@ -16,8 +16,18 @@ export class BrandService {
   async currentBrandId(): Promise<string> {
     const scoped = brandContext.getStore()?.brandId;
     if (scoped) return scoped;
+    // Audit M6: no brand said who this is for. With STRICT_TENANCY=true that is an error, never a quiet
+    // write into our own brand; otherwise the first time per caller is logged so a missed route shows up.
+    if (process.env.STRICT_TENANCY === 'true') throw new InternalServerErrorException('No brand for this request');
+    const caller = new Error().stack?.split('\n')[2]?.trim() ?? 'unknown';
+    if (!BrandService.warned.has(caller) && BrandService.warned.size < 200) {
+      BrandService.warned.add(caller);
+      this.log.warn(`No brand in context, using our own brand (${caller})`);
+    }
     return this.homeBrandId();
   }
+  private static readonly warned = new Set<string>();
+  private readonly log = new Logger('Brand');
 
   /** A brand by its short name (store hooks name the brand they send for). */
   async bySlug(slug: string): Promise<string | null> {

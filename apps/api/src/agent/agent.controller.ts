@@ -33,6 +33,16 @@ export class AgentController {
     return this.guard.approvals();
   }
 
+  /** Batch triage: approve the low-risk digest items the person is looking at (each under ₹50), one audit entry each. */
+  @Roles('ADMIN', 'OPS')
+  @Post('approvals/batch-low-risk')
+  @HttpCode(200)
+  batchLowRisk(@Body() body: unknown, @Req() req: Req) {
+    const b = z.object({ ids: z.array(z.string().min(1).max(40)).min(1).max(50) }).safeParse(body);
+    if (!b.success) throw new BadRequestException('Send the ids of the requests you looked at');
+    return this.guard.batchApproveLowRisk(b.data.ids, req.user!);
+  }
+
   /** J6: every agent decision with what it was based on. */
   @Get('decisions')
   decisions(@Query('tool') tool?: string, @Query('agent') agent?: string, @Query('page') page?: string) {

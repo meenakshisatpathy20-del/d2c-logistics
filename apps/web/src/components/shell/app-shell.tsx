@@ -237,6 +237,8 @@ function CommandBar() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        // Audit L2: with a dialog open, focus stays inside it.
+        if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
         e.preventDefault();
         box.current?.focus();
         box.current?.select();

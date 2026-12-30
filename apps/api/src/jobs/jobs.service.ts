@@ -85,6 +85,8 @@ export class JobsService implements OnApplicationBootstrap {
     // Two copies of the app (a restart overlapping a run, or two Azure instances) never run the jobs together.
     if (!(await this.lease())) return;
     this.running = true;
+    // Audit M2: the lease is renewed while a long run goes on, so no other copy starts the same jobs.
+    const renew = setInterval(() => void this.lease().catch(() => undefined), 3 * 60_000);
     const started = Date.now();
     heartbeat.lastRunAt = new Date(started);
     try {
@@ -99,6 +101,7 @@ export class JobsService implements OnApplicationBootstrap {
       heartbeat.lastError = (e as Error).message?.slice(0, 300) ?? 'Job failed';
       this.log.error(e);
     } finally {
+      clearInterval(renew);
       heartbeat.lastMs = Date.now() - started;
       this.running = false;
       await this.prisma.jobLease.updateMany({ where: { name: 'jobs', holder: this.holder }, data: { until: new Date() } }).catch(() => undefined);

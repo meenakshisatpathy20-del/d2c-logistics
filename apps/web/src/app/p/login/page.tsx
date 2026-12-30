@@ -3,6 +3,7 @@
 import { ArrowRight, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { DemoLogins } from "@/components/ui/demo-logins";
 import { Logo } from "@/components/ui/logo";
 import { PortalBar } from "@/components/ui/portal-bar";
 import { Button, Field, inputClass } from "@/components/ui/primitives";
@@ -85,6 +86,7 @@ export default function PartnerLoginPage() {
           }}
         >
           {!step ? (
+            <>
             <Field label="Mobile number">
               <div className="flex">
                 <span className="inline-flex h-12 items-center rounded-l-lg border border-r-0 border-line bg-white px-3 text-[15px] text-muted">
@@ -102,6 +104,8 @@ export default function PartnerLoginPage() {
                 />
               </div>
             </Field>
+            <DemoLogins kind="courier" onPick={(ph) => setPhone(ph)} />
+            </>
           ) : (
             <Field label="6-digit code">
               <input

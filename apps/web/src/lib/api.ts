@@ -567,7 +567,7 @@ export const markPacked = (shipmentIds: string[], packed = true) =>
   request<{ ok: boolean }>("/api/vendor/packed", { method: "POST", body: JSON.stringify({ shipmentIds, packed }) });
 export const uploadPackingPhoto = (shipmentId: string, dataUrl: string) =>
   request<{ id: string }>(`/api/vendor/shipments/${shipmentId}/photos`, { method: "POST", body: JSON.stringify({ dataUrl }) });
-export const handOverPickup = (id: string, h: { count: number; name: string; phone?: string }) =>
+export const handOverPickup = (id: string, h: { count: number; name: string; phone?: string; at?: string }) =>
   request<{ ok: boolean; waiting: number; handed: number }>(`/api/vendor/pickups/${id}/handover`, { method: "POST", body: JSON.stringify(h) });
 export const reportStillHere = (shipmentId: string) =>
   request<{ id: string; created: boolean }>(`/api/vendor/shipments/${shipmentId}/still-here`, { method: "POST" });
@@ -630,7 +630,15 @@ export type IssuesPage = {
   rows: IssueRow[];
 };
 export type IssueEventView = { id: string; kind: string; by: string; party: string; body: string; via: string | null; promiseAt: string | null; photoId?: string | null; at: string };
+export type IssueDiff = {
+  kind: "WEIGHT" | "INVOICE";
+  rows: { label: string; declared: number | null; billed: number | null; unit: string; impact: number | null; reason?: string | null }[];
+  box?: { weightG: number; cm: string; volumetricG: number };
+  impact: number | null;
+  photos: string[];
+};
 export type IssueDetail = IssueRow & {
+  diff?: IssueDiff | null;
   open: boolean;
   canReopen?: boolean;
   action: string | null;
@@ -1093,7 +1101,10 @@ export type AgentDecisionRow = { id: string; agent: string; tool: string; label:
 export type TrackRow = { tool: string; label: string; setMode: string; modeNow: string; why: string[]; decided: number; right: number; reversed: number; text: string };
 export type AgentKpis = { days: number; approvalsPerHour: number; medianMinutesToApprove: number | null; agents: { agent: string; decisions: number; autoPct: number; abstainPct: number; draftedPct: number; reversalPct: number; checked: number; checkedRightPct: number | null }[] };
 export type RecentApproval = ApprovalCard & { decisionId: string; result: string | null; undoBy: string };
-export const getApprovalCards = () => request<{ now: ApprovalCard[]; digest: ApprovalCard[]; recent: RecentApproval[] }>("/api/agent/approvals");
+export const getApprovalCards = () => request<{ now: ApprovalCard[]; digest: (ApprovalCard & { lowRisk?: boolean })[]; recent: RecentApproval[]; lowRiskBelow?: number }>("/api/agent/approvals");
+/** Batch triage: approve the low-risk digest items shown (each under ₹50); each gets its own audit entry. */
+export const batchApproveLowRisk = (ids: string[]) =>
+  request<{ batchId: string; approved: number; results: { id: string; status: string; result: string }[] }>("/api/agent/approvals/batch-low-risk", { method: "POST", body: JSON.stringify({ ids }) });
 export const getAgentDecisions = (page = 1) => request<{ total: number; page: number; pages: number; rows: AgentDecisionRow[] }>(`/api/agent/decisions?page=${page}`);
 export const getTrackRecord = () => request<TrackRow[]>("/api/agent/track-record");
 export const getAgentKpis = () => request<AgentKpis>("/api/agent/kpis");
@@ -1153,3 +1164,38 @@ export const makeApiKey = () => request<{ key: string; prefix: string; note: str
 export type BrandLead = { id: string; name: string; company: string; phone: string; email: string | null; ordersMonth: number | null; codShare: number | null; note: string | null; createdAt: string; contactedAt: string | null };
 export const getJoinRequests = () => request<BrandLead[]>("/api/join/requests");
 export const markLeadCalled = (id: string) => request<BrandLead>(`/api/join/requests/${id}/called`, { method: "POST" });
+
+// ---------- Demo sign-ins (shown only while the site runs as a demo) ----------
+
+export type DemoLogins =
+  | { on: false }
+  | {
+      on: true;
+      password: string | null;
+      team: { name: string; email: string; role: string }[];
+      customer: { orderNumber: string; phone: string } | null;
+      vendor: { phone: string; name: string } | null;
+      courier: { phone: string; name: string; courier: string } | null;
+    };
+
+export const getDemoLogins = () => request<DemoLogins>("/api/auth/demo");
+
+// ---------- Evidence: every rule and limit against real outcomes ----------
+
+export type EvidenceSide = { orders: number; returned: number; rate: number; low: number; high: number };
+export type EvidenceVerdict = "NOT_ENOUGH_DATA" | "WORKS" | "NO_CLEAR_EFFECT" | "OPPOSITE";
+export type Evidence = {
+  days: number;
+  basis: "LIVE" | "DEMO";
+  minPerSide: number;
+  rules: { code: string; label: string; fired: EvidenceSide; notFired: EvidenceSide; lift: number | null; verdict: EvidenceVerdict }[];
+  address: ({ band: "GOOD" | "OK" | "WEAK" } & EvidenceSide)[];
+  prepaid: { holdoutShare: number; offered: EvidenceSide; holdout: EvidenceSide; upliftPoints: { value: number; low: number; high: number }; verdict: EvidenceVerdict };
+  oversight: {
+    approvalsPerPersonHour: { limit: number; seen: { hours: number; median: number; p90: number; max: number } };
+    groupMessagesPerHour: { limitChase: number; limitAll: number; seen: { hours: number; median: number; p90: number; max: number } };
+    breaker: { days: number; minDecisions: number; maxReversedShare: number; tools: { tool: string; done: number; reversed: number; share: number; low: number; high: number }[] };
+    note: string;
+  };
+};
+export const getEvidence = (days = 180) => request<Evidence>(`/api/control/evidence?days=${days}`);
