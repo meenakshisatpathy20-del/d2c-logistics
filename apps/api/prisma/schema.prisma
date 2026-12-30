@@ -343,6 +343,8 @@ model Shipment {
   @@index([brandId, status])
   @@index([orderId])
   @@index([pickupId])
+  @@index([brandId, awb])
+  @@index([childAwbs], type: Gin)
 }
 
 model TrackingEvent {
@@ -667,6 +669,7 @@ model AuditLog {
   createdAt  DateTime @default(now())
 
   @@index([brandId, entityType, entityId])
+  @@index([brandId, action, createdAt])
 }
 
 // ---------- Alerts, messages and summaries ----------
@@ -999,6 +1002,8 @@ model CodRemittance {
   amount      Decimal  @db.Decimal(12, 2)
   reference   String // UTR or payout batch number
   remittedAt  DateTime
+  /// How the delivery agent collected it, when the payout file says: CASH or UPI (couriers settle them on different days).
+  mode        String?
   createdAt   DateTime @default(now())
 
   @@unique([courierCode, awb, reference])

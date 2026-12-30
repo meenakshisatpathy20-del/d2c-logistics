@@ -3,7 +3,7 @@
  * when today is clearly worse than the courier's own last 14 days; an alert goes out only after
  * two breaches in a row, and never inside a declared holiday or courier downtime window.
  */
-export type Check = 'LAG' | 'SILENT' | 'SYNC' | 'UNREADABLE';
+export type Check = 'LAG' | 'SILENT' | 'SYNC' | 'UNREADABLE' | 'BRIDGE';
 
 export const p95 = (xs: number[]) => {
   if (!xs.length) return null;
@@ -45,4 +45,8 @@ export const CHECK_LABEL: Record<Check, string> = {
   SILENT: 'Courier updates have gone quiet',
   SYNC: 'Tracking calls to the courier are failing',
   UNREADABLE: 'More scans we cannot read than usual',
+  BRIDGE: 'WhatsApp bridge is not sending',
 };
+
+/** Minutes a message for a courier group may wait before the bridge counts as down. */
+export const BRIDGE_STALE_MIN = 5;

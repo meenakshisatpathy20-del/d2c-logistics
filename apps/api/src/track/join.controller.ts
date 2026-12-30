@@ -4,8 +4,9 @@ import { Public } from '../auth/public.decorator.js';
 import { Roles } from '../auth/roles.decorator.js';
 import { BrandService } from '../common/brand.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RateLimiter } from '../auth/rate-limit.js';
 
-type Req = { user?: { brandId: string; role: string } };
+type Req = { user?: { brandId: string; role: string }; ip?: string };
 
 const JoinSchema = z.object({
   name: z.string().trim().min(2).max(80),
@@ -25,6 +26,9 @@ const JoinSchema = z.object({
  */
 @Controller('join')
 export class JoinController {
+  /** 5 requests an hour from one address, so one bot cannot fill the hourly cap and block real brands. */
+  private readonly perIp = new RateLimiter(5, 60 * 60_000);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly brands: BrandService,
@@ -38,7 +42,8 @@ export class JoinController {
   @Public()
   @Post()
   @HttpCode(200)
-  async join(@Body() body: unknown) {
+  async join(@Body() body: unknown, @Req() req: Req) {
+    if (!this.perIp.hit(req.ip ?? 'unknown')) throw new HttpException('Please try again in an hour.', HttpStatus.TOO_MANY_REQUESTS);
     const r = JoinSchema.safeParse(body);
     if (!r.success) throw new BadRequestException(r.error.issues.map((i) => (i.path.length ? `${i.path.join('.')}: ${i.message}` : i.message)));
     const { website, ...lead } = r.data;

@@ -85,18 +85,29 @@ export class JobsService implements OnApplicationBootstrap {
     // Two copies of the app (a restart overlapping a run, or two Azure instances) never run the jobs together.
     if (!(await this.lease())) return;
     this.running = true;
+    this.failed = [];
     // Audit M2: the lease is renewed while a long run goes on, so no other copy starts the same jobs.
-    const renew = setInterval(() => void this.lease().catch(() => undefined), 3 * 60_000);
+    // If another copy took it (our renewals failed for 10 minutes), this run stops at the next brand.
+    let lost = false;
+    const renew = setInterval(() => void this.lease().then((ok) => { if (!ok) lost = true; }).catch(() => undefined), 3 * 60_000);
     const started = Date.now();
     heartbeat.lastRunAt = new Date(started);
     try {
-      // Every brand on the platform gets the same rules, each on its own data.
+      // Every brand on the platform gets the same rules, each on its own data. One brand's failure
+      // never stops the others.
       const now = new Date();
       for (const b of await this.prisma.brand.findMany({ select: { id: true }, orderBy: { createdAt: 'asc' } })) {
-        await brandContext.run({ brandId: b.id }, () => this.runOnce(now));
+        if (lost) {
+          this.failed.push('stopped: another copy took over the jobs');
+          break;
+        }
+        await brandContext.run({ brandId: b.id }, () => this.runOnce(now)).catch((e: Error) => {
+          this.failed.push(`brand ${b.id}: ${e.message}`);
+          this.log.error(e);
+        });
       }
       heartbeat.lastOkAt = new Date();
-      heartbeat.lastError = null;
+      heartbeat.lastError = this.failed.length ? this.failed.join('; ').slice(0, 300) : null;
     } catch (e) {
       heartbeat.lastError = (e as Error).message?.slice(0, 300) ?? 'Job failed';
       this.log.error(e);
@@ -109,6 +120,19 @@ export class JobsService implements OnApplicationBootstrap {
   }
 
   private readonly holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+  /** Steps that failed in this run: shown in /api/health, and the other steps still ran. */
+  private failed: string[] = [];
+
+  /** One job step: a failure is logged and recorded, and the steps after it still run. */
+  private async step<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
+    try {
+      return await fn();
+    } catch (e) {
+      this.failed.push(`${name}: ${(e as Error).message}`);
+      this.log.error(`${name} failed`, (e as Error).stack);
+      return null;
+    }
+  }
 
   /** Takes the jobs lease for 10 minutes if it is free, expired, or already ours. */
   private async lease(): Promise<boolean> {
@@ -122,57 +146,58 @@ export class JobsService implements OnApplicationBootstrap {
   }
 
   async runOnce(now: Date) {
-    const pickups = await this.pickups.run(now);
-    const tracking = await this.tracking.sync(now);
+    const pickups = await this.step('pickups', () => this.pickups.run(now));
+    const tracking = await this.step('tracking', () => this.tracking.sync(now));
     // 2 am India time: every live parcel checked against the courier's own record, once a night.
-    const recon = await this.nightlyRecon(now);
+    const recon = await this.step('recon', () => this.nightlyRecon(now));
     // Every open order and parcel against its deadline.
-    const watchdog = await this.watchdog.run(now);
+    const watchdog = await this.step('watchdog', () => this.watchdog.run(now));
     // After the rules: alert owners of new problems, escalate overdue ones, daily messages.
     // New red flags become issue rooms first, so their owners are alerted with the room's link.
     // Scorecards every 10 minutes: the earned pickup figures feed "Recommended" at booking.
     const key = brandContext.getStore()?.brandId ?? 'home';
     const scoredAt = this.scored.get(key) ?? 0;
     if (now.getTime() - scoredAt >= 10 * 60_000 || now.getTime() < scoredAt) {
-      await this.scorecards.refresh(now);
+      await this.step('scorecards', () => this.scorecards.refresh(now));
       this.scored.set(key, now.getTime());
     }
-    const issues = await this.issues.run(now);
+    const issues = await this.step('issues', () => this.issues.run(now));
     // Many stuck parcels become one incident; approved fixes are checked against the scans.
-    const incidents = await this.incidents.run(now);
+    const incidents = await this.step('incidents', () => this.incidents.run(now));
     // Delivered COD that the courier has not paid on time, or paid short: one money case per courier.
-    const cod = await this.cod.run(now);
+    const cod = await this.step('cod', () => this.cod.run(now));
     // Money that came in with no order behind it: one issue each for finance.
-    const orphans = await this.payments.orphans(now);
+    const orphans = await this.step('orphans', () => this.payments.orphans(now));
     // Orders held for an address check that the customer has now confirmed.
-    const confirmed = await this.inbound.bookConfirmed(now);
+    const confirmed = await this.step('confirmed', () => this.inbound.bookConfirmed(now));
     // Return pickups: picked up from the customer?
-    const returns = await this.returns.track(now);
+    const returns = await this.step('returns', () => this.returns.track(now));
     // What the watch clock did is also said in the courier's group.
-    const room = await this.room.clockTick(now);
+    const room = await this.step('room', () => this.room.clockTick(now));
     // The agent's 9 am and 6 pm pending lists to every courier.
-    const agent = await this.agent.routines(now);
-    const alerts = await this.alerts.run(now);
+    const agent = await this.step('agent', () => this.agent.routines(now));
+    const alerts = await this.step('alerts', () => this.alerts.run(now));
     // 9 am: the J.A.R.V.I.S. briefing to the founder and the ops team.
-    const jarvis = await this.jarvis.morning(now);
+    const jarvis = await this.step('jarvis', () => this.jarvis.morning(now));
     // 8 am: "will you be home today?" to every customer whose parcel is due (A4).
-    const deliveryDay = await this.deliveryDay.morning(now);
+    const deliveryDay = await this.step('deliveryDay', () => this.deliveryDay.morning(now));
     // 6 pm: risky parcels due tomorrow pick a time and see the cash to keep ready (I5, I6).
-    const eveningBefore = await this.deliveryDay.evening(now);
+    const eveningBefore = await this.step('eveningBefore', () => this.deliveryDay.evening(now));
     // 8 am courier connection check; email when WhatsApp is down or a contact is silent.
-    const reach = await this.reach.run(now);
+    const reach = await this.step('reach', () => this.reach.run(now));
     // Each courier against its own normal (lag, silence, failing calls, unreadable scans), every 15 minutes.
-    const health = await this.control.healthRun(now);
+    const health = await this.step('health', () => this.control.healthRun(now));
     // Agent oversight: the week's sample for a person to check, and the approvals digest.
-    const oversight = await this.guard.hourly(now);
+    const oversight = await this.step('oversight', () => this.guard.hourly(now));
     // After 1 am India time: seal yesterday's scans with one hash, and clear data past its keep time.
-    const proof = await this.proof.daily(now);
+    const proof = await this.step('proof', () => this.proof.daily(now));
     return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, deliveryDay, eveningBefore, health, oversight, proof };
   }
 
   private async nightlyRecon(now: Date) {
     const ist = new Date(now.getTime() + 330 * 60_000);
-    if (ist.getUTCHours() !== 2) return null;
+    // From 2 am India time, once a day: if the app was down at 2, it catches up at the next run.
+    if (ist.getUTCHours() < 2) return null;
     const brandId = brandContext.getStore()?.brandId;
     const dayStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - 330 * 60_000);
     if (await this.prisma.auditLog.findFirst({ where: { action: 'NIGHTLY_RECON', ...(brandId ? { brandId } : {}), createdAt: { gte: dayStart } } })) return null;

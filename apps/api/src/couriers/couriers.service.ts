@@ -5,6 +5,7 @@ import type { BookingRequest, BookingResult, CourierAdapter, LaneBlocks, RateQuo
 import { DemoCourierAdapter } from './demo/demo-courier.adapter.js';
 import { DelhiveryAdapter } from './live/delhivery.adapter.js';
 import { DEMO_COURIERS } from './demo/profiles.js';
+import { goLive } from '../common/go-live.js';
 
 /**
  * Registry of courier adapters. Today every courier is in DEMO mode;
@@ -189,6 +190,8 @@ export class CouriersService implements OnModuleInit {
   }
 
   isActive(code: string) {
+    // GO_LIVE: a courier still in demo mode is never offered or booked, so no real order gets a made-up AWB.
+    if (goLive() && this.adapters.get(code)?.mode === 'DEMO') return false;
     return !this.off.has(code);
   }
 

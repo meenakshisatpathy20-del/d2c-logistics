@@ -1,6 +1,5 @@
 import { GuardService } from './guard.service.js';
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
-import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { SessionUser } from '../auth/auth.guard.js';
 import { Public } from '../auth/public.decorator.js';
@@ -8,6 +7,7 @@ import { Roles } from '../auth/roles.decorator.js';
 import { AgentService, AskSchema, InboundSchema } from './agent.service.js';
 import { brandContext } from '../common/brand-context.js';
 import { GroupMessageSchema, TriageSchema, TriageService } from './triage.service.js';
+import { safeEqual } from '../common/safe-equal.js';
 
 type Req = { user?: SessionUser };
 
@@ -132,7 +132,7 @@ export class AgentController {
   @HttpCode(200)
   inbound(@Body() body: unknown, @Headers('x-agent-token') token?: string) {
     const want = process.env.AGENT_INBOUND_TOKEN;
-    if (!want || !token || token.length !== want.length || !timingSafeEqual(Buffer.from(token), Buffer.from(want))) throw new UnauthorizedException();
+    if (!want || !safeEqual(token, want)) throw new UnauthorizedException();
     const m = parse(InboundSchema, body);
     return this.agent.inbound(m.phone, m.text);
   }
@@ -159,7 +159,7 @@ export class AgentController {
   @HttpCode(200)
   async groupMessage(@Body() body: unknown, @Headers('x-agent-token') token?: string) {
     const want = process.env.AGENT_INBOUND_TOKEN;
-    if (!want || !token || token.length !== want.length || !timingSafeEqual(Buffer.from(token), Buffer.from(want))) throw new UnauthorizedException();
+    if (!want || !safeEqual(token, want)) throw new UnauthorizedException();
     const m = parse(GroupMessageSchema, body);
     const brandId = await this.triageAgent.brandOf(m);
     return brandId ? brandContext.run({ brandId }, () => this.triageAgent.groupMessage(m)) : this.triageAgent.groupMessage(m);

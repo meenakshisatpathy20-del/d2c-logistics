@@ -59,7 +59,8 @@ export function readCookie(header: string | undefined, name: string): string | u
 }
 
 export function sessionCookie(token: string | null): string {
-  const secure = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+  // Secure by default in production (HTTPS only); COOKIE_SECURE=false only for a plain-http test box.
+  const secure = process.env.COOKIE_SECURE === 'true' || (process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE !== 'false') ? '; Secure' : '';
   const age = token ? SESSION_HOURS * 3600 : 0;
   return `${SESSION_COOKIE}=${token ?? ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`;
 }

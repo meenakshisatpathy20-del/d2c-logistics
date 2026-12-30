@@ -168,7 +168,7 @@ export class ReturnsService {
         const updated = await this.prisma.returnRequest.update({ where: { id: r.id }, data: { status: 'PICKUP_BOOKED', courierCode: code, reverseAwb: booked.awb, decidedBy: actor, decidedAt: now } });
         if (skip.length) {
           await this.prisma.redFlag.updateMany({ where: { shipmentId: r.shipmentId, type: 'RETURN_REQUESTED', resolvedAt: null }, data: { waitingOn: 'COURIER', waitingSince: now, note: `${this.couriers.get(skip[skip.length - 1]).name} refused the pickup (${actor}); rebooked with ${this.couriers.get(code).name}, ${booked.awb}` } });
-          await this.customerSms(o, 'CUSTOMER_RETURN_REBOOKED', `D2C: The return pickup for order ${o.orderNumber} is now with ${this.couriers.get(code).name} (AWB ${booked.awb}), as the earlier courier could not take it. Keep it packed. Track: ${fullLink('/track')}`, now);
+          await this.customerSms(o, 'CUSTOMER_RETURN_REBOOKED', `D2C: The return pickup for order ${o.orderNumber} is now with ${this.couriers.get(code).name} (AWB ${booked.awb}), as the earlier courier could not take it. Keep it packed. Track: ${fullLink(`/track?o=${encodeURIComponent(o.orderNumber)}`)}`, now);
           return updated;
         }
         // An exchange: the new item is booked now, so it is on its way while the old one comes back.
@@ -184,8 +184,8 @@ export class ReturnsService {
           o,
           'CUSTOMER_RETURN_APPROVED',
           swap?.awb
-            ? `D2C: Your exchange for order ${o.orderNumber} is approved. Your ${r.exchangeFor} ships as AWB ${swap.awb}; ${this.couriers.get(code).name} will collect the old one in 1-2 days (AWB ${booked.awb}). Track: ${fullLink('/track')}`
-            : `D2C: Your return for order ${o.orderNumber} is approved. ${this.couriers.get(code).name} will pick it up in 1-2 days (AWB ${booked.awb}). Keep it packed. Track: ${fullLink('/track')}`,
+            ? `D2C: Your exchange for order ${o.orderNumber} is approved. Your ${r.exchangeFor} ships as AWB ${swap.awb}; ${this.couriers.get(code).name} will collect the old one in 1-2 days (AWB ${booked.awb}). Track: ${fullLink(`/track?o=${encodeURIComponent(o.orderNumber)}`)}`
+            : `D2C: Your return for order ${o.orderNumber} is approved. ${this.couriers.get(code).name} will pick it up in 1-2 days (AWB ${booked.awb}). Keep it packed. Track: ${fullLink(`/track?o=${encodeURIComponent(o.orderNumber)}`)}`,
           now,
         );
         return swap?.awb ? { ...updated, exchangeShipmentId: swap.id } : updated;
@@ -226,7 +226,7 @@ export class ReturnsService {
     if (r.status !== 'REQUESTED') throw new BadRequestException('Only a new return can be rejected.');
     const updated = await this.prisma.returnRequest.update({ where: { id }, data: { status: 'REJECTED', rejectReason: reason, decidedBy: actor, decidedAt: now } });
     await this.closeFlag(r.shipmentId, 'Return rejected', now);
-    await this.customerSms(r.shipment.order, 'CUSTOMER_RETURN_REJECTED', `D2C: We could not accept the return for order ${r.shipment.order.orderNumber}: ${reason}. Questions? ${fullLink('/track')}`, now);
+    await this.customerSms(r.shipment.order, 'CUSTOMER_RETURN_REJECTED', `D2C: We could not accept the return for order ${r.shipment.order.orderNumber}: ${reason}. Questions? ${fullLink(`/track?o=${encodeURIComponent(r.shipment.order.orderNumber)}`)}`, now);
     return updated;
   }
 

@@ -271,11 +271,11 @@ export class PaymentsService {
       return { orderNumber, status: r.status, did: `On hold, issue ${id}`, reason: r.reason };
     }
     if (PRE_PICKUP.includes(s.status)) {
-      await this.orders.cancel(o.id, 'shipment', `Payment guard: ${r.reason}`.slice(0, 200), undefined, now);
-      await this.ledger.stamp(o.id, r, now);
-      const id = await this.ledger.hold(brandId, o, r, now, { stopped: true });
-      await this.ledger.tellTeam(brandId, `Stopped #${o.orderNumber} before pickup: ${r.reason} The ${s.courier.name} booking (${s.awb}) is cancelled.`, [{ label: `#${o.orderNumber}`, sub: 'Payment issue', tone: 'red', href: `/issues/${id}` }], now);
-      return { orderNumber, status: r.status, did: `Booking ${s.awb} cancelled before pickup`, reason: r.reason };
+      // A person cancels, never the code: a gateway message can be wrong (a partial refund, a test event,
+      // a mismatch of a rupee). The case is urgent and says exactly what to do before the courier comes.
+      const id = await this.ledger.hold(brandId, o, r, now, { stop: true });
+      await this.ledger.tellTeam(brandId, `Urgent: #${o.orderNumber} is booked with ${s.courier.name} (${s.awb}) but ${r.reason} Cancel the booking before pickup, or confirm the money is in.`, [{ label: `#${o.orderNumber}`, sub: 'Cancel before pickup?', tone: 'red', href: `/issues/${id}` }], now);
+      return { orderNumber, status: r.status, did: `Booking ${s.awb} held for a person to cancel before pickup`, reason: r.reason };
     }
     if (['DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED'].includes(s.status) && r.status !== 'REFUNDED') {
       return { orderNumber, status: r.status, did: 'Already delivered or returning; flagged for finance', reason: r.reason };

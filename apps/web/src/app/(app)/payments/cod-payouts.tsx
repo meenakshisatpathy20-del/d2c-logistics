@@ -67,6 +67,22 @@ export function CodPayouts({ canImport }: { canImport: boolean }) {
         ))}
       </div>
 
+      {data.byVia?.some((v) => v.count) ? (
+        <div className="mt-3 flex flex-wrap gap-2 text-[12.5px]" aria-label="Money not yet with us, by how it was collected">
+          {data.byVia
+            .filter((v) => v.count)
+            .map((v) => (
+              <span key={v.via} className="rounded-full border border-line px-3 py-1 text-ink-2">
+                <span className="font-semibold text-ink">{v.via === "CASH" ? "Cash" : v.via === "UPI" ? "Agent UPI / QR" : "Not known yet"}</span>
+                {" · "}
+                {formatINR(v.amount)} in {v.count} parcels
+                {v.overdue > 0 ? <span className="text-flag-red"> · {formatINR(v.overdue)} overdue</span> : null}
+                {v.oldestDays > 0 ? ` · oldest ${v.oldestDays} days` : null}
+              </span>
+            ))}
+        </div>
+      ) : null}
+
       {data.couriers.length ? (
         <div className="mt-5 overflow-x-auto">
           <table className="w-full min-w-[560px] text-left text-[13px]">

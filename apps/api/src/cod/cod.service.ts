@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BrandService } from '../common/brand.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { type CodState, codState, parsePayout, remitDays } from './cod.js';
+import { type CodState, type CollectedVia, codState, collectedVia, parsePayout, remitDays } from './cod.js';
 
 const HOUR = 3600_000;
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
@@ -33,11 +33,27 @@ export class CodService {
     });
     const paid = await this.prisma.codRemittance.groupBy({ by: ['shipmentId'], where: { brandId, shipmentId: { in: shipments.map((s) => s.id) } }, _sum: { amount: true } });
     const paidBy = new Map(paid.map((p) => [p.shipmentId, Number(p._sum.amount ?? 0)]));
+    const modes = await this.prisma.codRemittance.findMany({ where: { brandId, shipmentId: { in: shipments.map((s) => s.id) }, mode: { not: null } }, select: { shipmentId: true, mode: true } });
+    const modeBy = new Map(modes.map((m) => [m.shipmentId, m.mode as CollectedVia]));
     const items = shipments.map((s) => {
       const cod = Number(s.codDue ?? s.order.codAmount);
       const remitted = paidBy.get(s.id) ?? 0;
       const st = codState({ cod, remitted, deliveredAt: s.events[0].occurredAt }, now);
-      return { shipmentId: s.id, orderId: s.orderId, orderNumber: s.order.orderNumber, awb: s.awb, courierCode: s.courierCode, courier: s.courier.name, cod, remitted, deliveredAt: s.events[0].occurredAt, ...st };
+      // The payout file says how it was collected; before it arrives, the delivered scan's remark often does.
+      const via: CollectedVia | 'UNKNOWN' = modeBy.get(s.id) ?? collectedVia(s.events[0].remark) ?? 'UNKNOWN';
+      return { shipmentId: s.id, orderId: s.orderId, orderNumber: s.order.orderNumber, awb: s.awb, courierCode: s.courierCode, courier: s.courier.name, cod, remitted, deliveredAt: s.events[0].occurredAt, via, ...st };
+    });
+    // Money not yet with us, split by how the agent collected it, so a slow cash settlement stands out from UPI.
+    const byVia = (['CASH', 'UPI', 'UNKNOWN'] as const).map((via) => {
+      const mine = items.filter((i) => i.via === via && i.state !== 'RECEIVED');
+      const overdue = mine.filter((i) => i.state === 'OVERDUE');
+      return {
+        via,
+        count: mine.length,
+        amount: Math.round(mine.reduce((n, i) => n + i.missing, 0) * 100) / 100,
+        overdue: Math.round(overdue.reduce((n, i) => n + i.missing, 0) * 100) / 100,
+        oldestDays: mine.length ? Math.floor((now.getTime() - Math.min(...mine.map((i) => i.deliveredAt.getTime()))) / (24 * HOUR)) : 0,
+      };
     });
     const zero = () => ({ count: 0, amount: 0 });
     const byCourier = new Map<string, { code: string; name: string } & Record<CodState, { count: number; amount: number }>>();
@@ -52,7 +68,7 @@ export class CodService {
       byCourier.set(i.courierCode, c);
     }
     const open = items.filter((i) => i.state === 'OVERDUE' || i.state === 'SHORT').sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());
-    return { remitDays: remitDays(), totals, couriers: [...byCourier.values()].sort((a, b) => b.OVERDUE.amount - a.OVERDUE.amount), open: open.slice(0, 100), items };
+    return { remitDays: remitDays(), totals, byVia, couriers: [...byCourier.values()].sort((a, b) => b.OVERDUE.amount - a.OVERDUE.amount), open: open.slice(0, 100), items };
   }
 
   /** A courier's payout file: matched by AWB, one line per parcel. */
@@ -75,8 +91,8 @@ export class CodService {
       const s = found[0];
       await this.prisma.codRemittance.upsert({
         where: { courierCode_awb_reference: { courierCode: s.courierCode, awb: r.awb, reference: r.reference } },
-        update: { amount: r.amount, remittedAt: r.remittedAt ?? now },
-        create: { brandId, courierCode: s.courierCode, awb: r.awb, shipmentId: s.id, amount: r.amount, reference: r.reference, remittedAt: r.remittedAt ?? now, createdAt: now },
+        update: { amount: r.amount, remittedAt: r.remittedAt ?? now, ...(r.mode ? { mode: r.mode } : {}) },
+        create: { brandId, courierCode: s.courierCode, awb: r.awb, shipmentId: s.id, amount: r.amount, reference: r.reference, remittedAt: r.remittedAt ?? now, mode: r.mode, createdAt: now },
       });
       matched++;
       const total = Number((await this.prisma.codRemittance.aggregate({ where: { shipmentId: s.id }, _sum: { amount: true } }))._sum.amount ?? 0);

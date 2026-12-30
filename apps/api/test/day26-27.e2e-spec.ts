@@ -92,17 +92,22 @@ describe('Days 26-27: triage agent and payment guard (e2e)', () => {
     expect(closed.outcome).toBe('Payment verified');
   });
 
-  it('a refund before pickup cancels the booking: nothing leaves without the money', async () => {
+  it('a refund before pickup raises an urgent case; a person cancels the booking, never the code', async () => {
     await payEvent({ event: 'payment.captured', orderNumber: `E2E-${run}-B`, reference: `pay_${run}_B`, amount: 499 }).expect(200);
     const b = await founder.post('/api/shipments').send(order('B')).expect(201);
     const r = await payEvent({ event: 'refund.processed', orderNumber: `E2E-${run}-B`, reference: `pay_${run}_B`, amount: 499 }).expect(200);
     expect(r.body.status).toBe('REFUNDED');
-    expect(r.body.did).toMatch(/cancelled before pickup/);
-    const s = await prisma.shipment.findUniqueOrThrow({ where: { id: b.body.id } });
-    expect(s.status).toBe('CANCELLED');
-    const o = await orderOf('B');
+    expect(r.body.did).toMatch(/held for a person to cancel before pickup/);
+    expect((await prisma.shipment.findUniqueOrThrow({ where: { id: b.body.id } })).status).not.toBe('CANCELLED');
+    let o = await orderOf('B');
     expect(o.paymentStatus).toBe('REFUNDED');
-    expect(o.redFlags.some((f) => f.type === 'PAYMENT_REFUNDED' && !f.resolvedAt)).toBe(true);
+    const f = o.redFlags.find((x) => x.type === 'PAYMENT_REFUNDED' && !x.resolvedAt)!;
+    expect(f).toMatchObject({ severity: 'CRITICAL' });
+    expect(f.action).toMatch(/Cancel the booking/);
+    // The person cancels it.
+    await founder.post(`/api/orders/${o.id}/cancel`).send({ scope: 'shipment', reason: 'Payment refunded' }).expect(201);
+    o = await orderOf('B');
+    expect(o.shipments.every((s) => s.status === 'CANCELLED')).toBe(true);
   });
 
   it('a refund after the courier has it raises an urgent issue to get it back', async () => {

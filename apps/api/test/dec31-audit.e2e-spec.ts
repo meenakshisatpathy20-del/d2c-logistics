@@ -11,6 +11,10 @@ import { RateLimiter } from './../src/auth/rate-limit.js';
 import { addressScore } from './../src/common/address-score.js';
 import { ewayValidUntil } from './../src/common/eway.js';
 import { invoiceNumber } from './../src/shipments/invoice.js';
+import { ControlService } from './../src/control/control.service.js';
+import { overCap } from './../src/auth/attempts.js';
+import { CouriersService } from './../src/couriers/couriers.service.js';
+import { JobsService } from './../src/jobs/jobs.service.js';
 
 process.env.JOBS_ENABLED = 'false';
 const TOKEN = 'pay-token-dec31-audit-1234';
@@ -131,6 +135,70 @@ describe('31 Dec audit fixes (e2e)', () => {
     // Running it again changes nothing: the two are already decided.
     expect((await founder.post('/api/agent/approvals/batch-low-risk').send({ ids }).expect(200)).body.approved).toBe(0);
     await prisma.agentApproval.updateMany({ where: { id: { in: [big.id, refund.id, unknownAmount.id] } }, data: { status: 'CANCELLED' } });
+  });
+
+  it('the WhatsApp bridge counts as down when a group message waits over 5 minutes', async () => {
+    const before = process.env.AGENT_INBOUND_TOKEN;
+    process.env.AGENT_INBOUND_TOKEN = before ?? 'e2e-bridge-token-123456';
+    try {
+      const control = app.get(ControlService);
+      const now = new Date();
+      const bridge = async () => (await control.measure(brandId, now)).find((r) => r.check === 'BRIDGE');
+      await prisma.chatMessage.updateMany({ where: { brandId, toGroup: true, outbox: { in: ['PENDING', 'PANEL', 'CLAIMED'] } }, data: { outbox: 'SENT' } });
+      expect((await bridge())?.breach).toBe(false);
+      const m = await prisma.chatMessage.create({
+        data: { brandId, source: 'AGENT', courierCode: 'BLITZ', sender: 'Chaser', party: 'OURS', sentAt: new Date(now.getTime() - 9 * 60_000), body: `e2e bridge ${run}`, refs: [], kind: 'ASK', flagIds: [], unmatched: [], readBy: 'RULES', hash: `e2e-bridge-${run}`, agent: 'CHASER', toGroup: true, outbox: 'PANEL' },
+      });
+      const r = await bridge();
+      expect(r).toMatchObject({ breach: true, value: 9 });
+      expect(r?.text).toMatch(/scan the QR/);
+      await prisma.chatMessage.delete({ where: { id: m.id } });
+    } finally {
+      if (before === undefined) delete process.env.AGENT_INBOUND_TOKEN;
+      else process.env.AGENT_INBOUND_TOKEN = before;
+    }
+  });
+
+  it('real codes: 3 an hour per number, and 5 wrong codes lock it', async () => {
+    const key = `phone:98${run.slice(-8)}`;
+    await prisma.authAttempt.createMany({ data: Array.from({ length: 3 }, () => ({ kind: 'OTP_SEND', key, at: new Date() })) });
+    expect(await overCap(prisma, 'OTP_SEND', key)).toMatch(/an hour/);
+    await prisma.authAttempt.createMany({ data: Array.from({ length: 5 }, () => ({ kind: 'OTP_FAIL', key, at: new Date() })) });
+    expect(await overCap(prisma, 'OTP_FAIL', key)).toMatch(/15 minutes/);
+  });
+
+  it('a courier that does not answer stops the booking: no second AWB, a case to check the panel', async () => {
+    const couriers = app.get(CouriersService);
+    await couriers.simulateFailure('BLITZ', 'socket hang up');
+    try {
+      const before = await prisma.shipment.count({ where: { brandId } });
+      const r = await founder.post('/api/shipments').send({ ...parcel('T1'), courierCode: 'BLITZ' }).expect(400);
+      expect(r.body.message).toMatch(/did not answer in time/);
+      // Not failed over to another courier: that could give one parcel two live AWBs.
+      expect(await prisma.shipment.count({ where: { brandId } })).toBe(before);
+    } finally {
+      await couriers.simulateFailure('BLITZ', null);
+    }
+  });
+
+  it('GO_LIVE: couriers still in demo mode are never offered or booked', async () => {
+    process.env.GO_LIVE = 'true';
+    try {
+      const couriers = app.get(CouriersService);
+      expect(couriers.isActive('BLITZ')).toBe(false);
+      const r = await founder.post('/api/shipments').send({ ...parcel('G1'), courierCode: 'BLITZ' }).expect(400);
+      expect(r.body.message).toMatch(/switched off/);
+    } finally {
+      delete process.env.GO_LIVE;
+    }
+  });
+
+  it('jobs: one step failing does not stop the steps after it', async () => {
+    const jobs = app.get(JobsService) as unknown as { step: <T>(n: string, f: () => Promise<T>) => Promise<T | null>; failed: string[] };
+    jobs.failed = [];
+    expect(await jobs.step('broken', () => Promise.reject(new Error('courier API down')))).toBeNull();
+    expect(await jobs.step('next', () => Promise.resolve(7))).toBe(7);
+    expect(jobs.failed).toEqual(['broken: courier API down']);
   });
 
   it('a weight dispute shows declared vs billed vs rupee impact, with the packing photos', async () => {

@@ -978,6 +978,8 @@ export type CodBucket = { count: number; amount: number };
 export type CodStatus = {
   remitDays: number;
   totals: Record<"RECEIVED" | "SHORT" | "DUE" | "OVERDUE", CodBucket>;
+  /** Not yet with us, by how the delivery agent collected it: cash and UPI settle on different days. */
+  byVia?: { via: "CASH" | "UPI" | "UNKNOWN"; count: number; amount: number; overdue: number; oldestDays: number }[];
   couriers: ({ code: string; name: string } & Record<"RECEIVED" | "SHORT" | "DUE" | "OVERDUE", CodBucket>)[];
   open: { shipmentId: string; orderId: string; orderNumber: string; awb: string; courier: string; cod: number; remitted: number; missing: number; state: "SHORT" | "OVERDUE"; dueAt: string; deliveredAt: string }[];
 };

@@ -72,3 +72,18 @@ body {
 h1, h2 {
   letter-spacing: -0.01em;
 }
+
+/* /track: plain CSS entrances, so the customer page does not download an animation library. */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-in {
+  from { transform: scale(0.6); }
+  to { transform: none; }
+}
+.fade-up { animation: fade-up 0.25s ease-out both; }
+.pop-in { animation: pop-in 0.3s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .fade-up, .pop-in { animation: none; }
+}

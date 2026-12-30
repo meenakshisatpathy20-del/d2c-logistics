@@ -15,11 +15,13 @@ export const CAPS: Record<string, Array<{ ms: number; max: number; wait: string 
     { ms: 15 * MIN, max: 10, wait: '15 minutes' },
     { ms: DAY, max: 30, wait: 'tomorrow' },
   ],
+  // Real SMS to one number: 3 an hour, 10 a day (stops SMS bombing; each one costs money).
   OTP_SEND: [
-    { ms: 15 * MIN, max: 5, wait: '15 minutes' },
-    { ms: DAY, max: 15, wait: 'tomorrow' },
+    { ms: 60 * MIN, max: 3, wait: 'an hour' },
+    { ms: DAY, max: 10, wait: 'tomorrow' },
   ],
-  OTP_FAIL: [{ ms: 15 * MIN, max: 10, wait: '15 minutes' }],
+  // 5 wrong codes lock that account, order or phone for 15 minutes.
+  OTP_FAIL: [{ ms: 15 * MIN, max: 5, wait: '15 minutes' }],
 };
 
 /** The message to show when the key is over a cap, or null. */
