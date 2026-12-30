@@ -553,7 +553,7 @@ export class InboundService {
    */
   async importBookedElsewhere(csv: string, platform: string) {
     const brandId = await this.brands.currentBrandId();
-    const name = platform.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 30) || 'OLD_PLATFORM';
+    const name = platform.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 30) || 'PREVIOUS_PLATFORM';
     let added = 0;
     const doubles: string[] = [];
     const skipped: string[] = [];

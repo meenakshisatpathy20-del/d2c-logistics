@@ -5,7 +5,7 @@ import { Check, ChevronRight } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { inputClass } from "@/components/ui/primitives";
-import { addWarehouse, API_URL, getSetup, saveBrandTax, skipSetupStep, type SetupState } from "@/lib/api";
+import { addWarehouse, API_URL, getBookedElsewhere, getSetup, importBookedElsewhere, saveBrandTax, skipSetupStep, type SetupState, type SwitchOver } from "@/lib/api";
 import { useLive } from "@/lib/use-live";
 
 /** The guided setup (L3): one step at a time with a "Step 2 of 5" bar; every step can be skipped and resumed. */
@@ -71,7 +71,65 @@ export function SetupWizard() {
           )}
         </div>
       </section>
+      <SwitchOverCard />
     </div>
+  );
+}
+
+/**
+ * For a brand moving from another shipping platform: its parcels still running there are listed,
+ * so they are never booked a second time here, and a courier asking about one is told where it is.
+ */
+function SwitchOverCard() {
+  const { data: had, refresh } = useLive(getBookedElsewhere, 300_000);
+  const [platform, setPlatform] = useState("");
+  const [csv, setCsv] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<SwitchOver | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const total = (had ?? []).reduce((a, r) => a + r.orders, 0);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      setRes(await importBookedElsewhere(csv, platform.trim() || "Previous platform"));
+      setCsv("");
+      void refresh();
+    } catch (x) {
+      setErr((x as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section aria-labelledby="switch-title" className="rounded-3xl border border-line bg-white p-6 lg:col-span-2">
+      <h2 id="switch-title" className="font-display text-[18px] font-bold text-ink">Moving from another shipping platform?</h2>
+      <p className="mt-1 text-[14px] text-muted">
+        Paste the orders you already booked there (order number and AWB, one per line, or their CSV export). We never book them again, and a courier asking about one is told it was booked on your previous platform.
+      </p>
+      {total ? <p className="mt-2 text-[13px] font-semibold text-brand-green">{total} order{total === 1 ? "" : "s"} from your previous platform are kept apart.</p> : null}
+      <form onSubmit={submit} className="mt-4 grid gap-3">
+        <label className="grid gap-1 text-[13px] font-semibold text-ink">
+          Previous platform name
+          <input className={inputClass} value={platform} onChange={(e) => setPlatform(e.target.value)} placeholder="e.g. the platform you used before" maxLength={30} />
+        </label>
+        <label className="grid gap-1 text-[13px] font-semibold text-ink">
+          Orders already booked there
+          <textarea className={clsx(inputClass, "h-28 py-2 font-mono text-[12.5px]")} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={"Order ID,AWB\n1042,1234567890123\n1043,1234567890124"} required />
+        </label>
+        <div className="flex items-center gap-3">
+          <button disabled={busy || !csv.trim()} className="h-10 rounded-full bg-brand-blue px-5 text-[14px] font-semibold text-white disabled:opacity-50">{busy ? "Saving…" : "Keep these apart"}</button>
+          {err ? <span role="alert" className="text-[13px] font-semibold text-flag-red">{err}</span> : null}
+        </div>
+      </form>
+      {res ? (
+        <div role="status" className="mt-3 rounded-2xl bg-page p-3 text-[13px] text-ink-2">
+          <p><b className="text-ink">{res.added} new</b> order{res.added === 1 ? "" : "s"} kept apart.{res.skipped.length ? ` ${res.skipped.length} line(s) not read: ${res.skipped.slice(0, 3).join(", ")}.` : ""}</p>
+          {res.doubleBooked.length ? <p className="mt-1 font-semibold text-flag-red">Booked twice, cancel one: {res.doubleBooked.slice(0, 5).join(" · ")}</p> : null}
+        </div>
+      ) : null}
+    </section>
   );
 }
 

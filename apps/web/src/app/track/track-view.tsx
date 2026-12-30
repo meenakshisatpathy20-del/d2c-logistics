@@ -363,6 +363,9 @@ function OrderCard({ v }: { v: View }) {
         </p>
         {v.payOnDelivery > 0 && !v.delivered ? (
           <p className="mt-3 inline-block rounded-full bg-black/25 px-3 py-1 text-[13px] font-semibold">{hi ? `डिलीवरी पर ₹${v.payOnDelivery.toLocaleString("en-IN")} सिर्फ़ कूरियर को दें` : `Pay ₹${v.payOnDelivery.toLocaleString("en-IN")} on delivery, to the courier only`}</p>
+        ) : v.paymentMode === "PREPAID" && !v.delivered && !off ? (
+          // Prepaid: say so, so nobody pays twice when a delivery person asks for cash.
+          <p className="mt-3 inline-block rounded-full bg-black/25 px-3 py-1 text-[13px] font-semibold">{hi ? "पेमेंट हो चुका है: डिलीवरी पर कुछ न दें" : "Paid online: nothing to pay at the door"}</p>
         ) : null}
       </div>
       {!off ? (
