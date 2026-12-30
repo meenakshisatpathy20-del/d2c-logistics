@@ -154,6 +154,8 @@ export class JobsService implements OnApplicationBootstrap {
     const jarvis = await this.jarvis.morning(now);
     // 8 am: "will you be home today?" to every customer whose parcel is due (A4).
     const deliveryDay = await this.deliveryDay.morning(now);
+    // 6 pm: risky parcels due tomorrow pick a time and see the cash to keep ready (I5, I6).
+    const eveningBefore = await this.deliveryDay.evening(now);
     // 8 am courier connection check; email when WhatsApp is down or a contact is silent.
     const reach = await this.reach.run(now);
     // Each courier against its own normal (lag, silence, failing calls, unreadable scans), every 15 minutes.
@@ -162,7 +164,7 @@ export class JobsService implements OnApplicationBootstrap {
     const oversight = await this.guard.hourly(now);
     // After 1 am India time: seal yesterday's scans with one hash, and clear data past its keep time.
     const proof = await this.proof.daily(now);
-    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, deliveryDay, health, oversight, proof };
+    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, deliveryDay, eveningBefore, health, oversight, proof };
   }
 
   private async nightlyRecon(now: Date) {

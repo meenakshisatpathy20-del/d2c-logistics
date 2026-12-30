@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Orders" };
 export default function OrdersPage() {
   return (
     <>
-      <PageHeader title="Orders" subtitle="Every order across our brands, by status. Click a row for its full journey." />
+      <PageHeader help="orders" title="Orders" subtitle="Every order across our brands, by status. Click a row for its full journey." />
       <Suspense>
         <OrdersView />
       </Suspense>

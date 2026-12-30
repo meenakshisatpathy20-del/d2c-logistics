@@ -131,6 +131,12 @@ export class ShipmentsController {
     return this.orders.weightHint(product ?? '');
   }
 
+  /** L8: one box finds an order by number, AWB, phone or customer name, with its parcel, cases and money. */
+  @Get('search')
+  search(@Query('q') q?: string) {
+    return this.orders.search(q ?? '');
+  }
+
   @Get('orders/filters')
   filters() {
     return this.orders.filters();

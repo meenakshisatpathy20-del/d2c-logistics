@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useShell } from "@/components/shell/app-shell";
 import { Badge, Button, Card, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import { useLive } from "@/lib/use-live";
+import { whiteContrast } from "@/lib/contrast";
 import {
   checkConnections,
   getConnections,
@@ -37,6 +38,15 @@ import {
   addBrand,
   getBrands,
   type PlatformBrand,
+  type ApiKeyInfo,
+  type BrandLead,
+  type BrandLook,
+  getApiKey,
+  getBrandLook,
+  getJoinRequests,
+  makeApiKey,
+  markLeadCalled,
+  saveBrandLook,
 } from "@/lib/api";
 
 const ROLE: Record<string, string> = { ADMIN: "Admin", OPS: "Operations", SUPPORT: "Support", FINANCE: "Finance", WAREHOUSE: "Warehouse", VENDOR: "Vendor", COURIER: "Courier" };
@@ -79,6 +89,13 @@ export function SettingsView() {
 
       {isAdmin ? <GoLiveCard /> : null}
       {isAdmin ? <BrandsCard /> : null}
+      {isAdmin ? <JoinRequests /> : null}
+      {isAdmin ? (
+        <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">
+          <BrandLookCard />
+          <ApiKeyCard />
+        </div>
+      ) : null}
 
       <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">
         <TeamCard team={team} isAdmin={isAdmin} meId={me?.id} onChanged={load} />
@@ -98,6 +115,151 @@ export function SettingsView() {
         </a>
       </Card>
     </div>
+  );
+}
+
+// ---------- 30 Dec: brand look, API key, join requests ----------
+
+/** M14/L15: the logo and colour on this brand's customer order page. */
+function BrandLookCard() {
+  const [b, setB] = useState<BrandLook | null>(null);
+  const [logo, setLogo] = useState("");
+  const [color, setColor] = useState("#1f4fd1");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    getBrandLook().then((x) => {
+      setB(x);
+      setLogo(x.logoUrl ?? "");
+      if (x.brandColor) setColor(x.brandColor);
+    }, () => {});
+  }, []);
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      setB(await saveBrandLook({ logoUrl: logo.trim() || null, brandColor: color }));
+      setMsg({ ok: true, text: "Saved. Your customers see it on their order page now." });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    }
+    setBusy(false);
+  };
+  return (
+    <Card>
+      <CardTop title="Your look on the customer page" sub="Your customers see your logo and colour when they track an order, not ours." />
+      <div className="space-y-3 p-5">
+        <Field label="Logo link (https://…, PNG or SVG)">
+          <input className={inputClass} value={logo} onChange={(e) => setLogo(e.target.value)} placeholder="https://yourshop.com/logo.png" />
+        </Field>
+        <Field label="Main colour">
+          <span className="flex items-center gap-2">
+            <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="h-10 w-14 rounded border border-line" aria-label="Main colour" />
+            <input className={inputClass} value={color} onChange={(e) => setColor(e.target.value)} maxLength={7} aria-label="Colour code" />
+          </span>
+        </Field>
+        <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-white" style={{ backgroundColor: color }} aria-label="Preview">
+          {logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logo} alt="" className="h-7 max-w-[120px] rounded bg-white object-contain p-0.5" />
+          ) : null}
+          <span className="text-[14px] font-bold">{b?.name ?? "Your shop"} · Your order is on the way</span>
+        </div>
+        {/^#[0-9a-fA-F]{6}$/.test(color) && whiteContrast(color) < 4.5 ? (
+          <p className="text-[12.5px] font-medium text-[#b54708]">This colour is too light for white text, so customers will see our colour instead. Pick a darker shade.</p>
+        ) : null}
+        {msg ? <p className={clsx("text-[13px] font-medium", msg.ok ? "text-brand-green" : "text-flag-red")}>{msg.text}</p> : null}
+        <Button onClick={save} disabled={busy}>
+          {busy ? "Saving…" : "Save look"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/** M29: the API key for this brand's store or OMS. Shown once; making a new one stops the old one. */
+function ApiKeyCard() {
+  const [info, setInfo] = useState<ApiKeyInfo | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => getApiKey().then(setInfo, () => {}), []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const make = async () => {
+    if (info?.hasKey && !window.confirm("Make a new key? The old key stops working at once, so update your store with the new one.")) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      setFresh((await makeApiKey()).key);
+      await load();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  };
+  return (
+    <Card>
+      <CardTop title="API key for your store" sub="Send orders and read delivery status from your own system." action={<a href="/developers" className="text-[13px] font-medium text-brand-blue hover:underline">How to use it →</a>} />
+      <div className="space-y-3 p-5 text-[13.5px]">
+        <p className="text-ink-2">{info?.hasKey ? `Key in use: ${info.prefix}… (made ${info.createdAt ? fmtDay(info.createdAt) : ""})` : "No key yet."}</p>
+        {fresh ? (
+          <div className="rounded-xl border border-brand-amber bg-brand-amber-soft p-3">
+            <p className="font-semibold text-ink">Copy it now. It is shown only once.</p>
+            <code className="mt-1 block break-all rounded bg-white px-2 py-1.5 text-[12.5px]">{fresh}</code>
+            <button onClick={() => navigator.clipboard?.writeText(fresh)} className="mt-2 text-[12.5px] font-semibold text-brand-blue">
+              Copy
+            </button>
+          </div>
+        ) : null}
+        {err ? <p className="text-flag-red">{err}</p> : null}
+        <Button onClick={make} disabled={busy} variant="secondary">
+          {busy ? "…" : info?.hasKey ? "Make a new key" : "Make a key"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/** N4: brands that asked to join from the public page. A person calls each one. */
+function JoinRequests() {
+  const [rows, setRows] = useState<BrandLead[] | null>(null);
+  const load = useCallback(() => getJoinRequests().then(setRows, () => setRows(null)), []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (!rows) return null;
+  return (
+    <Card>
+      <CardTop title={`Brands asking to join (${rows.filter((r) => !r.contactedAt).length} to call)`} sub="From the public page. Call them within one working day." action={<a href="/join" className="text-[13px] font-medium text-brand-blue hover:underline">See the page →</a>} />
+      {rows.length ? (
+        <ul className="divide-y divide-line">
+          {rows.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-[13px]">
+              <span>
+                <b className="text-ink">{r.company}</b> · {r.name} · {r.phone}
+                {r.email ? ` · ${r.email}` : ""}
+                <span className="block text-muted">
+                  {r.ordersMonth ? `${r.ordersMonth.toLocaleString("en-IN")} orders a month` : "Orders not given"}
+                  {r.codShare !== null ? ` · ${r.codShare}% COD` : ""} · asked {fmtWhen(r.createdAt)}
+                  {r.note ? ` · ${r.note}` : ""}
+                </span>
+              </span>
+              {r.contactedAt ? (
+                <Badge tone="green">Called {fmtDay(r.contactedAt)}</Badge>
+              ) : (
+                <Button variant="secondary" onClick={() => markLeadCalled(r.id).then(load)}>
+                  Mark called
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="px-5 py-6 text-[13px] text-muted">No requests yet. Share the join page with brands you meet.</p>
+      )}
+    </Card>
   );
 }
 
@@ -838,6 +1000,15 @@ function BrandMoney({ b, onDone }: { b: BilledBrand; onDone: () => void }) {
             </select>
           ) : null}
           {needsRef ? <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="UTR / bank reference" className={`${inputClass} w-48`} /> : null}
+          {Number(amount) > 0 ? (
+            <span className="w-full text-[12.5px] text-ink-2">
+              {open === "recharge"
+                ? `Wallet goes from ${inr(b.balance)} to ${inr(b.balance + Number(amount))}.`
+                : method === "WALLET"
+                  ? `COD owed goes to ${inr(Math.max(0, b.cod.payable - Number(amount)))}; their wallet goes to ${inr(b.balance + Number(amount))}.`
+                  : `Records ${inr(Number(amount))} paid to ${b.name}'s bank; COD owed goes to ${inr(Math.max(0, b.cod.payable - Number(amount)))}.`}
+            </span>
+          ) : null}
           <Button size="sm" disabled={busy || !(Number(amount) > 0) || (needsRef && ref.trim().length < 4)} onClick={() => void save()}>
             {busy ? "Saving…" : open === "recharge" ? "Record top-up" : "Record payout"}
           </Button>

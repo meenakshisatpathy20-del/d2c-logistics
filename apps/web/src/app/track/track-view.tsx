@@ -1,15 +1,17 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowLeft, CalendarDays, Check, Clock, CreditCard, Crosshair, Languages, MapPin, MessageCircle, PackageCheck, PackageX, Phone, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
+import { ArrowLeft, CalendarDays, PhoneCall, Volume2, Check, Clock, CreditCard, Crosshair, Languages, MapPin, MessageCircle, PackageCheck, PackageX, Phone, RotateCcw, ShieldAlert, Truck, UserX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Logo } from "@/components/ui/logo";
 import { API_URL } from "@/lib/api";
+import { readableBrand } from "@/lib/contrast";
 import { PortalBar } from "@/components/ui/portal-bar";
 
 type View = {
+  brand: { name: string; logoUrl: string | null; color: string | null };
   orderNumber: string;
   customerName: string;
   city: string;
@@ -26,7 +28,7 @@ type View = {
   canChange: boolean;
   delivered: boolean;
   events: { status: string; at: string; place: string | null; remark: string | null }[];
-  requests: { title: string; at: string; open: boolean; outcome: string | null }[];
+  requests: { title: string; at: string; open: boolean; outcome: string | null; ref: string; replyBy: string | null; call: boolean }[];
   addressCheck: string | null;
   canReturn: boolean;
   returnDays: number;
@@ -43,7 +45,7 @@ type View = {
   codCheck: boolean;
   nobodyCameOpen: boolean;
 };
-type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION" | "CONFIRM_ADDRESS" | "RETURN" | "LATE" | "DAMAGED" | "PAY_ONLINE" | "PHONE" | "CONFIRM_COD" | "NOT_MY_ORDER";
+type Kind = "RESCHEDULE" | "ADDRESS" | "NOT_RECEIVED" | "NOBODY_CAME" | "REATTEMPT" | "QUESTION" | "CONFIRM_ADDRESS" | "RETURN" | "LATE" | "DAMAGED" | "PAY_ONLINE" | "PHONE" | "CONFIRM_COD" | "NOT_MY_ORDER" | "CALL_ME";
 type MyOrder = {
   id: string;
   orderNumber: string;
@@ -218,7 +220,7 @@ export function TrackView() {
     <div className="min-h-screen bg-page pb-16">
       <PortalBar side="customer" />
       <header className="mx-auto flex max-w-xl items-center justify-between px-5 pb-2 pt-5">
-        <Logo compact />
+        {view ? <BrandMark b={view.brand} /> : <Logo compact />}
         <a href="/track/help" className="text-[13px] font-semibold text-brand-orange-dark underline-offset-2 hover:underline">
           Help
         </a>
@@ -233,7 +235,7 @@ export function TrackView() {
                 </button>
               ) : null}
               <OrderCard v={view} />
-              <Actions v={view} token={token!} onDone={() => load(token!)} />
+              <Actions v={view} token={token!} onDone={() => load(token!)} jump={params.get("do")} />
             </motion.div>
           ) : orders ? (
             <motion.div key="orders" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mt-5">
@@ -300,7 +302,7 @@ export function TrackView() {
             </motion.div>
           )}
         </AnimatePresence>
-        <p className="mt-8 text-center text-[12px] text-faint">Track your order · ऑर्डर ट्रैक करें · Free, no app needed</p>
+        <p className="mt-8 text-center text-[12px] text-muted">Track your order · ऑर्डर ट्रैक करें · Free, no app needed</p>
       </main>
     </div>
   );
@@ -328,10 +330,17 @@ function OrderCard({ v }: { v: View }) {
   const off = v.status.startsWith("RTO") || v.status === "CANCELLED";
   return (
     <section className="mt-5 overflow-hidden rounded-[28px] bg-white shadow-[0_12px_32px_rgba(17,17,20,0.08)]">
-      <div className={clsx("px-6 pb-5 pt-6 text-white", v.delivered ? "bg-brand-green" : v.status === "NDR" || off ? "bg-brand-pink" : "bg-brand-orange")}>
-        <p className="text-[13px] font-semibold text-white/80">Hi {v.customerName} · Order {v.orderNumber}</p>
+      <div
+        className={clsx("px-6 pb-5 pt-6 text-white", v.delivered ? "bg-brand-green" : v.status === "NDR" || off ? "bg-brand-pink" : "bg-brand-orange")}
+        // L15: the shop's own colour while the parcel is on its way (problems and delivered keep their colours).
+        style={!v.delivered && v.status !== "NDR" && !off && readableBrand(v.brand.color) ? { backgroundColor: readableBrand(v.brand.color)! } : undefined}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-[13px] font-semibold text-white">Hi {v.customerName} · Order {v.orderNumber}</p>
+          <Listen v={v} />
+        </div>
         <h1 className="mt-1 font-display text-[26px] font-bold leading-tight">{(v.language === "hi" ? HEADLINE_HI[v.status] : HEADLINE[v.status]) ?? v.status}</h1>
-        <p className="mt-1 text-[14px] text-white/90">
+        <p className="mt-1 text-[14px] text-white">
           {v.delivered && v.deliveredAt
             ? `${hi ? "डिलीवर हुआ" : "Delivered on"} ${fmt(v.deliveredAt)}`
             : v.expectedDelivery && !off
@@ -343,7 +352,7 @@ function OrderCard({ v }: { v: View }) {
                   : "We will send you the tracking details soon"}
         </p>
         {v.payOnDelivery > 0 && !v.delivered ? (
-          <p className="mt-3 inline-block rounded-full bg-white/20 px-3 py-1 text-[13px] font-semibold">{hi ? `डिलीवरी पर ₹${v.payOnDelivery.toLocaleString("en-IN")} सिर्फ़ कूरियर को दें` : `Pay ₹${v.payOnDelivery.toLocaleString("en-IN")} on delivery, to the courier only`}</p>
+          <p className="mt-3 inline-block rounded-full bg-black/25 px-3 py-1 text-[13px] font-semibold">{hi ? `डिलीवरी पर ₹${v.payOnDelivery.toLocaleString("en-IN")} सिर्फ़ कूरियर को दें` : `Pay ₹${v.payOnDelivery.toLocaleString("en-IN")} on delivery, to the courier only`}</p>
         ) : null}
       </div>
       {!off ? (
@@ -358,8 +367,8 @@ function OrderCard({ v }: { v: View }) {
               >
                 {i <= rank ? <Check size={15} /> : i + 1}
               </motion.span>
-              <span className={clsx("mt-1.5 text-[11.5px] font-semibold leading-tight", i <= rank ? "text-ink" : "text-faint")}>{s.label}</span>
-              <span className="text-[10.5px] text-faint">{s.hi}</span>
+              <span className={clsx("mt-1.5 text-[11.5px] font-semibold leading-tight", i <= rank ? "text-ink" : "text-muted")}>{s.label}</span>
+              <span className="text-[10.5px] text-muted">{s.hi}</span>
             </li>
           ))}
         </ol>
@@ -391,8 +400,16 @@ function OrderCard({ v }: { v: View }) {
   );
 }
 
-function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => void }) {
-  const [open, setOpen] = useState<Kind | null>(null);
+/** I4: the screen a message link opens on (?do=…). */
+const JUMP: Record<string, Kind> = { day: "RESCHEDULE", reattempt: "REATTEMPT", pay: "PAY_ONLINE", question: "QUESTION", return: "RETURN" };
+
+function Actions({ v, token, onDone, jump }: { v: View; token: string; onDone: () => void; jump?: string | null }) {
+  const [open, setOpen] = useState<Kind | null>(jump && JUMP[jump] ? JUMP[jump] : null);
+  useEffect(() => {
+    // The delivery-time and rating boxes are always open: scroll to them.
+    const el = jump === "time" ? document.getElementById("delivery-time") : jump === "rate" ? document.getElementById("rate") : jump && JUMP[jump] ? document.getElementById(`act-${JUMP[jump]}`) : null;
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [jump]);
   const [date, setDate] = useState("");
   const [address, setAddress] = useState("");
   const [pincode, setPincode] = useState("");
@@ -405,7 +422,12 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
   const [mobile, setMobile] = useState("");
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const hi = v.language === "hi";
+  const live = !v.delivered && !v.status.startsWith("RTO") && v.status !== "CANCELLED";
+  // L12: one main thing the customer can do now, shown first and filled.
+  const main: Kind | null = v.codCheck ? null : v.status === "NDR" || v.status === "RTO_INITIATED" ? "REATTEMPT" : v.payOnDelivery > 0 && live ? "PAY_ONLINE" : v.addressCheck ? "CONFIRM_ADDRESS" : null;
+  const callOpen = v.requests.some((r) => r.call && r.open);
 
   const options: { kind: Kind; label: string; hi: string; icon: typeof CalendarDays; show: boolean }[] = [
     { kind: "CONFIRM_ADDRESS", label: "Yes, this address is right", hi: "हाँ, यह पता सही है", icon: MapPin, show: !!v.addressCheck },
@@ -444,7 +466,9 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
     setBusy(true);
     setErr(null);
     try {
-      setMsg((await call<{ message: string }>("request", { method: "POST", token, body: JSON.stringify({ kind }) })).message);
+      const r = await call<{ message: string; reference?: string }>("request", { method: "POST", token, body: JSON.stringify({ kind }) });
+      setMsg(r.message);
+      setDone(r.reference ?? null);
       onDone();
     } catch (x) {
       setErr((x as Error).message);
@@ -459,12 +483,13 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
     setBusy(true);
     setErr(null);
     try {
-      const r = await call<{ message: string }>("request", {
+      const r = await call<{ message: string; reference?: string }>("request", {
         method: "POST",
         token,
         body: JSON.stringify({ kind: open, date: date || undefined, address: address || undefined, pincode: pincode || undefined, text: text || undefined, reason: open === "RETURN" ? reason : undefined, exchangeFor: open === "RETURN" && swap.trim() ? swap.trim() : undefined, phone: open === "PHONE" ? mobile : undefined, ...(open === "ADDRESS" && pin ? pin : {}) }),
       });
       setMsg(r.message);
+      setDone(r.reference ?? null);
       setOpen(null);
       setText("");
       setPin(null);
@@ -513,16 +538,37 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
           <p className="mt-1 text-[13px]">The courier may not find it: {v.addressCheck}. Confirm it below (add a landmark if you can), or change it.</p>
         </div>
       ) : null}
-      {msg ? <p className="rounded-2xl bg-brand-green-soft px-4 py-3 text-[14px] font-semibold text-[#0f7a3e]">{msg}</p> : null}
-      {options.filter((o) => o.show).map((o) => {
+      {msg ? (
+        <div role="status" className="rounded-2xl bg-brand-green-soft px-4 py-3 text-[14px] font-semibold text-[#0f7a3e]">
+          {done ? <StepBar step={2} hi={hi} /> : null}
+          <p>{msg}</p>
+        </div>
+      ) : null}
+      {/* I3: a person calls back, with a time we keep. */}
+      <button
+        disabled={busy || callOpen}
+        onClick={() => quick("CALL_ME")}
+        className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 border-navy bg-white px-4 text-[15px] font-bold text-navy disabled:opacity-60"
+      >
+        <PhoneCall size={18} /> {callOpen ? (hi ? "हम आपको फ़ोन करेंगे" : "We will call you: see your requests below") : hi ? "मुझे फ़ोन करें" : "Call me"}
+      </button>
+      {[...options.filter((o) => o.show && o.kind === main), ...options.filter((o) => o.show && o.kind !== main)].map((o) => {
         const Icon = o.icon;
+        const isMain = o.kind === main;
         return (
-          <div key={o.kind} className="overflow-hidden rounded-2xl border border-line bg-white">
-            <button onClick={() => setOpen(open === o.kind ? null : o.kind)} aria-expanded={open === o.kind} className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-[15px] font-semibold text-ink">
-              <Icon size={18} className="text-brand-orange" /> {hi ? o.hi : o.label}
+          <div key={o.kind} id={`act-${o.kind}`} className={clsx("overflow-hidden rounded-2xl border bg-white", isMain ? "border-brand-orange" : "border-line")} style={isMain && readableBrand(v.brand.color) ? { borderColor: readableBrand(v.brand.color)! } : undefined}>
+            <button
+              onClick={() => setOpen(open === o.kind ? null : o.kind)}
+              aria-expanded={open === o.kind}
+              className={clsx("flex min-h-12 w-full items-center gap-3 px-4 py-3.5 text-left text-[15px] font-semibold", isMain ? "bg-brand-orange text-white" : "text-ink")}
+              // L15: the shop's colour on the one main action.
+              style={isMain && readableBrand(v.brand.color) ? { backgroundColor: readableBrand(v.brand.color)! } : undefined}
+            >
+              <Icon size={18} className={isMain ? "text-white" : "text-brand-orange"} /> {hi ? o.hi : o.label}
             </button>
             {open === o.kind ? (
               <form onSubmit={send} className="space-y-2 border-t border-line px-4 pb-4 pt-3">
+                <StepBar step={1} hi={hi} />
                 {o.kind === "RESCHEDULE" || o.kind === "REATTEMPT" ? <input type="date" min={tomorrow} className={input} value={date} onChange={(e) => setDate(e.target.value)} required={o.kind === "RESCHEDULE"} aria-label="Delivery day" /> : null}
                 {o.kind === "RETURN" ? (
                   <select className={input} value={reason} onChange={(e) => setReason(e.target.value)} required aria-label="Why are you returning it?">
@@ -564,6 +610,11 @@ function Actions({ v, token, onDone }: { v: View; token: string; onDone: () => v
           {v.requests.map((r, i) => (
             <p key={i} className="mt-1 text-[13px] text-muted">
               {r.title} · {fmt(r.at)} · <b className={r.open ? "text-brand-orange" : "text-brand-green"}>{r.open ? (hi ? "हमारी टीम देख रही है" : "Our team is on it") : r.outcome ?? (hi ? "हो गया" : "Done")}</b>
+              {/* I7: the reference and when we will come back, so the customer can hold us to it. */}
+              <span className="block text-[12px]">
+                Ref {r.ref}
+                {r.open && r.replyBy ? ` · ${r.call ? (hi ? "फ़ोन आएगा" : "we call by") : hi ? "जवाब" : "reply by"} ${fmt(r.replyBy)}` : ""}
+              </span>
             </p>
           ))}
         </div>
@@ -634,7 +685,7 @@ function DeliveryTime({ token, hi, slot, alt, onDone }: { token: string; hi: boo
     if (r) onDone();
   };
   return (
-    <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
+    <div id="delivery-time" className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
       <p className="font-bold text-ink">{hi ? "आप कब घर पर होते हैं?" : "When are you usually home?"}</p>
       <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label={hi ? "डिलीवरी का समय" : "Delivery time"}>
         {slots.map((x) => (
@@ -686,7 +737,7 @@ function Rate({ token, hi, onDone }: { token: string; hi: boolean; onDone: () =>
     );
   }
   return (
-    <div className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
+    <div id="rate" className="rounded-2xl border border-line bg-white px-4 py-3 text-[14px]">
       <p className="font-bold text-ink">{hi ? "डिलीवरी कैसी रही?" : "How was the delivery?"}</p>
       <div className="mt-2 flex gap-1" role="radiogroup" aria-label="Stars">
         {[1, 2, 3, 4, 5].map((n) => (
@@ -717,5 +768,55 @@ function Rate({ token, hi, onDone }: { token: string; hi: boolean; onDone: () =>
         {hi ? "भेजें" : "Send rating"}
       </button>
     </div>
+  );
+}
+
+/** M14/L15: the shop's logo (or name) on its customers' page; the platform's own name stays out of the way. */
+function BrandMark({ b }: { b: View["brand"] }) {
+  return b.logoUrl ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={b.logoUrl} alt={b.name} className="h-9 max-w-[160px] object-contain" />
+  ) : (
+    <span className="font-display text-[19px] font-bold" style={{ color: readableBrand(b.color) ?? undefined }}>
+      {b.name}
+    </span>
+  );
+}
+
+/** I1/L10: the order read out loud, for people who find reading hard. Hindi or English. */
+function Listen({ v }: { v: View }) {
+  const [on, setOn] = useState(false);
+  const hi = v.language === "hi";
+  const say = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (on) {
+      window.speechSynthesis.cancel();
+      return setOn(false);
+    }
+    const head = (hi ? HEADLINE_HI[v.status] : HEADLINE[v.status]) ?? "";
+    const when = v.delivered || !v.expectedDelivery ? "" : hi ? `पहुँचने की तारीख ${day(v.expectedDelivery)}.` : `Expected by ${day(v.expectedDelivery)}.`;
+    const cash = v.payOnDelivery > 0 && !v.delivered ? (hi ? `डिलीवरी पर ${v.payOnDelivery} रुपये देने हैं.` : `Please keep ${v.payOnDelivery} rupees ready.`) : "";
+    const u = new SpeechSynthesisUtterance(`${head}. ${when} ${cash}`);
+    u.lang = hi ? "hi-IN" : "en-IN";
+    u.rate = 0.95;
+    u.onend = () => setOn(false);
+    window.speechSynthesis.speak(u);
+    setOn(true);
+  };
+  return (
+    <button onClick={say} aria-pressed={on} aria-label={hi ? "सुनें" : "Listen"} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-black/25 px-3 text-[13px] font-semibold">
+      <Volume2 size={16} /> {on ? (hi ? "रोकें" : "Stop") : hi ? "सुनें" : "Listen"}
+    </button>
+  );
+}
+
+/** I2/L11: where the customer is in a request: fill it in, then done with a reference. */
+function StepBar({ step, hi }: { step: 1 | 2; hi: boolean }) {
+  return (
+    <p className="mb-1 flex items-center gap-2 text-[12px] font-bold uppercase tracking-wide">
+      <span className={clsx("h-1.5 w-8 rounded-full", "bg-brand-green")} />
+      <span className={clsx("h-1.5 w-8 rounded-full", step === 2 ? "bg-brand-green" : "bg-line")} />
+      <span className={step === 2 ? "text-[#0f7a3e]" : "text-muted"}>{hi ? `चरण ${step} / 2` : `Step ${step} of 2`}{step === 2 ? (hi ? " · हो गया" : " · Done") : hi ? " · भरें" : " · Fill in"}</span>
+    </p>
   );
 }

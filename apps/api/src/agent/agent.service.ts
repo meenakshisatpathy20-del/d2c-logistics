@@ -625,10 +625,10 @@ export class AgentService {
     return { body: `This changes bookings, so I need your OK. ${summary}`, approvalId: a.id };
   }
 
-  async decide(id: string, confirm: boolean, actor: Actor, now = new Date()) {
+  async decide(id: string, confirm: boolean, actor: Actor, now = new Date(), reason?: string) {
     const brandId = await this.brands.currentBrandId();
     // The guard claims it first (a double click cannot run it twice) and asks for a second person when needed.
-    const r = await this.guard.decide(id, confirm, actor, now);
+    const r = await this.guard.decide(id, confirm, actor, now, reason);
     if (r.status === 'DONE') return this.say(brandId, { body: `${actor.name} approved. ${r.result}`, actions: 1 }, now);
     if (r.status === 'FAILED') return this.say(brandId, { body: `It failed: ${r.result}. Nothing else was changed.` }, now);
     return this.say(brandId, { body: r.result }, now);

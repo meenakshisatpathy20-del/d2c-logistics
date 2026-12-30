@@ -14,29 +14,36 @@ datasource db {
 // ---------- Tenancy and people ----------
 
 model Brand {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
   name              String
-  slug              String   @unique
-  createdAt         DateTime @default(now())
+  slug              String    @unique
+  createdAt         DateTime  @default(now())
   /// Brands that ship on our courier contracts pay from a prepaid wallet; our own brand pays couriers directly.
-  billing           Boolean  @default(false)
-  walletBalance     Decimal  @default(0) @db.Decimal(12, 2)
+  billing           Boolean   @default(false)
+  walletBalance     Decimal   @default(0) @db.Decimal(12, 2)
   /// Booking goes on even when the wallet is short, down to minus this much: packed orders never wait on a top-up.
-  graceCredit       Decimal  @default(1000) @db.Decimal(12, 2)
+  graceCredit       Decimal   @default(1000) @db.Decimal(12, 2)
   /// Number masking: the delivery number printed on labels instead of the customer's phone (null = print the phone).
   callRelay         String?
-  platformFee       Decimal  @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
-  aggregatorFee     Decimal  @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
+  platformFee       Decimal   @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
+  aggregatorFee     Decimal   @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
   /// Tax invoice printed with the label: the seller's registered name, GSTIN and the GST rate when an item has none.
   legalName         String?
   gstin             String?
-  gstRate           Decimal  @default(18) @db.Decimal(5, 2)
-  invoicePrefix     String   @default("INV")
+  gstRate           Decimal   @default(18) @db.Decimal(5, 2)
+  invoicePrefix     String    @default("INV")
   /// Prepaid parcels worth this much or more need the customer's delivery code (OTP) at the door.
-  deliveryCodeAbove Decimal  @default(5000) @db.Decimal(12, 2)
+  deliveryCodeAbove Decimal   @default(5000) @db.Decimal(12, 2)
   /// Guided setup steps the company chose to skip for now (they stay on the checklist).
-  setupSkipped      String[] @default([])
-  invoiceSeq        Int      @default(0)
+  setupSkipped      String[]  @default([])
+  invoiceSeq        Int       @default(0)
+  /// M14/L15: the brand's own logo and colour on its customers' order page
+  logoUrl           String?
+  brandColor        String?
+  /// M29: one API key per brand for its store or OMS (only a hash is kept; the key is shown once)
+  apiKeyHash        String?   @unique
+  apiKeyPrefix      String?
+  apiKeyCreatedAt   DateTime?
 
   users         User[]
   warehouses    Warehouse[]
@@ -292,6 +299,10 @@ model Shipment {
   /// One reason code for the last failed delivery or return (common/reason-code.ts), whatever the courier wrote.
   failReason       String?
   /// A2: failed delivery attempts the courier scanned, and those the customer disputed (not counted)
+  /// M28: insured above the courier's claim limit: the declared value and the fee, kept for a claim
+  insured          Boolean         @default(false)
+  insuranceFee     Decimal?        @db.Decimal(12, 2)
+  insuredValue     Decimal?        @db.Decimal(12, 2)
   attemptCount     Int             @default(0)
   disputedAttempts Int             @default(0)
   rating           DeliveryRating?
@@ -1182,4 +1193,20 @@ model BrandSurvey {
 
   @@unique([userId, month])
   @@index([brandId, createdAt])
+}
+
+/// N4: a new brand asked to join from the public page; a person calls them back.
+model BrandLead {
+  id          String    @id @default(cuid())
+  name        String
+  company     String
+  phone       String
+  email       String?
+  ordersMonth Int?
+  codShare    Int?
+  note        String?
+  createdAt   DateTime  @default(now())
+  contactedAt DateTime?
+
+  @@index([phone, createdAt])
 }

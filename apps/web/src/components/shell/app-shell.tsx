@@ -1,5 +1,6 @@
 "use client";
 
+import { HELP, HelpTip } from "@/components/ui/help-tip";
 import clsx from "clsx";
 import {
   Bell,
@@ -27,11 +28,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, type ReactNode, Suspense, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { BookingPanel } from "@/components/booking/booking-panel";
 import { Logo } from "@/components/ui/logo";
 import { ViewToggle } from "@/components/shell/view-toggle";
-import { getBell, getIssues, getMe, getOrders, logout, markAllRead, markRead, type Me } from "@/lib/api";
+import { getBell, getIssues, getMe, getOrders, logout, markAllRead, markRead, type Me, searchAll, type SearchHit } from "@/lib/api";
 import { AnimatePresence, motion } from "motion/react";
 import { useLive } from "@/lib/use-live";
 
@@ -223,10 +224,48 @@ function PhoneDock({ role }: { role?: string }) {
   );
 }
 
-/** One box for everything: a question goes to the AI, an order number or AWB opens the order. */
+/**
+ * One box for everything (L8): Ctrl+K from anywhere. An order number, AWB, phone or name shows the
+ * order with its parcel, cases and money as you type; anything else goes to the AI.
+ */
 function CommandBar() {
   const router = useRouter();
   const [q, setQ] = useState("");
+  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  const [pick, setPick] = useState(0);
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        box.current?.focus();
+        box.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 3) return;
+    const t = setTimeout(() => {
+      searchAll(term).then(
+        (r) => {
+          setHits(r);
+          setPick(0);
+        },
+        () => setHits(null),
+      );
+    }, 220);
+    return () => clearTimeout(t);
+  }, [q]);
+  const shown = q.trim().length >= 3 ? hits : null;
+  const go = (href: string) => {
+    setQ("");
+    setHits(null);
+    box.current?.blur();
+    router.push(href);
+  };
   return (
     <form
       role="search"
@@ -235,19 +274,61 @@ function CommandBar() {
         e.preventDefault();
         const term = q.trim();
         if (!term) return;
-        setQ("");
+        if (shown?.length) return go(`/orders/${shown[pick].id}`);
         const looksLikeRef = !/\s/.test(term) && /\d{4,}/.test(term);
-        router.push(looksLikeRef ? `/orders?tab=ALL&q=${encodeURIComponent(term.replace(/^#/, ""))}` : `/agent?q=${encodeURIComponent(term)}`);
+        go(looksLikeRef ? `/orders?tab=ALL&q=${encodeURIComponent(term.replace(/^#/, ""))}` : `/agent?q=${encodeURIComponent(term)}`);
       }}
     >
       <Sparkles size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-pink" />
       <input
+        ref={box}
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Ask D2C AI, or paste an order no. / AWB"
-        aria-label="Ask D2C AI or find an order"
-        className="h-10 w-full rounded-full border border-line bg-page pl-10 pr-3 text-[13.5px] text-ink placeholder:text-faint focus:border-brand-orange focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-orange/10"
+        onKeyDown={(e) => {
+          if (!shown?.length) return;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setPick((p) => Math.min(shown.length - 1, p + 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setPick((p) => Math.max(0, p - 1));
+          } else if (e.key === "Escape") setHits(null);
+        }}
+        onBlur={() => setTimeout(() => setHits(null), 150)}
+        placeholder="Order no., AWB, phone or name · or ask D2C AI"
+        aria-label="Search orders or ask D2C AI"
+        aria-expanded={!!shown?.length}
+        aria-controls="search-hits"
+        role="combobox"
+        className="h-10 w-full rounded-full border border-line bg-page pl-10 pr-14 text-[13.5px] text-ink placeholder:text-faint focus:border-brand-orange focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-orange/10"
       />
+      <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded border border-line bg-white px-1.5 text-[11px] text-muted">Ctrl K</kbd>
+      {shown ? (
+        <ul id="search-hits" role="listbox" className="absolute inset-x-0 top-12 z-50 overflow-hidden rounded-2xl border border-line bg-white shadow-[0_16px_40px_rgba(17,17,20,0.14)]">
+          {shown.length ? (
+            shown.map((h, i) => (
+              <li key={h.id} role="option" aria-selected={i === pick}>
+                <button type="button" onMouseDown={() => go(`/orders/${h.id}`)} className={clsx("block w-full px-4 py-2.5 text-left text-[13px]", i === pick ? "bg-page" : "")}>
+                  <span className="flex justify-between gap-3">
+                    <b className="text-ink">Order {h.orderNumber}</b>
+                    <span className="text-muted">{h.parcel ? h.parcel.status.replace(/_/g, " ").toLowerCase() : h.status.toLowerCase()}</span>
+                  </span>
+                  <span className="block text-muted">
+                    {h.customer} · {h.phone} · {h.city}
+                    {h.parcel ? ` · ${h.parcel.courier}${h.parcel.awb ? ` ${h.parcel.awb}` : ""}` : ""}
+                  </span>
+                  <span className="block text-[12px] text-ink-2">
+                    {h.money.mode === "COD" ? `COD ₹${h.money.cod.toLocaleString("en-IN")}` : `Prepaid ₹${h.money.value.toLocaleString("en-IN")}`}
+                    {h.openCases ? ` · ${h.openCases} open case${h.openCases > 1 ? "s" : ""}: ${h.firstCase?.title ?? ""}` : " · no open cases"}
+                  </span>
+                </button>
+              </li>
+            ))
+          ) : (
+            <li className="px-4 py-3 text-[13px] text-muted">No order matches. Press Enter to ask D2C AI.</li>
+          )}
+        </ul>
+      ) : null}
     </form>
   );
 }
@@ -428,11 +509,14 @@ function BellMenu() {
   );
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions, help }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; help?: keyof typeof HELP }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="font-display text-[26px] font-bold tracking-tight text-navy">{title}</h1>
+        <h1 className="flex items-center gap-1.5 font-display text-[26px] font-bold tracking-tight text-navy">
+          {title}
+          {help ? <HelpTip topic={help} /> : null}
+        </h1>
         {subtitle ? <p className="mt-1 text-[14px] text-muted">{subtitle}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}

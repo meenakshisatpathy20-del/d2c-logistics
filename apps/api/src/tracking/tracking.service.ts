@@ -251,7 +251,7 @@ export class TrackingService {
     const show = (d: Date) => d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' });
     await sendCustomerUpdate(this.alerts, {
       brandId, shipmentId: s.id, step: 'NEW_DATE', phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
-      courier: s.courier.name, cod: 0, now, lang: langOf(s.order), date: show(edd), was: show(fresh.expectedDelivery), dayKey: day(edd),
+      courier: s.courier.name, cod: 0, now, lang: langOf(s.order), email: s.order.customerEmail, date: show(edd), was: show(fresh.expectedDelivery), dayKey: day(edd),
     });
     return true;
   }
@@ -358,7 +358,7 @@ export class TrackingService {
       if (step && !conflict && !doubt) {
         await sendCustomerUpdate(this.alerts, {
           brandId, shipmentId: s.id, step: step as CustomerStep, phone: s.order.customerPhone, orderNumber: s.order.orderNumber,
-          courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now,
+          courier: s.courier.name, cod: s.order.paymentMode === 'COD' ? Number(s.order.codAmount) : 0, remark: fresh.at(-1)?.remark, now, email: s.order.customerEmail,
           code: step === 'OUT_FOR_DELIVERY' ? s.deliveryCode : null,
           lang: langOf(s.order),
           attemptAt: step === 'NDR' ? lastScanAt : undefined,

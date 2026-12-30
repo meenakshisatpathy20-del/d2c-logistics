@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { Public } from '../auth/public.decorator.js';
@@ -6,6 +6,8 @@ import { Roles, SHIPPERS } from '../auth/roles.decorator.js';
 import { InboundOrderSchema, InboundService, PushScanSchema } from './inbound.service.js';
 import { BrandService } from '../common/brand.service.js';
 import { brandContext } from '../common/brand-context.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { hashApiKey } from '../common/api-key.js';
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body);
@@ -21,13 +23,19 @@ export class InboundController {
   constructor(
     private readonly inbound: InboundService,
     private readonly brands: BrandService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /** Any store or OMS: our order shape, with the X-Order-Token header (ORDER_WEBHOOK_TOKEN). */
   @Public()
   @Post('orders/inbound')
   @HttpCode(200)
-  async order(@Body() body: unknown, @Headers('x-order-token') token?: string, @Headers('x-brand') brand?: string) {
+  async order(@Body() body: unknown, @Headers('x-order-token') token?: string, @Headers('x-brand') brand?: string, @Headers('x-api-key') apiKey?: string) {
+    // M29: a brand's own API key (Settings → API key) names the brand by itself.
+    if (apiKey) {
+      const brandId = await this.brandForKey(apiKey);
+      return brandContext.run({ brandId }, () => this.inbound.receive(parse(InboundOrderSchema, body)));
+    }
     // Another brand on the platform names itself (X-Brand: its short name) and signs with its own token.
     if (brand) {
       const slug = brand.trim().toLowerCase();
@@ -38,6 +46,33 @@ export class InboundController {
     }
     if (!same(token, process.env.ORDER_WEBHOOK_TOKEN)) throw new UnauthorizedException();
     return this.inbound.receive(parse(InboundOrderSchema, body));
+  }
+
+  /**
+   * M29: a brand's store or OMS reads an order's delivery status with its API key: status, courier,
+   * AWB, the promised date and the scans in plain words. Nothing internal (cases, chats, courier money).
+   */
+  @Public()
+  @Get('v1/orders/:orderNumber')
+  async orderStatus(@Param('orderNumber') orderNumber: string, @Headers('x-api-key') apiKey?: string) {
+    const brandId = await this.brandForKey(apiKey);
+    const o = await this.prisma.order.findFirst({
+      where: { brandId, orderNumber },
+      include: { shipments: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1, include: { courier: true, events: { orderBy: { occurredAt: 'asc' }, select: { status: true, occurredAt: true, location: true } } } } },
+    });
+    if (!o) throw new NotFoundException('No order with that number for this brand');
+    const s = o.shipments[0];
+    return {
+      orderNumber: o.orderNumber, status: o.status, paymentMode: o.paymentMode,
+      shipment: s ? { courier: s.courier.name, awb: s.awb, status: s.status, expectedDelivery: s.expectedDelivery, attempts: Math.max(0, s.attemptCount - s.disputedAttempts), events: s.events.map((e) => ({ status: e.status, at: e.occurredAt, place: e.location })) } : null,
+    };
+  }
+
+  private async brandForKey(key?: string): Promise<string> {
+    if (!key || key.length < 20 || key.length > 200) throw new UnauthorizedException('Send your API key in the X-Api-Key header');
+    const b = await this.prisma.brand.findUnique({ where: { apiKeyHash: hashApiKey(key) }, select: { id: true } });
+    if (!b) throw new UnauthorizedException('Unknown or replaced API key');
+    return b.id;
   }
 
   /** Shopify orders/create, checked with X-Shopify-Hmac-Sha256 (SHOPIFY_WEBHOOK_SECRET). */

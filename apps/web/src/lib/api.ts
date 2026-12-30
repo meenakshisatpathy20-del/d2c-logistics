@@ -100,6 +100,7 @@ export type BookOrderInput = {
   orderNumber: string;
   productBrand?: string;
   productName?: string;
+  insure?: boolean;
   customerName: string;
   customerPhone: string;
   addressLine: string;
@@ -358,6 +359,7 @@ export type OrderDetail = {
     courierWeightG: number | null;
     expectedDelivery: string | null;
     attempts: { scanned: number; disputed: number; counted: number };
+    insurance: { value: number; fee: number } | null;
     pickup: { id: string; slot: string; date: string; status: string; executive: string | null; manifestUrl: string } | null;
     labelUrl: string;
     packedAt: string | null;
@@ -807,7 +809,7 @@ export type AgentApproval = { id: string; kind: string; summary: string; status:
 export type AgentStats = { actions: number; minutesSaved: number; promisesWatched: number; approvalsWaiting: number };
 export const getAgentFeed = () => request<{ messages: AgentMsg[]; approvals: AgentApproval[]; stats: AgentStats }>("/api/agent/feed");
 export const askAgent = (text: string) => request<AgentMsg>("/api/agent/ask", { method: "POST", body: JSON.stringify({ text }) });
-export const decideAgent = (id: string, ok: boolean) => request<AgentMsg>(`/api/agent/approvals/${id}/${ok ? "confirm" : "cancel"}`, { method: "POST" });
+export const decideAgent = (id: string, ok: boolean, reason?: string) => request<AgentMsg>(`/api/agent/approvals/${id}/${ok ? "confirm" : "cancel"}`, { method: "POST", body: JSON.stringify(reason ? { reason } : {}) });
 export const chaseIssue = (id: string) => request<AgentMsg>(`/api/agent/issues/${id}/chase`, { method: "POST" });
 export const importCourierContacts = (csv: string) =>
   request<{ added: number; updated: number; errors: { line: number; error: string }[] }>("/api/settings/courier-contacts/import", { method: "POST", body: JSON.stringify({ csv }) });
@@ -1090,7 +1092,8 @@ export type ApprovalCard = { id: string; kind: string; tool: string; agent: stri
 export type AgentDecisionRow = { id: string; agent: string; tool: string; label: string; mode: string; outcome: string; why: string | null; confidence: string | null; rule: string | null; evidence: string[]; courierCode: string | null; subjectId: string | null; sampled: boolean; checkedAt: string | null; checkRight: boolean | null; reversedAt: string | null; createdAt: string };
 export type TrackRow = { tool: string; label: string; setMode: string; modeNow: string; why: string[]; decided: number; right: number; reversed: number; text: string };
 export type AgentKpis = { days: number; approvalsPerHour: number; medianMinutesToApprove: number | null; agents: { agent: string; decisions: number; autoPct: number; abstainPct: number; draftedPct: number; reversalPct: number; checked: number; checkedRightPct: number | null }[] };
-export const getApprovalCards = () => request<{ now: ApprovalCard[]; digest: ApprovalCard[] }>("/api/agent/approvals");
+export type RecentApproval = ApprovalCard & { decisionId: string; result: string | null; undoBy: string };
+export const getApprovalCards = () => request<{ now: ApprovalCard[]; digest: ApprovalCard[]; recent: RecentApproval[] }>("/api/agent/approvals");
 export const getAgentDecisions = (page = 1) => request<{ total: number; page: number; pages: number; rows: AgentDecisionRow[] }>(`/api/agent/decisions?page=${page}`);
 export const getTrackRecord = () => request<TrackRow[]>("/api/agent/track-record");
 export const getAgentKpis = () => request<AgentKpis>("/api/agent/kpis");
@@ -1124,3 +1127,29 @@ export type MoneyReport = {
 export const getMoneyReport = (days = 30) => request<MoneyReport>(`/api/control/money?days=${days}`);
 export type ContractRow = { code: string; name: string; backupOnly: boolean; inContract: number; total: number; lines: { item: string; status: "IN_CONTRACT" | "TO_AGREE"; value: string | null; why: string }[] };
 export const getContracts = () => request<ContractRow[]>("/api/couriers/contracts");
+
+// ---------- 30 Dec ----------
+
+/** L8: one box finds an order by number, AWB, phone or name. */
+export type SearchHit = {
+  id: string; orderNumber: string; customer: string; phone: string; city: string; status: string;
+  parcel: { courier: string; awb: string | null; status: string; expectedDelivery: string | null } | null;
+  openCases: number; firstCase: { title: string; waitingOn: string | null } | null;
+  money: { mode: string; value: number; cod: number; payment: string | null };
+};
+export const searchAll = (q: string) => request<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}`);
+
+/** M14/L15: the logo and colour this brand's customers see. */
+export type BrandLook = { name: string; slug: string; logoUrl: string | null; brandColor: string | null };
+export const getBrandLook = () => request<BrandLook>("/api/settings/brand/look");
+export const saveBrandLook = (b: { logoUrl: string | null; brandColor: string | null }) => request<BrandLook>("/api/settings/brand/look", { method: "PATCH", body: JSON.stringify(b) });
+
+/** M29: the brand's API key (shown once when made). */
+export type ApiKeyInfo = { brand: string; hasKey: boolean; prefix: string | null; createdAt: string | null };
+export const getApiKey = () => request<ApiKeyInfo>("/api/settings/api-key");
+export const makeApiKey = () => request<{ key: string; prefix: string; note: string }>("/api/settings/api-key", { method: "POST" });
+
+/** N4: brands asking to join, for the platform team. */
+export type BrandLead = { id: string; name: string; company: string; phone: string; email: string | null; ordersMonth: number | null; codShare: number | null; note: string | null; createdAt: string; contactedAt: string | null };
+export const getJoinRequests = () => request<BrandLead[]>("/api/join/requests");
+export const markLeadCalled = (id: string) => request<BrandLead>(`/api/join/requests/${id}/called`, { method: "POST" });

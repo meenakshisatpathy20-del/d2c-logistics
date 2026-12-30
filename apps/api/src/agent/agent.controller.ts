@@ -108,8 +108,9 @@ export class AgentController {
   @Roles('ADMIN', 'OPS')
   @Post('approvals/:id/cancel')
   @HttpCode(200)
-  cancel(@Param('id') id: string, @Req() req: Req) {
-    return this.agent.decide(id, false, actor(req));
+  cancel(@Param('id') id: string, @Body() body: unknown, @Req() req: Req) {
+    const reason = z.object({ reason: z.string().trim().max(300).optional() }).safeParse(body ?? {});
+    return this.agent.decide(id, false, actor(req), new Date(), reason.success ? reason.data.reason : undefined);
   }
 
   /**

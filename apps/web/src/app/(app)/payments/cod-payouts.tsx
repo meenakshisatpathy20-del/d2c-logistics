@@ -1,5 +1,7 @@
 "use client";
 
+import { HelpTip } from "@/components/ui/help-tip";
+import { DownloadCsv } from "@/components/ui/download-csv";
 import clsx from "clsx";
 import { FileUp } from "lucide-react";
 import Link from "next/link";
@@ -45,7 +47,9 @@ export function CodPayouts({ canImport }: { canImport: boolean }) {
     <Card className="mt-6 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold text-ink">COD payouts, parcel by parcel</h2>
+          <h2 className="flex items-center gap-3 text-[15px] font-semibold text-ink">
+            COD payouts, parcel by parcel <HelpTip topic="cod" /> <DownloadCsv name="cod-payouts" rows={data.couriers as unknown as Record<string, unknown>[]} />
+          </h2>
           <p className="mt-1 max-w-2xl text-[13px] text-muted">
             Every delivered COD parcel must come back as money within {data.remitDays} days. The courier&apos;s payout file is matched by AWB; late or short
             payouts open a money case on that courier, and the agents chase it until a UTR covers every AWB.

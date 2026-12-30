@@ -35,6 +35,9 @@ export type Acted<T> = { done: true; result: T; decisionId: string } | { done: f
  * and the new-tool rule), keeps people's approvals inside an hourly budget, logs every decision
  * with its evidence, and picks a share of them for a person to check.
  */
+/** L5: how long a person can change their mind after approving. */
+export const UNDO_MINUTES = 10;
+
 @Injectable()
 export class GuardService {
   private exec = new Map<string, Exec>();
@@ -99,15 +102,16 @@ export class GuardService {
    * A person's yes or no on a draft. Two-person approvals need a second, different person.
    * A no counts against the tool's record, like a reversal.
    */
-  async decide(id: string, confirm: boolean, actor: Actor, now = new Date()) {
+  async decide(id: string, confirm: boolean, actor: Actor, now = new Date(), reason?: string) {
     const brandId = await this.brands.currentBrandId();
     const a = await this.prisma.agentApproval.findFirst({ where: { id, brandId } });
     if (!a) throw new NotFoundException('Request not found');
     if (a.status !== 'PENDING') throw new BadRequestException('This was already decided');
     if (!confirm) {
-      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'CANCELLED', decidedBy: actor.id, decidedAt: now } });
+      // L9: why it was refused, kept with the request so the agent's record shows it.
+      await this.prisma.agentApproval.update({ where: { id }, data: { status: 'CANCELLED', decidedBy: actor.id, decidedAt: now, result: reason ? `Refused: ${reason.slice(0, 300)}` : null } });
       if (a.decisionId) await this.prisma.agentDecision.update({ where: { id: a.decisionId }, data: { reversedAt: now, reversedBy: actor.name } });
-      return { status: 'CANCELLED', result: `Cancelled by ${actor.name}. Nothing was changed.` };
+      return { status: 'CANCELLED', result: `Cancelled by ${actor.name}${reason ? ` (${reason.slice(0, 300)})` : ''}. Nothing was changed.` };
     }
     if (a.needs >= 2) {
       if (a.firstBy === actor.id) throw new BadRequestException('A second, different person must approve this');
@@ -138,7 +142,13 @@ export class GuardService {
       id: a.id, kind: a.kind, tool: TOOLS[a.kind]?.label ?? a.kind, agent: a.agent, summary: a.summary, evidence: a.evidence, confidence: a.confidence, rule: a.rule, undo: a.undo ?? TOOLS[a.kind]?.undo ?? null,
       amount: a.amount === null ? null : Number(a.amount), needs: a.needs, approvedOnce: !!a.firstBy, createdAt: a.createdAt,
     });
-    return { now: rows.filter((a) => !a.digest).map(card), digest: rows.filter((a) => a.digest).map(card) };
+    // L5: approved in the last 10 minutes: a person can still say they changed their mind, with the steps to undo it.
+    const done = await this.prisma.agentApproval.findMany({ where: { brandId, status: 'DONE', decidedAt: { gte: new Date(Date.now() - UNDO_MINUTES * 60_000) } }, orderBy: { decidedAt: 'desc' }, take: 20 });
+    const decisions = await this.prisma.agentDecision.findMany({ where: { id: { in: done.map((a) => a.decisionId).filter((x): x is string => !!x) } }, select: { id: true, reversedAt: true } });
+    const recent = done
+      .filter((a) => a.decisionId && !decisions.find((d) => d.id === a.decisionId)?.reversedAt)
+      .map((a) => ({ ...card(a), decisionId: a.decisionId!, result: a.result, undoBy: new Date(a.decidedAt!.getTime() + UNDO_MINUTES * 60_000) }));
+    return { now: rows.filter((a) => !a.digest).map(card), digest: rows.filter((a) => a.digest).map(card), recent };
   }
 
   /** J6: a person says an agent decision was wrong (or the case it closed was reopened). */

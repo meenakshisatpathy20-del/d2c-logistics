@@ -93,6 +93,40 @@ export class OrdersService {
     private readonly risk: RiskService,
   ) {}
 
+  /** L8: search everything from one box. Up to 8 orders, each with its parcel, open cases and money. */
+  async search(raw: string) {
+    const brandId = await this.brands.currentBrandId();
+    const q = raw.trim().replace(/^#/, '').slice(0, 80);
+    if (q.length < 3) return [];
+    const digits = q.replace(/\D/g, '');
+    const orders = await this.prisma.order.findMany({
+      where: {
+        brandId,
+        OR: [
+          { orderNumber: { contains: q, mode: 'insensitive' } },
+          { customerName: { contains: q, mode: 'insensitive' } },
+          ...(digits.length >= 6 ? [{ customerPhone: { contains: digits.slice(-10) } }] : []),
+          { shipments: { some: { awb: { contains: q } } } },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 8,
+      include: {
+        shipments: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1, include: { courier: true } },
+        redFlags: { where: { resolvedAt: null }, select: { id: true, title: true, waitingOn: true } },
+      },
+    });
+    return orders.map((o) => {
+      const s = o.shipments[0];
+      return {
+        id: o.id, orderNumber: o.orderNumber, customer: o.customerName, phone: `••••••${o.customerPhone.slice(-4)}`, city: o.city, status: o.status,
+        parcel: s ? { courier: s.courier.name, awb: s.awb, status: s.status, expectedDelivery: s.expectedDelivery } : null,
+        openCases: o.redFlags.length, firstCase: o.redFlags[0] ? { title: o.redFlags[0].title, waitingOn: o.redFlags[0].waitingOn } : null,
+        money: { mode: o.paymentMode, value: Number(o.orderValue), cod: o.paymentMode === 'COD' ? Number(s?.codDue ?? o.codAmount) : 0, payment: o.paymentStatus },
+      };
+    });
+  }
+
   /** The Orders screen: one page of a tab, with search, filters and every tab's count. */
   async list(query: OrdersQuery) {
     const brandId = await this.brands.currentBrandId();
@@ -277,6 +311,7 @@ export class OrdersService {
         courierWeightG: s.courierWeightG,
         expectedDelivery: s.expectedDelivery,
         // A2: attempts the courier scanned; disputed ones do not count toward the three.
+        insurance: s.insured ? { value: Number(s.insuredValue), fee: Number(s.insuranceFee) } : null,
         attempts: { scanned: s.attemptCount, disputed: s.disputedAttempts, counted: Math.max(0, s.attemptCount - s.disputedAttempts) },
         pickup: s.pickup
           ? { id: s.pickup.id, slot: slotLabel(s.pickup.slotStart), date: s.pickup.slotStart, status: s.pickup.status, executive: s.pickup.executiveName, manifestUrl: `/api/pickups/${s.pickup.id}/manifest.pdf` }

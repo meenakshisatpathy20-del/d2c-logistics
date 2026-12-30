@@ -163,6 +163,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
   const [pickedSlot, setSlot] = useState<string | null>(null);
   const slot = pickedSlot && slots.some((x) => x.key === pickedSlot) ? pickedSlot : slots[0].key;
   const [booking, setBooking] = useState(false);
+  const [insure, setInsure] = useState(false);
   const [bookError, setBookError] = useState<string | null>(null);
   const [booked, setBooked] = useState<BookedShipment | null>(null);
   // One key per form: a double-click or retry returns the same booking, never a second one.
@@ -281,6 +282,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
         // The recommended courier is not a hand pick: if its booking fails, the next one is used.
         courierCode: chosenQuote.recommended ? undefined : chosenQuote.courierCode,
         slot: chosenSlot.day === "auto" ? undefined : { day: chosenSlot.day, startHour: chosenSlot.start },
+        insure: insure && !!chosenQuote.liabilityCap && value > chosenQuote.liabilityCap ? true : undefined,
         idempotencyKey,
       });
       setBooked(result);
@@ -631,9 +633,15 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                 ))}
               </ul>
               {chosenQuote?.liabilityCap && value > chosenQuote.liabilityCap ? (
-                <p className="mt-3 rounded-lg bg-brand-amber-soft px-3 py-2 text-[12.5px] text-ink">
-                  {chosenQuote.courierName} pays at most {formatINR(chosenQuote.liabilityCap)} if this parcel is lost or damaged. This order is {formatINR(value)}: insure parcels like this.
-                </p>
+                <div className="mt-3 rounded-lg bg-brand-amber-soft px-3 py-2 text-[12.5px] text-ink">
+                  <p>
+                    {chosenQuote.courierName} pays at most {formatINR(chosenQuote.liabilityCap)} if this parcel is lost or damaged. This order is {formatINR(value)}.
+                  </p>
+                  <label className="mt-1.5 flex items-center gap-2 font-semibold">
+                    <input type="checkbox" className="size-4" checked={insure} onChange={(e) => setInsure(e.target.checked)} />
+                    Insure for the full {formatINR(value)}: {formatINR(Math.max(20, Math.round(value * 0.01)))}
+                  </label>
+                </div>
               ) : null}
               <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-3 text-[13px] font-medium text-brand-blue hover:underline">
                 {showAll ? "Show top 3" : `Compare all ${quotes.length} couriers`}
