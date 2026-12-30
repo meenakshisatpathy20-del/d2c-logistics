@@ -35,7 +35,7 @@ The "Is it working?" page sets each goal as an objective with key results, a tar
 
 Like most Indian D2C brands, we shipped through an aggregator and ran the courier side in WhatsApp groups. AWB lists were typed by hand. "Gentle reminder" went out for days. "Aligned for tomorrow" was promised and nobody held anyone to it. "Warehouse closed" was an excuse nobody checked, and "payment done" screenshots were never verified. Some of our parcels sat 6 to 10 days without a pickup. One order was paid to a wrong QR code, refunded the same day, and still shipped.
 
-We didn't need another dashboard to look at. We needed something that does the follow-up for us. So in mid-November we started building our own platform, booking directly with couriers and not through Velocity or Shiprocket.
+We didn't need another dashboard to look at. We needed something that does the follow-up for us. So in mid-November we started building our own platform, booking directly with couriers and not through an aggregator. It solved our own problems first, and it is built for every Indian e-commerce brand: everything the big aggregators offer, plus the follow-up, money checks and proof they do not.
 
 ### November: the shipping platform and the first agents
 
@@ -97,11 +97,11 @@ The last three build days went after the biggest losses, using 76 research paper
 - **Fewer returns.** Every order gets an address score (0–100) and a return-risk score with the reasons, the same at intake, booking and on the order page. A weak address or a risky COD order is confirmed with the customer first. Couriers are picked by their on-time record on that lane first, then by price, and the delivery promise uses the courier's slow days, not its best.
 - **Fewer failed attempts.** At 8 am, and at 6 pm the evening before for risky parcels, customers pick a time, keep the cash ready or pay online, sometimes with a small capped discount. An attempt the customer disputes, and the courier cannot prove, does not count toward the three. Couriers with many disputes are picked less often.
 - **The customer page, in the shop's own brand.** It shows the shop's logo and colour, a 🔊 Listen button in Hindi or English, and one main action first. "Call me" gives a promised call-back time, every request shows its reference and reply-by time, and every message link opens the exact screen. It passes the WCAG 2.2 AA accessibility check.
-- **What the Velocity panel had, and more.** An "insure" tick above the courier's claim limit, an API key per brand with a docs page, customer updates by email, Download CSV on every main list, and Ctrl+K search by order, AWB, phone or name.
+- **What the big aggregators offer, and more.** An "insure" tick above the courier's claim limit, an API key per brand with a docs page, customer updates by email, Download CSV on every main list, and Ctrl+K search by order, AWB, phone or name.
 - **Proof that it works.** The "Is it working?" page sets each goal (RTO, first attempt, COD on time, case fix time, NPS) with a target and an owner. Reports shows the money lost to returns. Customers and brands are asked "would you recommend us?".
 - **For new brands.** A public page at `/join` explains what the platform fixes and takes call-back requests.
 
-Every case in the Velocity group from 13 Nov to 29 Dec was replayed against the platform; the table is in the [build plan](docs/build-plan-26-29-dec.md).
+Every case in our courier and aggregator chats from 13 Nov to 29 Dec was replayed against the platform; the table is in the [build plan](docs/build-plan-26-29-dec.md).
 
 ---
 
@@ -130,7 +130,7 @@ Every case in the Velocity group from 13 Nov to 29 Dec was replayed against the 
 
 - **Live:** the platform on Azure, Delhivery bookings and tracking, the customer and business portals, and the courier groups through the WhatsApp bridge.
 - **Waiting on accounts:** the other couriers (each needs its account and API keys), and SMS templates approved under DLT.
-- **Built and tested (30 Dec):** everything in the build plan up to 30 Dec, and the Velocity features except the ones that need a partner (early COD, cargo, international, same-day).
+- **Built and tested (30 Dec):** everything in the build plan up to 30 Dec, and the standard aggregator features except the ones that need a partner (early COD, cargo, international, same-day).
 - **Next:** the 31 Dec publish run on the live site (every role, speed on a low-end phone), then a full run with real orders once more couriers are live. What is still unproven is listed in the [project report](docs/project-report.md#6-what-is-not-proven-yet).
 
 ## Try it in 2 minutes

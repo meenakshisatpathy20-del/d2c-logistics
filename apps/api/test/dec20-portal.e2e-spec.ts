@@ -14,7 +14,7 @@ const mine = `9${String(Date.now()).slice(-9)}`;
 const other = `8${String(Date.now()).slice(-9)}`;
 
 /** Words from our side that a customer must never see. */
-const BACKEND = /triage|chaser|proof|jarvis|clock|whatsapp|freight|remittance|weight dispute|owner|courierCode|flagId|waitingOn|vendor|warehouse|velocity|aggregator/i;
+const BACKEND = /triage|chaser|proof|jarvis|clock|whatsapp|freight|remittance|weight dispute|owner|courierCode|flagId|waitingOn|vendor|warehouse|aggregator/i;
 
 describe('20 Dec: customer portal, all orders by mobile number (e2e)', () => {
   let app: INestApplication<App>;

@@ -8,7 +8,7 @@ Product owner: Meenakshi Satpathy, D2C Ecommerce India. Status as of 30 Dec 2026
 
 ## 1. Summary
 
-D2C Logistics is a shipping platform for Indian direct-to-consumer (D2C) brands. It books parcels directly on the brand's own courier contracts instead of through an aggregator (Velocity, Shiprocket). It tracks each parcel from every courier in one place and turns each problem into a case with an owner and a deadline. AI agents chase couriers in their WhatsApp groups, and every rupee owed is matched to the parcel it belongs to.
+D2C Logistics is a shipping platform for Indian direct-to-consumer (D2C) brands. It books parcels directly on the brand's own courier contracts instead of through an aggregator. It tracks each parcel from every courier in one place and turns each problem into a case with an owner and a deadline. AI agents chase couriers in their WhatsApp groups, and every rupee owed is matched to the parcel it belongs to.
 
 It targets three losses that Indian D2C brands report most often:
 
@@ -20,7 +20,7 @@ The platform has a business portal (founder, logistics, finance, support), a ven
 
 ## 2. The problem, from our own operations
 
-The design started from the D2C team's WhatsApp groups with Velocity and the couriers (exports dated up to 30 Dec 2026). From 13 Nov to 29 Dec, the Velocity group alone shows:
+The design started from the D2C team's WhatsApp groups with our shipping partners and the couriers (exports dated up to 30 Dec 2026). From 13 Nov to 29 Dec, one group alone shows:
 
 - Pickups not done for up to 10 days, with a pending-pickups CSV sent by hand almost every morning.
 - "Scanned but not picked up" and "picked up but not scanned".
@@ -33,7 +33,7 @@ The design started from the D2C team's WhatsApp groups with Velocity and the cou
 - The account contact changing mid-month, and messages not acknowledged for hours.
 - A full aggregator outage on 24 Dec ("unable to log in and book shipments").
 
-Section 4 of the build plan ("Replay of the Velocity group chat") maps each of these cases to what the platform does now, and the end-to-end test that proves it.
+Section 4 of the build plan ("Replay of the aggregator group chat") maps each of these cases to what the platform does now, and the end-to-end test that proves it.
 
 ## 3. What the platform does
 
@@ -188,5 +188,5 @@ These limits matter for any review:
 | `apps/api/test/` | End-to-end tests, one file per build day |
 | `apps/web/` | Next.js web app, about 16,300 lines: business portal `src/app/(app)/`, customer page `src/app/track/`, vendor `src/app/v/`, courier `src/app/p/`, public `src/app/join/`, `src/app/developers/` |
 | `bridge/` | WhatsApp bridge that posts and reads courier group messages (the platform never sends WhatsApp itself) |
-| `docs/build-plan-26-29-dec.md` | The plan, each build day's status, the Velocity comparison, the chat replay and the register of all 76 papers |
+| `docs/build-plan-26-29-dec.md` | The plan, each build day's status, the standard-feature comparison, the chat replay and the register of all 76 papers |
 | `docs/changelog.md` | Day-by-day changes |

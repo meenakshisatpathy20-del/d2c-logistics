@@ -1,6 +1,6 @@
 # D2C Logistics: build plan, 26–29 Dec 2026
 
-**Goal:** a version we can publish by 29 Dec. It must cover every basic job Shiprocket and Velocity do, solve every problem in our courier WhatsApp chat, and go further by building in what the research shows.
+**Goal:** a version we can publish by 29 Dec. It must cover every basic job the big aggregators do, solve every problem in our courier WhatsApp chat, and go further by building in what the research shows.
 
 **Starts:** tonight, 26 Dec. Each day the worklog text comes first, then the work.
 
@@ -10,10 +10,10 @@
 
 ## 0. Rules that stay fixed
 
-- We book directly with couriers (Delhivery live; Blue Dart, Ekart, Xpressbees, Shadowfax, DTDC, Ecom Express, Amazon Shipping in demo until contracts and keys arrive). No Velocity or Shiprocket in the shipping path.
+- We book directly with couriers (Delhivery live; Blue Dart, Ekart, Xpressbees, Shadowfax, DTDC, Ecom Express, Amazon Shipping in demo until contracts and keys arrive). No aggregator in the shipping path.
 - The platform never sends WhatsApp itself. Only the bridge does, and only to the demo group until we switch it.
 - Refunds and cancellations are never automatic. A person decides; the platform raises a case.
-- The customer portal never shows how the backend works: no courier chats, cases, agents, courier money, vendors or the Velocity map.
+- The customer portal never shows how the backend works: no courier chats, cases, agents, courier money, vendors or the feature map.
 - No secrets in the repo or chat. Deploy only on Azure.
 - Everything is tested end to end on a fresh database before each push.
 
@@ -23,10 +23,10 @@
 |---|---|---|
 | 26 Dec request | Check as an Amazon, Myntra and Flipkart customer | §4 C, 27 Dec |
 | 26 Dec request | Check as our booking team, at 100s of orders a day | §3, 26 and 29 Dec |
-| 26 Dec request | Compare with Shiprocket and Velocity: same foundation (orders, book, ready to ship, pickups, tracking, NDR, RTO, COD), then better | §4 B, 27 Dec |
-| 26 Dec request | Recheck against the courier chat (D2C_Velocity export, 13 Nov–26 Dec) | §5, 26 Dec |
+| 26 Dec request | Compare with the big aggregators: same foundation (orders, book, ready to ship, pickups, tracking, NDR, RTO, COD), then better | §4 B, 27 Dec |
+| 26 Dec request | Recheck against the courier chat (aggregator group export, 13 Nov–26 Dec) | §5, 26 Dec |
 | 26 Dec request | AI agent working end to end | §4 F, 26 and 29 Dec |
-| 26 Dec request | Overview PDF for users, with the GitHub link, as a Shiprocket competitor | 29 Dec |
+| 26 Dec request | Overview PDF for users, with the GitHub link, as an alternative to the aggregators | 29 Dec |
 | Consensus answers (2) | Evidence on RTO, NDR, COD, fake attempts, courier choice, addresses, exceptions, AI limits; design scorecard | §4 |
 | Consensus exports (2 CSVs, 39 papers) | Read each paper and fix the product with the findings | §4 and §7 (one row per paper) |
 | Earlier days | Separate customer and business portals; how-to guide for mam; Hindi; role walkthrough; Azure; Delhivery live | §6, 29 Dec |
@@ -39,7 +39,7 @@
 | Consensus export CSV 2 (20 papers, 17 new) | Control tower, alert grouping, failed-delivery prediction, low-literacy UI, AI oversight | §4 H, I, J and §7 rows 40–56 |
 | Consensus export CSV 3 (20 papers) | Idempotency, outbox, provenance, ordering, India logistics | §4 K and §7 rows 57–76 |
 | 26 Dec senior-architect prompt | Research-based evaluation of our carrier event reconciliation, with code evidence | [carrier-reconciliation-evaluation-26-dec.md](carrier-reconciliation-evaluation-26-dec.md) |
-| 27 Dec: mam wants Velocity's standard features as well as ours | Every standard Velocity feature listed, marked built or not, with a day | §4 M |
+| 27 Dec: mam wants the standard aggregator features as well as ours | Every standard feature listed, marked built or not, with a day | §4 M |
 | 26 Dec request: UI/UX and frontend | A plan from the research to make both portals easy for our team and for any company to use | §4 L |
 
 ## 2. Where we are going wrong
@@ -88,7 +88,7 @@ Found when the research is set against our build:
     - **Uchechi:** obligations now need machine-readable proof per transaction.
     - **Setyowibowo:** a bot improves first response (+26%), not resolution (−1%).
     - **Tirlotkar:** chatbot loops push customers away.
-15. **Basic features still missing against Shiprocket and Velocity:**
+15. **Basic features still missing against the big aggregators:**
     - a GST tax invoice with the label;
     - bulk cancel and bulk NDR actions;
     - an A4 sheet of four labels;
@@ -167,7 +167,7 @@ Each item lists the papers it comes from (numbers refer to §7), what we build, 
 | A5 | **Delivery slot and second address.** On the order page: morning, daytime or evening, and an optional office address. Both go to the courier. Residential defaults to morning/evening. | 8 (62% vs 88.5% / 89.7%), 12 (Escudero), Seghezzi | Success by slot |
 | A6 | **Zone targets.** First-attempt target of 85% for planned areas and 70% for unplanned areas; promise 24 h vs 48 h by zone, so promises are kept. | 8 | First-attempt success by zone type |
 
-### B. Foundation parity with Shiprocket and Velocity (booking team)
+### B. Foundation parity with the big aggregators (booking team)
 
 | # | Build | Measured by |
 |---|---|---|
@@ -175,7 +175,7 @@ Each item lists the papers it comes from (numbers refer to §7), what we build, 
 | B2 | Bulk cancel, bulk reattempt, bulk change address, bulk return from the Orders and NDR lists. Cancel goes to the courier API, and a person confirms. | Bulk action on 50 orders |
 | B3 | A4 sheet of four labels, alongside 4x6 | Prints on A4 |
 | B4 | Multi-box (MPS) booking where the courier supports it; one master AWB with child AWBs | 3-box order booked |
-| B5 | Side-by-side walkthrough of the booking day (New → Ready to ship → Pickups/Manifests → In transit → NDR → RTO → COD) against Shiprocket and Velocity screens; fix any missing column, filter or action | Checklist all ticked |
+| B5 | Side-by-side walkthrough of the booking day (New → Ready to ship → Pickups/Manifests → In transit → NDR → RTO → COD) against the big aggregators' screens; fix any missing column, filter or action | Checklist all ticked |
 
 ### C. Customer view (as on Amazon, Flipkart, Myntra)
 
@@ -337,7 +337,7 @@ The aim is that a new brand signs up, connects its store and books its first par
 |---|---|---|---|
 | L10 | **Picture and voice first** (I1): icon, short label and a 🔊 listen button on every action; big tap areas; one action per screen; Hindi and English switch on every page. | Medhi 2011, Medhi & Thies 2015, Thies 2017, Islam 2023 | Tasks finished without help |
 | L11 | **Step trackers** for return, exchange, address change and reschedule (I2): "Step 2 of 3", a clear confirmation after each tap, and a reference number at the end. | Thakur & Chanana 2025 | Drop-off by step |
-| L12 | **A parcel timeline like the big marketplaces:** ordered → packed → shipped → out for delivery → delivered, the promised date, the courier's last place in plain words, and one main button for what the customer can do now (pay online, choose a time, call me). No courier chats, cases, agents, courier money, vendors or the Velocity map, ever (§0). | Customer runs (§3); rule in §0 | "Where is my order" calls |
+| L12 | **A parcel timeline like the big marketplaces:** ordered → packed → shipped → out for delivery → delivered, the promised date, the courier's last place in plain words, and one main button for what the customer can do now (pay online, choose a time, call me). No courier chats, cases, agents, courier money, vendors or the feature map, ever (§0). | Customer runs (§3); rule in §0 | "Where is my order" calls |
 
 **Quality bar for every screen**
 
@@ -348,11 +348,11 @@ The aim is that a new brand signs up, connects its store and books its first par
 | L15 | **One design system** for both portals: the same buttons, colours, spacing and words everywhere, so a person who learns one screen knows them all. The customer side uses the brand's own logo and colour, so each company's customers see their brand, not ours. | Consistency heuristic (Nielsen); same-service-per-brand rule (25 Dec) | Screens using shared components |
 | L16 | **Usability check with real people before 29 Dec:** 5 tasks (book an order, chase a late pickup, approve an agent draft, set up a new brand, a customer reschedules) done by Sakshi's team and 3 customers, timed, with every point where someone got stuck fixed. | 5-user usability testing (Nielsen) | Task success rate; time per task |
 
-### M. Velocity-style features (asked for by mam on 27 Dec)
+### M. Standard aggregator features (asked for by mam on 27 Dec)
 
-Mam wants the standard features a brand gets on Velocity, as well as everything we designed ourselves (group autopilot, Jarvis, the Proof agent, money protection, courier-event checks, the customer portal). These are added; nothing of ours is replaced. ✅ = built and tested, 🔶 = partly built, ⬜ = not built.
+Mam wants every standard feature a brand gets on the big aggregators, as well as everything we designed ourselves (group autopilot, Jarvis, the Proof agent, money protection, courier-event checks, the customer portal). These are added; nothing of ours is replaced. ✅ = built and tested, 🔶 = partly built, ⬜ = not built.
 
-| # | Velocity feature | Here today | Status | When |
+| # | Standard feature | Here today | Status | When |
 |---|---|---|---|---|
 | M1 | Compare courier rates; recommended courier | Rate calculator; booking panel picks by price and our own delivery record | ✅ | Done |
 | M2 | Pincode serviceability check | Before booking, with embargoes | ✅ | Done |
@@ -390,7 +390,7 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 | M34 | International shipping | — | ⬜ | After 29 Dec |
 | M35 | Same-day and hyperlocal delivery | — | ⬜ | After 29 Dec |
 
-**Count:** 20 built, 7 partly built, 8 not built. The 6 not built that matter every day (M6, M8, M10, M11, M26, M27) are on 27 Dec; the 7 partial ones are finished on 28 Dec; early COD, cargo, international and hyperlocal need partners or real volume and come after 29 Dec. The help page's "Compared with Velocity" table is updated on 29 Dec to show all 35.
+**Count:** 20 built, 7 partly built, 8 not built. The 6 not built that matter every day (M6, M8, M10, M11, M26, M27) are on 27 Dec; the 7 partial ones are finished on 28 Dec; early COD, cargo, international and hyperlocal need partners or real volume and come after 29 Dec. The help page's "Standard features" table is updated on 29 Dec to show all 35.
 
 ### Done on 29 Dec
 
@@ -423,9 +423,9 @@ Mam wants the standard features a brand gets on Velocity, as well as everything 
 - **Checks:** 9 new end-to-end tests. Fresh database: 251/251 in IST and 251/251 in UTC, unit 198/198, lint clean, web build clean.
 - **Not built:** the 20-second help clips (L7) need recorded video. L13 (speed on a cheap phone) is not measured yet; it is planned for the 31 Dec publish run.
 
-### Replay of the Velocity group chat (13 Nov to 29 Dec)
+### Replay of the aggregator group chat (13 Nov to 29 Dec)
 
-Each real case from the D2C Velocity WhatsApp group, and what the platform does with it now.
+Each real case from the aggregator WhatsApp group, and what the platform does with it now.
 
 | Case in the chat | What happens now | Proof |
 |---|---|---|
@@ -443,7 +443,7 @@ Each real case from the D2C Velocity WhatsApp group, and what the platform does 
 | Short shipments, reimbursement | A box far lighter than when it left opens a claim at check-in. | Test: returned box lighter |
 | "Courier authentication failed" for BD Air | A connection check per courier in Settings, before booking fails. | Settings → Couriers |
 | Contact person left; messages not acknowledged | Every case has a named owner on both sides. An overdue case climbs to the manager, the courier's account manager and the founder. | Test: escalation ladder |
-| Velocity outage on 24 Dec: "unable to log in and book" | No aggregator in the middle: we book straight with each courier, so one company's outage does not stop shipping. | Direct booking |
+| Aggregator outage on 24 Dec: "unable to log in and book" | No aggregator in the middle: we book straight with each courier, so one company's outage does not stop shipping. | Direct booking |
 
 ### N. Inbound gaps (HubSpot Inbound course, 28 Dec)
 
@@ -479,7 +479,7 @@ Each row has a test, marked pass or fail on 26 Dec and again on 29 Dec. Run on 2
 | Pickup executive harassing a customer | Critical case sent straight to the courier's regional manager (27 Dec) | `dec27` | ✅ Pass (27 Dec) |
 | BD 5 kg rate card missing | Rate card check before booking | `dec23-routing` | ✅ Pass |
 | GST input and invoices | B1 tax invoice; courier invoice check | `dec24-money` | ✅ Pass |
-| Aggregator offline on 24 Dec | Direct couriers keep booking; Velocity bookings never repeated | `dec5` | ✅ Pass |
+| Aggregator offline on 24 Dec | Direct couriers keep booking; bookings from the previous platform never repeated | `dec5` | ✅ Pass |
 | Failed delivery text from couriers | Status read by meaning (26 Dec fix) | `dec26-store-sync` | ✅ Pass |
 | The same scan sent by webhook and pull, or twice | Saved once by fingerprint; the original message kept and counted | `dec26-events` | ✅ Pass |
 | A failed attempt uploaded hours late | Saved and counted as late, status not moved back | `dec26-events` | ✅ Pass |
@@ -533,7 +533,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 1. **Booking team (B1–B5):** GST invoice, bulk actions, A4 labels, multi-box, the side-by-side walkthrough.
 2. **D1 reason codes and D2 fixed RTO counting**, because the later items are measured through them.
 3. **Customer (C1–C6):** exchange, refund status, the two-reply limit, rating, delivery code, missed reverse pickup.
-4. **Velocity-style features due today (M6, M8, M10, M11, M26, M27)** come with B1–B4 and C1, C5 above.
+4. **Standard aggregator features due today (M6, M8, M10, M11, M26, M27)** come with B1–B4 and C1, C5 above.
 5. **UI/UX, first half (L1–L4, L6):** exception-first home, plain status with the next step, guided 5-step setup for a new company, one-screen and bulk booking, role-based menus.
 6. Tests for each. Commit, push, CI.
 
@@ -543,7 +543,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 |---|---|---|
 | Short handover, conduct case to the regional manager (§5 rows) | ✅ Done | `vendor.service.ts`, `issue-rules.ts` |
 | B1 GST invoice, B2 bulk actions, B3 A4 labels, B4 multi-box | ✅ Done (live Delhivery refuses multi-box until tested on staging) | `invoice.ts`, `documents.service.ts`, `shipments.controller.ts` |
-| B5 booking-day walkthrough | ✅ Done as a desk check against the published Shiprocket and Velocity flows (table below); no live accounts used | this section |
+| B5 booking-day walkthrough | ✅ Done as a desk check against the big aggregators' published flows (table below); no live accounts used | this section |
 | C1 exchange, C2 refund status with bank reference, C3 third ask goes to a person, C4 rating, C5 delivery code, C6 missed return pickup | ✅ Done | `returns.service.ts`, `track.service.ts`, `track-view.tsx` |
 | D1 one reason code per failed delivery and return (8 codes, Delhivery codes first) | ✅ Done | `common/reason-code.ts` |
 | D2 RTO% one fixed way (window ends 14 days ago, in-transit left out, Oct–Nov apart, by pin prefix and value band) | ✅ Done | `couriers/rto-rate.ts`, `GET /scorecards/rto-rate` |
@@ -558,7 +558,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 
 **B5 booking-day walkthrough, side by side:**
 
-| Step | Shiprocket / Velocity | Ours |
+| Step | Big aggregators | Ours |
 |---|---|---|
 | New orders | Orders list, filters, bulk select | Same, plus RTO risk and payment check on each row, and the next step in words |
 | Ready to ship | Pick courier per order from a rate list | Recommended courier filled in with the reason; bulk ship with one preview and one summary; keys j/k/x/b |
@@ -571,7 +571,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 
 ### 28 Dec (Mon): control tower, agent oversight, research features
 
-> **Split on 28 Dec:** 28 Dec does items 1, 2, 5, 6 and 7 (control tower, agent oversight with F1–F3, K9/K14/K15, KPI page, audit P2). Items 3, 4 (except F1–F3), 8 and 8a (customer side, attempts, RTO/COD/address, courier choice, Velocity partials, UI second half) move to 29 Dec, before the publish run.
+> **Split on 28 Dec:** 28 Dec does items 1, 2, 5, 6 and 7 (control tower, agent oversight with F1–F3, K9/K14/K15, KPI page, audit P2). Items 3, 4 (except F1–F3), 8 and 8a (customer side, attempts, RTO/COD/address, courier choice, standard-feature partials, UI second half) move to 29 Dec, before the publish run.
 
 1. **Control tower (H1–H7):**
    - one incident per cause;
@@ -587,7 +587,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 5. **K9 hash-chained history, K14 courier data quality score, K15 retention.**
 6. **KPI page (G)**, adding courier data quality, incidents by cause, agent reversal rate and approvals per hour.
 7. Audit P2 #13–#18.
-8. **Velocity-style features, partial ones finished (M14, M15, M18, M28, M29, M31)**, with M3 noted as CSV until direct connectors.
+8. **Standard aggregator features, partial ones finished (M14, M15, M18, M28, M29, M31)**, with M3 noted as CSV until direct connectors.
 8a. **UI/UX, second half (L5, L7–L15):** approval cards, help in place, search everything, safe money buttons, customer picture-and-voice screens, step trackers, marketplace-style timeline, speed on a cheap phone, accessibility, one design system with each brand's own logo.
 9. Tests for each. Commit, push, CI.
 
@@ -599,8 +599,8 @@ The order is fixed: first what can lose money or data, then what customers and t
 
 > **Deadline: 1 Jan, when the video and everything with it go to mam.** Each day is merged to main when its tests pass.
 > - **29 Dec (Tue), build day 1:** RTO, COD and addresses (D3–D8); attempts (A1–A6); courier choice (E1–E4); inbound gaps N1–N3 (NPS and referral loop, targets as objectives and key results, purpose / job story / personas).
-> - **30 Dec (Wed), build day 2:** customer side (I1–I7); Velocity partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15); N4 attract page for new brands.
-> - **31 Dec (Thu), publish day:** the publish run below, the "Compared with Velocity" table with all 35, live deploy on Azure, a check of every role on the live site. Only fixes, nothing new.
+> - **30 Dec (Wed), build day 2:** customer side (I1–I7); standard-feature partials (M14, M15, M18, M28, M29, M31); UI second half (L5, L7–L15); N4 attract page for new brands.
+> - **31 Dec (Thu), publish day:** the publish run below, the "Standard features" table with all 35, live deploy on Azure, a check of every role on the live site. Only fixes, nothing new.
 > - **1 Jan (Fri), send day:** final demo video of the live site (every feature, as a real user), the email to mam drafted with the video and the demo link, one last live check before it is sent.
 
 ### 31 Dec (Thu): publish run (moved from 29 Dec)
@@ -619,7 +619,7 @@ The order is fixed: first what can lose money or data, then what customers and t
 3. **Agent run (F4)** through every chat pattern, with the oversight checks (J).
 4. **Busy day** at 100s of orders, including a burst of repeated webhooks.
 5. **Walk every role** (founder, ops, ops manager, finance, vendor, courier), then the customer portal on a phone in Hindi and English. Customers see no backend detail.
-5b. **Help page "Compared with Velocity"** updated to all 35 features in §4 M.
+5b. **Help page "Standard features"** updated to all 35 features in §4 M.
 5a. **Usability check (L16):** the 5 timed tasks with Sakshi's team and 3 customers, including a new company setting itself up alone; fix every point where someone got stuck.
 6. **Fix and repeat** until a full run is clean.
 7. **Update the docs:**

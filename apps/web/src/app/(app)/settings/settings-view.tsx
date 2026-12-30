@@ -265,7 +265,7 @@ function JoinRequests() {
 
 // ---------- Go-live ----------
 
-/** What is live and what is still demo, before the team stops using the old aggregator. */
+/** What is live and what is still demo, before a brand moves its shipping here. */
 function GoLiveCard() {
   const [g, setG] = useState<GoLive | null>(null);
   useEffect(() => {

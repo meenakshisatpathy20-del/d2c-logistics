@@ -26,7 +26,7 @@ model Brand {
   /// Number masking: the delivery number printed on labels instead of the customer's phone (null = print the phone).
   callRelay         String?
   platformFee       Decimal   @default(0) @db.Decimal(12, 2) // our fee per parcel, on top of the courier freight
-  aggregatorFee     Decimal   @default(0) @db.Decimal(12, 2) // what the old aggregator (Velocity, Shiprocket) charged per parcel: counts as saved
+  aggregatorFee     Decimal   @default(0) @db.Decimal(12, 2) // what the brand's previous platform charged per parcel: counts as saved
   /// Tax invoice printed with the label: the seller's registered name, GSTIN and the GST rate when an item has none.
   legalName         String?
   gstin             String?
@@ -562,13 +562,13 @@ model ReturnRequest {
   @@index([brandId, status])
 }
 
-/// Orders already booked on the old platform (Velocity, Shiprocket) during the
+/// Orders already booked on the brand's previous platform during the
 /// switch-over, so they are never booked a second time here.
 model BookedElsewhere {
   id          String   @id @default(cuid())
   brandId     String
   orderNumber String
-  platform    String // VELOCITY, SHIPROCKET, ...
+  platform    String // name of the brand's previous platform
   awb         String?
   createdAt   DateTime @default(now())
 

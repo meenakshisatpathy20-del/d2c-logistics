@@ -80,7 +80,7 @@ describe('5 Dec: real SMS, sign-in code by SMS, no double booking during the swi
     }
   });
 
-  it('orders already booked on Velocity are never booked again here, and a double booking is listed', async () => {
+  it('orders already booked on Oldship are never booked again here, and a double booking is listed', async () => {
     const server = app.getHttpServer();
     // One order we already booked ourselves (it will show as a double booking).
     const ours = await founder.post('/api/shipments').send({
@@ -89,8 +89,8 @@ describe('5 Dec: real SMS, sign-in code by SMS, no double booking during the swi
     });
     expect(ours.status).toBeLessThan(300);
     const csv = `Order ID,AWB\n${run}-OLD,VEL123\n#${run}-OURS,VEL124\n\n`;
-    const r = await founder.post('/api/switch-over/booked-elsewhere').send({ csv, platform: 'Velocity' }).expect(201);
-    expect(r.body).toMatchObject({ platform: 'VELOCITY', added: 2 });
+    const r = await founder.post('/api/switch-over/booked-elsewhere').send({ csv, platform: 'Oldship' }).expect(201);
+    expect(r.body).toMatchObject({ platform: 'OLDSHIP', added: 2 });
     expect(r.body.doubleBooked).toHaveLength(1);
     expect(r.body.doubleBooked[0]).toContain(`#${run}-OURS`);
 
@@ -99,14 +99,14 @@ describe('5 Dec: real SMS, sign-in code by SMS, no double booking during the swi
       orderNumber: `#${run}-OLD`, customerName: 'Ravi', customerPhone: '9812345602', addressLine: 'Flat 3, Lake View, Andheri East', city: 'Mumbai', state: 'Maharashtra',
       pincode: '400069', paymentMode: 'COD', orderValue: 799, warehouseCode: 'WHFQFV', items: [{ name: 'Ring', qty: 1, price: 799 }],
     }).expect(200);
-    expect(again.body.result).toBe('Already booked on VELOCITY; not taken in again');
+    expect(again.body.result).toBe('Already booked on OLDSHIP; not taken in again');
     // Booking it by hand is refused too.
     const hand = await founder.post('/api/shipments').send({
       orderNumber: `${run}-OLD`, customerName: 'Ravi', customerPhone: '9812345602', addressLine: 'Flat 3, Lake View, Andheri East', pincode: '400069',
       warehouseCode: 'WHFQFV', paymentMode: 'PREPAID', orderValue: 799, weightGrams: 400, lengthCm: 20, breadthCm: 15, heightCm: 8, idempotencyKey: `${run}-old`,
     }).expect(409);
-    expect(hand.body.message).toContain('already booked on VELOCITY (AWB VEL123)');
+    expect(hand.body.message).toContain('already booked on OLDSHIP (AWB VEL123)');
     const list = await founder.get('/api/switch-over/booked-elsewhere').expect(200);
-    expect(list.body.find((x: { platform: string }) => x.platform === 'VELOCITY').orders).toBeGreaterThanOrEqual(2);
+    expect(list.body.find((x: { platform: string }) => x.platform === 'OLDSHIP').orders).toBeGreaterThanOrEqual(2);
   });
 });

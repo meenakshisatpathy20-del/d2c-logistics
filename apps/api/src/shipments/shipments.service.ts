@@ -87,7 +87,7 @@ export class ShipmentsService {
       );
     }
 
-    // Switch-over: an order already booked on the old platform is never booked again.
+    // Switch-over: an order already booked on the brand's previous platform is never booked again.
     const elsewhere = await this.prisma.bookedElsewhere.findFirst({ where: { brandId, orderNumber: { in: sameOrder(input.orderNumber) } } });
     if (elsewhere) {
       throw new ConflictException(`Order #${input.orderNumber} is already booked on ${elsewhere.platform}${elsewhere.awb ? ` (AWB ${elsewhere.awb})` : ''}. Not booked again.`);
