@@ -137,6 +137,11 @@ export class ShipmentsController {
     return this.orders.search(q ?? '');
   }
 
+  @Get('orders/next-number')
+  nextNumber() {
+    return this.orders.nextNumber();
+  }
+
   @Get('orders/filters')
   filters() {
     return this.orders.filters();

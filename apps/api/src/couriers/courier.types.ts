@@ -49,6 +49,8 @@ export interface RateQuote {
   daysSlow?: number | null;
   /** Set by the comparison: the cheapest reliable courier for this parcel. */
   recommended: boolean;
+  /** Why this one is recommended, in one plain line (only on the recommended quote). */
+  why?: string;
   /** Attempts customers in this area told us never happened (last 90 days). */
   fakeAttempts?: number;
   /** Our team switched this courier off (account on hold, too many misses). */

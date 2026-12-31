@@ -493,6 +493,14 @@ export class OrdersService {
   }
 
   /** Names for the brand and courier filters. */
+  /** The next order number for a hand-made order: one past the highest plain number this brand has used. */
+  async nextNumber() {
+    const brandId = await this.brands.currentBrandId();
+    const rows = await this.prisma.$queryRaw<{ n: bigint | null }[]>`SELECT MAX(CAST("orderNumber" AS BIGINT)) AS n FROM "Order" WHERE "brandId" = ${brandId} AND "orderNumber" ~ '^[0-9]{1,15}$'`;
+    const max = rows[0]?.n;
+    return { next: max == null ? '1001' : (BigInt(max) + 1n).toString() };
+  }
+
   async filters() {
     const brandId = await this.brands.currentBrandId();
     const [brands, couriers] = await Promise.all([

@@ -54,6 +54,11 @@ export class PickupsService {
         await this.prisma.pickup.update({ where: { id: p.id }, data: { status: 'CANCELLED' } });
         continue;
       }
+      // The courier's scans already show every parcel collected: nothing left to confirm or move.
+      if (p.shipments.every((x) => !['BOOKED', 'PICKUP_SCHEDULED'].includes(x.status))) {
+        await this.prisma.pickup.update({ where: { id: p.id }, data: { status: 'PICKED_UP' } });
+        continue;
+      }
       const pct = this.couriers.contractPickupPct(p.courierCode); // demo: how the simulated courier behaves
       // Live: only the courier's own confirmation in the partner app counts (PICKUP_CONFIRM=partner).
       // Demo: courier staff are simulated by their on-time rate.
@@ -62,7 +67,7 @@ export class PickupsService {
           where: { id: p.id },
           data: { status: 'CONFIRMED', confirmedAt: now, executiveName: EXECUTIVES[roll(p.id) % EXECUTIVES.length] },
         });
-        await this.prisma.shipment.updateMany({ where: { pickupId: p.id, status: { not: 'CANCELLED' } }, data: { status: 'PICKUP_SCHEDULED' } });
+        await this.prisma.shipment.updateMany({ where: { pickupId: p.id, status: 'BOOKED' }, data: { status: 'PICKUP_SCHEDULED' } /* never pull back a parcel already scanned */ });
         confirmed++;
       } else {
         const to = await this.moveParcels(p.id, { slotStart: p.slotStart, slotEnd: p.slotEnd }, true, now);

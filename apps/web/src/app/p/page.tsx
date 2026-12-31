@@ -208,7 +208,7 @@ function PickupCard({ p, onChanged }: { p: PartnerPickup; onChanged: () => void 
         {p.status === "CONFIRMED" ? <Badge tone="blue">Confirmed</Badge> : <Badge tone="amber">Not confirmed</Badge>}
       </div>
       <p className="mt-2 flex items-center gap-1.5 text-[13px] text-ink-2">
-        <Truck size={14} /> {p.parcels} parcel{p.parcels > 1 ? "s" : ""} · {p.packed} packed by the vendor
+        <Truck size={14} /> {p.parcels} parcel{p.parcels > 1 ? "s" : ""} · {p.packed} packed by the vendor{p.pickedUp ? ` · ${p.pickedUp} already picked up` : ""}
         {p.executive ? <span className="text-muted">· Executive {p.executive}</span> : null}
       </p>
 

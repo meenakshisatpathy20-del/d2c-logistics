@@ -67,6 +67,8 @@ export function needFor(type: string | null | undefined, awbs: string): string {
 export const NOT_AVAILABLE = /not (available|reachable|responding|picking)|unavailable|no response|cnr|door ?lock|refus|rto|out of station|call(s)? not (picked|answered)/i;
 /** "Updated", "changed", "ho gaya", "kar diya": the courier did what was asked. */
 /** "Material not ready", "maal ready nahi": the parcels were said not to be ready. */
+/** A courier saying the parcel is already moving: out for delivery, in transit, dispatched. */
+export const MOVING_CLAIM = /\b(ofd|out for delivery|in ?transit|dispatched|on the way|raste me|nikal gaya)\b/i;
 export const NOT_READY = /not ready|ready nahi|tayyar nahi|taiyar nahi|not packed|packed nahi/i;
 export const CONFIRMED = /\b(updated?|changed|edited|done|marked|ho gaya|ho gya|kar diya|kar diye|kr diya|confirmed?)\b/i;
 
@@ -383,6 +385,28 @@ export class RoomService {
           run: () => this.prisma.redFlag.update({ where: { id: flag.id }, data: { resolvedAt: d.now, outcome, faultParty: 'NONE', waitingOn: null, waitingSince: null, promiseAt: null } }),
         });
         await this.post(d.brandId, d.courier.code, 'TRIAGE', say, { toGroup: true, reason: old ? 'Booked on the previous platform during the switch-over.' : 'No parcel with this AWB in our records.', confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
+        return;
+      }
+    }
+
+    // Proof: "out for delivery" / "in transit" for a parcel the courier has not even picked up yet.
+    if (MOVING_CLAIM.test(d.body) && !/\?/.test(d.body)) {
+      const where = d.refs.length
+        ? { brandId: d.brandId, awb: { in: d.refs } }
+        : flag.shipmentId
+          ? { id: flag.shipmentId }
+          : flag.pickupId
+            ? { pickupId: flag.pickupId }
+            : null;
+      const notPicked = where
+        ? await this.prisma.shipment.findMany({ where: { ...where, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, events: { none: { status: 'PICKED_UP' } } }, select: { awb: true }, take: 5 })
+        : [];
+      if (notPicked.length) {
+        const list = notPicked.map((x) => x.awb).join(', ');
+        const why = `There is no pickup scan for AWB ${list}: it is still at our warehouse, so it cannot be out for delivery or in transit.`;
+        await this.prisma.issueEvent.create({ data: { flagId: flag.id, kind: 'SYSTEM', actorName: 'Proof agent', actorParty: 'SYSTEM', body: `Status not accepted (confidence high): ${why}`, createdAt: d.now } });
+        await this.turn(d.brandId, flag.id, d.courier.code, { waitingOn: 'COURIER', promiseAt: null, promiseText: null }, `Status not accepted: ${why}`, 'HIGH', d.now);
+        await this.post(d.brandId, d.courier.code, 'PROOF', await this.voice(`@${name}, not accepted. ${why} The pickup is still due: please send the executive's name and a time today.`, d.body), { toGroup: true, reason: `A parcel moves only after the courier's pickup scan. ${why}`, confidence: 'HIGH', flagIds: [flag.id], refs: d.refs, at: next });
         return;
       }
     }

@@ -29,7 +29,7 @@ type View = {
   canChange: boolean;
   delivered: boolean;
   events: { status: string; at: string; place: string | null; remark: string | null }[];
-  requests: { title: string; at: string; open: boolean; outcome: string | null; ref: string; replyBy: string | null; call: boolean }[];
+  requests: { title: string; at: string; open: boolean; outcome: string | null; ref: string; replyBy: string | null; call: boolean; note?: string | null }[];
   addressCheck: string | null;
   canReturn: boolean;
   returnDays: number;
@@ -690,7 +690,7 @@ function Actions({ v, token, onDone, jump }: { v: View; token: string; onDone: (
           <p className="text-[13px] font-semibold text-ink">{hi ? "आपकी रिक्वेस्ट" : "Your requests"}</p>
           {v.requests.map((r, i) => (
             <p key={i} className="mt-1 text-[13px] text-muted">
-              {r.title} · {fmt(r.at)} · <b className={r.open ? "text-brand-orange" : "text-brand-green"}>{r.open ? (hi ? "हमारी टीम देख रही है" : "Our team is on it") : r.outcome ?? (hi ? "हो गया" : "Done")}</b>
+              {r.title} · {fmt(r.at)} · <b className={r.open ? "text-brand-orange" : "text-brand-green"}>{r.open ? (r.note ? (hi ? "अगली बार में डिलीवर हो गया। छूटी हुई कोशिश की जाँच कूरियर के साथ चल रही है" : r.note) : hi ? "हमारी टीम देख रही है" : "Our team is on it") : r.outcome ?? (hi ? "हो गया" : "Done")}</b>
               {/* I7: the reference and when we will come back, so the customer can hold us to it. */}
               <span className="block text-[12px]">
                 Ref {r.ref}
