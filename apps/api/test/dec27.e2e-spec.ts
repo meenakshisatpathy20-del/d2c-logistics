@@ -218,6 +218,7 @@ describe('27 Dec: short handovers, misconduct to the manager, booking-team tools
     await founder.post(`/api/returns/${ret.id}/received`).send({ condition: 'OK' }).expect(200);
     let view = (await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok).expect(200)).body;
     expect(view.return).toMatchObject({ status: 'RECEIVED', refundAmount: 899, refundRef: null });
+    await prisma.payment.create({ data: { brandId: s.brandId, orderNumber: s.order.orderNumber, reference: `pay_${run}R1`, source: 'GATEWAY', amount: 899, status: 'CAPTURED', paidAt: new Date() } });
     await founder.post(`/api/returns/${ret.id}/refunded`).send({ reference: 'UTR123456789' }).expect(200);
     view = (await request(app.getHttpServer()).get('/api/track/order').set('x-track-token', tok).expect(200)).body;
     expect(view.return).toMatchObject({ status: 'REFUNDED', refundRef: 'UTR123456789' });

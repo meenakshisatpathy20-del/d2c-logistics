@@ -480,6 +480,11 @@ function ParcelRow({ x, editable, onChanged }: { x: UpcomingPickup["parcels"][nu
             <span className={cod ? "font-semibold text-brand-orange-dark" : ""}>{cod ? `COD ${formatINR(Number(x.payment.slice(4)))}` : "Prepaid"}</span>
           </p>
           <p className="mt-0.5 font-mono text-[11.5px] text-muted">AWB {x.awb}</p>
+          {x.keepBack ? (
+            <p role="alert" className="mt-1.5 rounded-lg bg-flag-red-soft px-2.5 py-1.5 text-[13px] font-semibold text-flag-red">
+              Do not hand over: payment not confirmed. Keep it at the warehouse; our team is checking.
+            </p>
+          ) : null}
           {x.scanned ? (
             reported ? (
               <p className="mt-1.5 text-[12.5px] font-medium text-[#0e6e05]">Reported. D2C operations will make the courier collect it.</p>

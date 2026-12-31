@@ -40,7 +40,8 @@ export class ShipmentsService {
    * shipment, pickup and the first tracking event together.
    * The same idempotency key always returns the same shipment.
    */
-  async book(input: BookOrder, now: Date = new Date()) {
+  /** opts.paidWith: an exchange parcel, paid by the original order (its payment must still be with us). */
+  async book(input: BookOrder, now: Date = new Date(), opts: { paidWith?: string } = {}) {
     const brandId = await this.brands.currentBrandId();
 
     const repeat = await this.prisma.shipment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
@@ -55,13 +56,13 @@ export class ShipmentsService {
       if (!taken.count) throw new ConflictException(`Order #${input.orderNumber} is being booked right now. Wait a moment and refresh.`);
     }
     try {
-      return await this.bookLocked(brandId, input, now);
+      return await this.bookLocked(brandId, input, now, opts);
     } finally {
       await this.prisma.bookingLock.deleteMany({ where: { brandId, orderNumber: input.orderNumber, createdAt: lockAt } });
     }
   }
 
-  private async bookLocked(brandId: string, input: BookOrder, now: Date) {
+  private async bookLocked(brandId: string, input: BookOrder, now: Date, opts: { paidWith?: string } = {}) {
     // Booked by an earlier click while this one waited.
     const repeat = await this.prisma.shipment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
     if (repeat) return this.summary(repeat.id);
@@ -183,7 +184,11 @@ export class ShipmentsService {
     if (guardOn()) {
       // The order's own value wins over a lower one typed at booking, so a partial payment cannot pass as full.
       const value = Math.max(input.orderValue, Number(existing?.orderValue ?? 0));
-      paid = await this.ledger.check(brandId, input.orderNumber, { paymentMode: input.paymentMode, orderValue: value, codAdvance: advance });
+      const original = opts.paidWith ? await this.prisma.order.findUnique({ where: { brandId_orderNumber: { brandId, orderNumber: opts.paidWith } } }) : null;
+      paid = original
+        ? // An exchange carries no new payment: the original order's money (or its COD terms) must still be with us, not refunded.
+          await this.ledger.check(brandId, original.orderNumber, { paymentMode: original.paymentMode, orderValue: Number(original.orderValue), codAdvance: Number(original.codAdvance) })
+        : await this.ledger.check(brandId, input.orderNumber, { paymentMode: input.paymentMode, orderValue: value, codAdvance: advance });
       if (paid.status !== 'VERIFIED' && paid.status !== 'NOT_NEEDED') {
         const held = await this.prisma.order.upsert({
           where: { brandId_orderNumber: { brandId, orderNumber: input.orderNumber } },

@@ -152,6 +152,10 @@ describe('Gaps closed: address check, weight disputes, customer returns (e2e)', 
     expect(due.title).toBe(`Refund ₹999 for the return of #${run}-R`);
     expect(due.resolvedAt).toBeNull();
 
+    // Paid only from money we hold: for COD, the cash the courier has paid us for this parcel.
+    // Before the courier pays, the refund is refused.
+    await founder.post(`/api/returns/${row.id}/refunded`).send({ reference: 'UPI123456' }).expect(400);
+    await prisma.codRemittance.create({ data: { brandId: fwd.brandId, courierCode: fwd.courierCode, awb: fwd.awb, shipmentId: fwd.id, amount: 999, reference: `UTR${run}`, remittedAt: new Date() } });
     const done = await founder.post(`/api/returns/${row.id}/refunded`).send({ reference: 'UPI123456' }).expect(200);
     expect(done.body.status).toBe('REFUNDED');
     expect((await prisma.redFlag.findUniqueOrThrow({ where: { id: due.id } })).outcome).toBe('Refunded (UPI123456)');

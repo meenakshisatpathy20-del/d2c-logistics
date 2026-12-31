@@ -47,6 +47,7 @@ export class AppService {
       { item: 'Job loop running (deadlines, chasing, incidents)', ok: process.env.JOBS_ENABLED !== 'false', fix: 'Remove JOBS_ENABLED=false.' },
       { item: 'Payment guard on (prepaid ships only when the money is in)', ok: process.env.PAYMENT_GUARD !== 'off', fix: 'Remove PAYMENT_GUARD=off.' },
       { item: 'Orders from the store (Shopify or ORDER_WEBHOOK_TOKEN)', ok: env('SHOPIFY_WEBHOOK_SECRET') || env('ORDER_WEBHOOK_TOKEN'), fix: 'Set SHOPIFY_WEBHOOK_SECRET and add the orders/create webhook, or ORDER_WEBHOOK_TOKEN for another store.' },
+      { item: 'Payment re-checked with the gateway before dispatch (Razorpay API key)', ok: env('RAZORPAY_KEY_ID') && env('RAZORPAY_KEY_SECRET'), fix: 'Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET (read-only key) so a refund the webhook missed still stops the parcel.' },
       { item: 'Payments from the gateway (Razorpay or PAYMENT_WEBHOOK_TOKEN)', ok: env('RAZORPAY_WEBHOOK_SECRET') || env('PAYMENT_WEBHOOK_TOKEN'), fix: 'Set RAZORPAY_WEBHOOK_SECRET and add the webhook in Razorpay.' },
       // Not built yet: said plainly, so nobody goes live thinking customers are being texted.
       { item: 'SMS sending to customers and the team (MSG91)', ok: env('MSG91_AUTH_KEY') && env('MSG91_TEMPLATE_ID'), fix: 'Set MSG91_AUTH_KEY and a DLT-approved MSG91_TEMPLATE_ID. Until then messages are written and kept in the app as Demo.' },

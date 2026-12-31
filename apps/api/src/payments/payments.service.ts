@@ -7,6 +7,7 @@ import { OrdersService } from '../shipments/orders.service.js';
 import { ShipmentsService } from '../shipments/shipments.service.js';
 import { guardOn, type GuardResult, inr, verdict, isOurs, normalisePayee, parseStatement, type StatementRow } from './payment-guard.js';
 import { PaymentLedgerService } from './payment-ledger.service.js';
+import { lookUpPayment, gatewayKeys, type GatewayState } from './gateway-lookup.js';
 import { readProof } from './proof-reader.js';
 
 const PRE_PICKUP = ['BOOKED', 'PICKUP_SCHEDULED'];
@@ -49,6 +50,8 @@ type Outcome = { orderNumber: string; status: GuardResult['status'] | 'NO_ORDER'
 @Injectable()
 export class PaymentsService {
   private readonly log = new Logger(PaymentsService.name);
+  /** When the gateway was last asked about each order (the job asks at most every 30 minutes; handover always asks). */
+  private readonly gatewayAskedAt = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -277,12 +280,146 @@ export class PaymentsService {
       await this.ledger.tellTeam(brandId, `Urgent: #${o.orderNumber} is booked with ${s.courier.name} (${s.awb}) but ${r.reason} Cancel the booking before pickup, or confirm the money is in.`, [{ label: `#${o.orderNumber}`, sub: 'Cancel before pickup?', tone: 'red', href: `/issues/${id}` }], now);
       return { orderNumber, status: r.status, did: `Booking ${s.awb} held for a person to cancel before pickup`, reason: r.reason };
     }
+    // A refund for a return we approved and received is expected, not a loss: noted on the return, no alarm.
+    if (r.status === 'REFUNDED' && s.status === 'DELIVERED') {
+      const ret = await this.prisma.returnRequest.findFirst({ where: { shipmentId: s.id, kind: 'RETURN', status: { in: ['RECEIVED', 'REFUNDED', 'PICKED_UP', 'PICKUP_BOOKED'] } } });
+      if (ret) {
+        await this.prisma.auditLog.create({ data: { brandId, action: 'RETURN_REFUND_SEEN_AT_GATEWAY', entityType: 'ReturnRequest', entityId: ret.id, after: { reason: r.reason, reference: r.reference }, createdAt: now } });
+        // Finance refunded it on the gateway (a person's decision): the gateway's record is the proof, and closes the return.
+        if (ret.status === 'RECEIVED' && Number(ret.refundAmount ?? 0) > 0 && r.refunded + 1 >= Number(ret.refundAmount)) {
+          const proof = `${r.reference ?? 'gateway'} (refunded on the gateway)`;
+          await this.prisma.returnRequest.update({ where: { id: ret.id }, data: { status: 'REFUNDED', refundRef: proof, refundedAt: now } });
+          await this.prisma.redFlag.updateMany({ where: { shipmentId: s.id, type: 'REFUND_DUE', resolvedAt: null }, data: { resolvedAt: now, outcome: `Refunded on the gateway (${r.reference})`, waitingOn: null } });
+        }
+        return { orderNumber, status: r.status, did: 'Refund for an approved return: no alarm', reason: r.reason };
+      }
+    }
     if (['DELIVERED', 'RTO_INITIATED', 'RTO_DELIVERED'].includes(s.status) && r.status !== 'REFUNDED') {
       return { orderNumber, status: r.status, did: 'Already delivered or returning; flagged for finance', reason: r.reason };
     }
     const id = await this.ledger.hold(brandId, o, r, now, { shipped: true });
     await this.ledger.tellTeam(brandId, `Urgent: #${o.orderNumber} is with ${s.courier.name} (${s.awb}) but ${r.reason} Ask for a return or collect the money.`, [{ label: `#${o.orderNumber} · ${s.courier.name}`, sub: s.awb, tone: 'red', href: `/issues/${id}` }], now);
     return { orderNumber, status: r.status, did: 'Shipped already: urgent issue raised', reason: r.reason };
+  }
+
+  // ---------- Last check before the parcel leaves ----------
+
+  /**
+   * Right before parcels leave the warehouse (the vendor's handover, and a job for
+   * every parcel due for pickup): ask the gateway itself about each payment, update
+   * the ledger if it says refunded or failed, and check the order again. A refund
+   * made on the gateway's dashboard whose webhook never reached us is caught here.
+   * Returns the parcels that must NOT be handed over, with the reason.
+   */
+  async dispatchCheck(shipmentIds: string[], now = new Date(), opts: { minGapMs?: number } = {}) {
+    const blocked: { shipmentId: string; awb: string; orderNumber: string; reason: string }[] = [];
+    let asked = 0;
+    let couldNotAsk = 0;
+    if (!guardOn() || !shipmentIds.length) return { blocked, asked, couldNotAsk };
+    const ships = await this.prisma.shipment.findMany({
+      where: { id: { in: shipmentIds }, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] } },
+      include: { order: true },
+    });
+    const slugs = new Map((await this.prisma.brand.findMany({ where: { id: { in: [...new Set(ships.map((x) => x.brandId))] } }, select: { id: true, slug: true } })).map((b) => [b.id, b.slug]));
+    for (const s of ships) {
+      const o = s.order;
+      const need = o.paymentMode === 'PREPAID' ? Number(o.orderValue) : Number(o.codAdvance);
+      if (need <= 0) continue; // COD with no advance: nothing online to prove
+      // The job runs often: one order is asked about at most every 30 minutes, unless forced (handover).
+      const last = this.gatewayAskedAt.get(o.id);
+      if (opts.minGapMs && last && now.getTime() - last < opts.minGapMs) {
+        if (!['VERIFIED'].includes(o.paymentStatus ?? '')) blocked.push({ shipmentId: s.id, awb: s.awb, orderNumber: o.orderNumber, reason: o.paymentNote ?? 'Payment not confirmed' });
+        continue;
+      }
+      this.gatewayAskedAt.set(o.id, now.getTime());
+      const payments = await this.prisma.payment.findMany({ where: { brandId: s.brandId, orderNumber: o.orderNumber, status: { in: ['AUTHORIZED', 'CAPTURED', 'PARTIALLY_REFUNDED'] } } });
+      for (const p of payments) {
+        const g: GatewayState | null = await lookUpPayment(p.reference, slugs.get(s.brandId));
+        if (!g) {
+          if (gatewayKeys(slugs.get(s.brandId)) && /^pay_/.test(p.reference)) couldNotAsk++;
+          continue;
+        }
+        asked++;
+        const changed = g.status !== p.status || Math.abs(g.refundedAmount - Number(p.refundedAmount)) > 0.5;
+        if (changed) {
+          await this.prisma.payment.update({ where: { id: p.id }, data: { status: g.status, refundedAmount: g.refundedAmount, ...(g.refundedAmount > 0 ? { refundedAt: p.refundedAt ?? now } : {}) } });
+          await this.prisma.auditLog.create({
+            data: { brandId: s.brandId, action: 'PAYMENT_CHANGED_AT_GATEWAY', entityType: 'Order', entityId: o.id, before: { status: p.status, refunded: Number(p.refundedAmount) }, after: { status: g.status, refunded: g.refundedAmount, reference: p.reference, note: 'Found by asking the gateway before dispatch; no webhook had told us' }, createdAt: now },
+          });
+        }
+      }
+      // The order checked again on what the ledger now holds: refunded or short holds it (and tells a person).
+      const r = await this.ledger.check(s.brandId, o.orderNumber, { paymentMode: o.paymentMode, orderValue: Number(o.orderValue), codAdvance: Number(o.codAdvance) });
+      if (r.status === 'VERIFIED') {
+        await this.ledger.stamp(o.id, r, now);
+        continue;
+      }
+      await this.recheck(s.brandId, o.orderNumber, now, 'before dispatch');
+      blocked.push({ shipmentId: s.id, awb: s.awb, orderNumber: o.orderNumber, reason: r.reason });
+    }
+    return { blocked, asked, couldNotAsk };
+  }
+
+  /** The job: every parcel paid online that is still at a warehouse, checked again before its pickup. */
+  async dispatchSweep(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const due = await this.prisma.shipment.findMany({
+      where: { brandId, status: { in: ['BOOKED', 'PICKUP_SCHEDULED'] }, OR: [{ order: { paymentMode: 'PREPAID' } }, { order: { codAdvance: { gt: 0 } } }] },
+      select: { id: true },
+      take: 500,
+    });
+    return this.dispatchCheck(due.map((d) => d.id), now, { minGapMs: 30 * 60_000 });
+  }
+
+  // ---------- Proof audit: every rupee with its proof ----------
+
+  /**
+   * For finance: every order that shipped with money online has a payment in our
+   * account that proves it (and not refunded); every delivered COD parcel has the
+   * courier's payout line; every refund on a return has its bank reference.
+   * Anything without proof is listed, not hidden in a total.
+   */
+  async proofs(now = new Date()) {
+    const brandId = await this.brands.currentBrandId();
+    const shipped = await this.prisma.shipment.findMany({
+      where: { brandId, status: { notIn: ['CANCELLED'] }, OR: [{ order: { paymentMode: 'PREPAID' } }, { order: { codAdvance: { gt: 0 } } }] },
+      include: { order: true },
+    });
+    const pays = await this.prisma.payment.findMany({ where: { brandId, orderNumber: { in: [...new Set(shipped.map((s) => s.order.orderNumber))] } } });
+    const ourPayees = (await this.prisma.brand.findUnique({ where: { id: brandId }, select: { payees: true } }))?.payees ?? [];
+    const online = shipped.map((s) => {
+      const o = s.order;
+      const r = verdict(
+        { paymentMode: o.paymentMode, orderValue: Number(o.orderValue), codAdvance: Number(o.codAdvance) },
+        pays.filter((p) => p.orderNumber === o.orderNumber).map((p) => ({ reference: p.reference, amount: Number(p.amount), refundedAmount: Number(p.refundedAmount), status: p.status, payee: p.payee })),
+        ourPayees,
+      );
+      return { orderId: o.id, orderNumber: o.orderNumber, awb: s.awb, parcel: s.status, need: r.need, received: r.received, proof: r.status === 'VERIFIED' ? r.reference : null, status: r.status, reason: r.reason };
+    });
+    const missing = online.filter((x) => x.status !== 'VERIFIED' && x.status !== 'NOT_NEEDED');
+
+    const codDelivered = await this.prisma.shipment.findMany({
+      where: { brandId, status: 'DELIVERED', order: { paymentMode: 'COD', codAmount: { gt: 0 } } },
+      include: { order: true },
+    });
+    const lines = await this.prisma.codRemittance.findMany({ where: { brandId, awb: { in: codDelivered.map((s) => s.awb) } } });
+    const DAY = 86_400_000;
+    const cod = codDelivered.map((s) => {
+      const got = lines.filter((l) => l.awb === s.awb).reduce((n, l) => n + Number(l.amount), 0);
+      const due = Number(s.codDue ?? s.order.codAmount);
+      const days = s.lastScanAt ? Math.floor((now.getTime() - s.lastScanAt.getTime()) / DAY) : 0;
+      return { orderId: s.order.id, orderNumber: s.order.orderNumber, awb: s.awb, courier: s.courierCode, due, received: got, proof: lines.find((l) => l.awb === s.awb)?.reference ?? null, daysSinceDelivery: days };
+    });
+    const codOpen = cod.filter((c) => c.received + 1 < c.due);
+
+    const refunds = await this.prisma.returnRequest.findMany({ where: { brandId, refundedAt: { not: null } }, select: { id: true, refundRef: true, refundAmount: true, shipment: { select: { awb: true, order: { select: { orderNumber: true } } } } } });
+    const refundsNoRef = refunds.filter((r) => !r.refundRef?.trim());
+
+    return {
+      online: { shipped: online.length, proved: online.length - missing.length, missing },
+      cod: { delivered: cod.length, settled: cod.length - codOpen.length, awaiting: codOpen.filter((c) => c.daysSinceDelivery <= 10), overdue: codOpen.filter((c) => c.daysSinceDelivery > 10) },
+      refunds: { paid: refunds.length, withReference: refunds.length - refundsNoRef.length, missing: refundsNoRef.map((r) => ({ id: r.id, awb: r.shipment?.awb, orderNumber: r.shipment?.order.orderNumber, amount: Number(r.refundAmount ?? 0) })) },
+    };
   }
 
   // ---------- Cash on delivery paid online instead ----------
