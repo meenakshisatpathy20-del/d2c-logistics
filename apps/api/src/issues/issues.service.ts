@@ -198,10 +198,24 @@ export class IssuesService {
 
   async run(now: Date = new Date()) {
     const opened = await this.openNew(now);
+    await this.giveContacts();
     const broken = await this.brokenPromises(now);
     const reminded = await this.remind(now);
     if (opened || broken || reminded) this.log.log({ opened, broken, reminded });
     return { opened, broken, reminded };
+  }
+
+  /**
+   * Issues opened elsewhere (a customer's "nobody came", a person raising one) already have their
+   * turn set: they still need the courier's person to chase, or the group is never asked.
+   */
+  private async giveContacts() {
+    const brandId = await this.brands.currentBrandId();
+    const open = await this.prisma.redFlag.findMany({ where: { brandId, resolvedAt: null, waitingOn: 'COURIER', courierContactId: null, waitingSince: { not: null } }, include });
+    for (const f of open) {
+      const contact = await this.pickContact(brandId, this.courierOf(f)?.code, f.type);
+      if (contact) await this.prisma.redFlag.update({ where: { id: f.id }, data: { courierContactId: contact.id } });
+    }
   }
 
   /** A red flag raised by the rules becomes an issue: first turn, courier contact, first line of the story. */
@@ -667,7 +681,7 @@ export class IssuesService {
         : []),
       ...(vendor ? [{ party: 'VENDOR', name: vendor.contactName, role: 'Vendor contact', company: vendor.name, phone: vendor.contactPhone, lastActive: lastBy('VENDOR') }] : []),
       ...(f.order ? [{ party: 'CUSTOMER', name: f.order.customerName, role: 'Customer', company: f.order.city || f.order.pincode, phone: f.order.customerPhone, lastActive: lastBy('CUSTOMER') }] : []),
-      ...(f.shipment ? [{ party: 'CUSTOMER', name: f.shipment.order.customerName, role: 'Customer', company: f.shipment.order.city || f.shipment.order.pincode, phone: f.shipment.order.customerPhone, lastActive: lastBy('CUSTOMER') }] : []),
+      ...(f.shipment && !f.order ? [{ party: 'CUSTOMER', name: f.shipment.order.customerName, role: 'Customer', company: f.shipment.order.city || f.shipment.order.pincode, phone: f.shipment.order.customerPhone, lastActive: lastBy('CUSTOMER') }] : []),
     ];
 
     const cost = (await this.costs([f], now)).get(f.id) ?? null;
@@ -1056,6 +1070,13 @@ export class IssuesService {
       at: m.at,
     });
     const other: Party = f.waitingOn === 'VENDOR' ? 'VENDOR' : 'COURIER';
+    // One pickup case covers several parcels: a promise for one parcel ("kal tak") or our question about
+    // another must not move the pickup's earlier promise ("5 baje"). The chaser checks back at the earliest.
+    const kept = f.type === 'PICKUP_PENDING' && f.promiseAt && f.promiseAt > now ? f.promiseAt : null;
+    if (kept && (m.kind === 'ASK' || (promise && promise > kept))) {
+      if (theirs) await this.tellOwner(f, `${m.who} answered in WhatsApp`, m.body.slice(0, 300), now);
+      return true;
+    }
     if (theirs) {
       // A reply with no time and no result ("checking", "ok") does not stop the chase; a question or an excuse is ours to answer.
       const kind = promise ? 'PROMISE' : m.kind === 'DONE' ? 'DONE' : /\?/.test(m.body) || m.kind === 'CLAIM' ? 'QUESTION' : 'STALL';

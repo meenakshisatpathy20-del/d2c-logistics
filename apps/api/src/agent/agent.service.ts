@@ -720,7 +720,18 @@ export class AgentService {
     if (!f) throw new NotFoundException('Open issue not found');
     if (f.waitingOn !== 'COURIER' && f.waitingOn !== 'VENDOR') throw new BadRequestException('This issue is waiting on us, not on a partner');
     const what = f.pickup ? `the ${f.pickup.courier.name} pickup at ${f.pickup.warehouse.name}` : f.shipment ? `order #${f.shipment.order.orderNumber} (${f.shipment.awb})` : f.title;
-    const body = f.promiseAt && f.promiseAt < now ? `You promised ${what} by ${timeLabel(f.promiseAt, now)}. That time has passed. Give a new time or the result.` : `Following up on ${what}. Reply with a name and a time, or the result.`;
+    // Say what is wanted for this kind of problem, not a generic "follow up".
+    const ask: Record<string, string> = {
+      FAKE_ATTEMPT: 'The customer says nobody came. Send the rider\'s call log and location for the attempt, and the time of the next attempt.',
+      NOT_RECEIVED: 'The customer says it never arrived. Send the proof of delivery (photo, OTP or signature) and the rider\'s location.',
+      NDR: 'Delivery failed. Send the reason, the rider\'s call log and the time of the next attempt.',
+      DELAYED: 'It is late. Send where it is now and the new delivery date.',
+    };
+    const body = f.promiseAt && f.promiseAt < now
+      ? `You promised ${what} by ${timeLabel(f.promiseAt, now)}. That time has passed. Give a new time or the result.`
+      : ask[f.type]
+        ? `About ${what}: ${ask[f.type]}`
+        : `Following up on ${what}. Reply with a name and a time, or the result.`;
     await this.issues.act(id, { kind: 'ask', party: f.waitingOn, body }, { id: actor.id, name: AGENT_NAME, role: actor.role }, now);
     return this.say(brandId, { body: `${actor.name} asked me to chase ${what}. Message sent; I'll check back on the clock.`, items: [{ label: f.title, sub: PARTY_LABEL[f.waitingOn as Party], tone: 'amber', href: `/issues/${id}` }], actions: 1 }, now);
   }

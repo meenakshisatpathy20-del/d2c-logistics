@@ -582,7 +582,7 @@ function VendorIssueCard({ r, onDone }: { r: VendorIssue; onDone: () => void }) 
     setBusy(true);
     setError(null);
     try {
-      await vendorReply(r.id, { kind, body: text || undefined, promiseAt: time ? new Date(time).toISOString() : undefined });
+      await vendorReply(r.id, { kind, body: text || undefined, promiseAt: time ? new Date(`${time}:00+05:30`).toISOString() : undefined });
       setMode(null);
       setText("");
       setTime("");
