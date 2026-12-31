@@ -606,7 +606,7 @@ function VendorIssueCard({ r, onDone }: { r: VendorIssue; onDone: () => void }) 
       {r.yourTurn ? (
         <>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <button disabled={busy} onClick={() => send("READY")} className="h-11 rounded-xl bg-brand-green text-[14px] font-semibold text-white disabled:opacity-60">
+            <button disabled={busy} onClick={() => send("READY")} className="h-11 rounded-xl bg-[#0f7a3b] text-[14px] font-semibold text-white disabled:opacity-60">
               Open and ready
             </button>
             <button disabled={busy} onClick={() => setMode(mode === "NOT_READY" ? null : "NOT_READY")} className="h-11 rounded-xl border border-line text-[14px] font-medium text-ink-2">
