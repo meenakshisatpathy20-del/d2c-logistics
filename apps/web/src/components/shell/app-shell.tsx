@@ -121,7 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <ShellContext.Provider value={{ openBooking, me, canShip }}>
-      <div className="min-h-screen pb-24 md:pb-0">
+      <div className="min-h-screen pb-40 md:pb-0">
         <header className="sticky top-0 z-30 border-b border-line bg-white/85 backdrop-blur-xl">
           <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-2 px-4 sm:gap-3 sm:px-6">
             <Link href="/" className="min-w-0 shrink" aria-label="Home">
@@ -146,7 +146,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <>
                     <button
                       onClick={() => openBooking("bulk")}
-                      className="flex h-9 items-center gap-2 rounded-full border border-line bg-white px-4 text-[13px] font-semibold text-ink-2 transition-colors hover:bg-page"
+                      className="hidden h-9 items-center lg:flex gap-2 rounded-full border border-line bg-white px-4 text-[13px] font-semibold text-ink-2 transition-colors hover:bg-page"
                     >
                       <Upload size={15} /> Bulk upload
                     </button>
@@ -169,6 +169,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Suspense>
           <PhoneDock role={me?.role} />
         </Suspense>
+        {canShip ? (
+          <Suspense>
+            <PhoneCreate onOpen={() => openBooking("single")} />
+          </Suspense>
+        ) : null}
 
         {booking ? <BookingPanel key={booking} open initialMode={booking} onClose={() => setBooking(null)} /> : null}
       </div>
@@ -527,7 +532,22 @@ export function PageHeader({ title, subtitle, actions, help }: { title: ReactNod
 }
 
 /** Booking buttons belong to the shipping screens; the AI screens keep the header calm. */
+/** Booking is the main job: the buttons sit on every work screen, not only on Orders. */
 function OnShipping({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "";
-  return ["/orders", "/pickups", "/shipments"].some((p) => pathname.startsWith(p)) ? <>{children}</> : null;
+  return pathname.startsWith("/settings") ? null : <>{children}</>;
+}
+
+/** Phone: one round "Create order" button above the dock on the screens where booking starts. */
+function PhoneCreate({ onOpen }: { onOpen: () => void }) {
+  const pathname = usePathname() ?? "";
+  if (!(pathname === "/" || ["/orders", "/pickups", "/shipments"].some((p) => pathname.startsWith(p)))) return null;
+  return (
+    <button
+      onClick={onOpen}
+      className="fixed bottom-24 right-4 z-40 flex h-12 items-center gap-2 rounded-full bg-brand-orange px-5 text-[15px] font-bold text-white shadow-[0_10px_24px_rgba(31,79,209,0.4)] md:hidden"
+    >
+      <Plus size={18} /> Create order
+    </button>
+  );
 }
