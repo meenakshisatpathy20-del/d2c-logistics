@@ -168,6 +168,8 @@ export class JobsService implements OnApplicationBootstrap {
     const cod = await this.step('cod', () => this.cod.run(now));
     // Money that came in with no order behind it: one issue each for finance.
     const orphans = await this.step('orphans', () => this.payments.orphans(now));
+    // Parcels paid online still at a warehouse: the gateway is asked again, so a refund nobody told us about stops them.
+    const dispatch = await this.step('dispatch', () => this.payments.dispatchSweep(now));
     // Orders held for an address check that the customer has now confirmed.
     const confirmed = await this.step('confirmed', () => this.inbound.bookConfirmed(now));
     // Return pickups: picked up from the customer?
@@ -191,7 +193,7 @@ export class JobsService implements OnApplicationBootstrap {
     const oversight = await this.step('oversight', () => this.guard.hourly(now));
     // After 1 am India time: seal yesterday's scans with one hash, and clear data past its keep time.
     const proof = await this.step('proof', () => this.proof.daily(now));
-    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, confirmed, returns, room, agent, alerts, jarvis, reach, deliveryDay, eveningBefore, health, oversight, proof };
+    return { pickups, tracking, recon, watchdog, issues, incidents, cod, orphans, dispatch, confirmed, returns, room, agent, alerts, jarvis, reach, deliveryDay, eveningBefore, health, oversight, proof };
   }
 
   private async nightlyRecon(now: Date) {

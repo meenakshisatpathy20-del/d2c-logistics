@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaymentsService } from '../payments/payments.service.js';
 import { AlertsService } from '../alerts/alerts.service.js';
 import { BrandService } from '../common/brand.service.js';
 import { PickupsService } from '../pickups/pickups.service.js';
@@ -21,6 +22,7 @@ export class VendorService {
     private readonly brands: BrandService,
     private readonly pickups: PickupsService,
     private readonly alerts: AlertsService,
+    private readonly payments: PaymentsService,
   ) {}
 
   private warehouseOf(actor: Actor) {
@@ -93,6 +95,14 @@ export class VendorService {
     });
     if (!p) throw new NotFoundException('Pickup not found');
     if (!['SCHEDULED', 'CONFIRMED', 'MISSED'].includes(p.status)) throw new BadRequestException('This pickup is already closed');
+    // Last money check, at the door: the gateway is asked again. A parcel whose payment was refunded or
+    // never arrived is kept back, and the vendor is told which ones before the executive leaves.
+    const money = await this.payments.dispatchCheck(p.shipments.map((s) => s.id), now);
+    if (money.blocked.length) {
+      const held = money.blocked.map((b) => `#${b.orderNumber} (AWB ${b.awb})`).join(', ');
+      if (money.blocked.length >= p.shipments.length) throw new BadRequestException(`Do not hand over: payment not confirmed for ${held}. Keep ${money.blocked.length > 1 ? 'them' : 'it'} at the warehouse; our team has been told.`);
+      p.shipments = p.shipments.filter((s) => !money.blocked.some((b) => b.shipmentId === s.id));
+    }
     if (!p.shipments.length) throw new BadRequestException('No parcels are waiting in this pickup');
     if (h.count > p.shipments.length) throw new BadRequestException(`Only ${p.shipments.length} parcels are waiting in this pickup`);
     await this.prisma.pickup.update({
@@ -129,7 +139,11 @@ export class VendorService {
         caseId = f.id;
       }
     }
-    return { ok: true, handedOverAt: now, waiting: p.shipments.length, handed: h.count, left, caseId };
+    return {
+      ok: true, handedOverAt: now, waiting: p.shipments.length, handed: h.count, left, caseId,
+      // Parcels kept back because their payment is not confirmed: shown to the vendor as "do not hand over".
+      keepBack: money.blocked.map((b) => ({ awb: b.awb, orderNumber: b.orderNumber, reason: b.reason })),
+    };
   }
 
   /**

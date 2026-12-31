@@ -553,6 +553,7 @@ export type UpcomingPickup = {
     weightKg: number;
     packed: boolean;
     scanned: boolean;
+    keepBack?: boolean;
     photos: string[];
   }[];
 };

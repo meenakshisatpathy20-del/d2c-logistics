@@ -212,6 +212,7 @@ export class ReturnsService {
           productName: `${items[0]?.name ?? 'Exchange'} (${r.exchangeFor})`.slice(0, 120), idempotencyKey: `exchange:${r.id}`,
         } as Parameters<ShipmentsService['book']>[0],
         now,
+        { paidWith: o.orderNumber },
       );
       const id = (b as { id: string }).id;
       const awb = (b as { awb: string }).awb;
@@ -246,8 +247,10 @@ export class ReturnsService {
       note = `Weighed ${weightGrams} g, the order shipped at ${o.weightGrams} g${note ? `. ${note}` : ''}`;
       await checkReturnWeight(this.prisma, (await this.brands.ownerFor('OPS'))?.id, { brandId: o.brandId, orderId: o.id, orderNumber: o.orderNumber, shipmentId: r.shipmentId, awb: r.reverseAwb ?? r.shipment.awb, courierCode: r.courierCode ?? r.shipment.courierCode, courierName: this.couriers.get(r.courierCode ?? r.shipment.courierCode).name, leftAtG: o.weightGrams, weighedG: weightGrams, value: Number(o.orderValue), what: 'Customer return', now });
     }
-    // An exchange is settled by the new item, not money.
-    const amount = condition === 'OK' && r.kind !== 'EXCHANGE' ? Number(o.orderValue) : 0;
+    // An exchange is settled by the new item, not money. A refund never exceeds what we really hold for
+    // this order: online money still with us (after any refund already made) plus COD cash the courier paid us.
+    const held = condition === 'OK' && r.kind !== 'EXCHANGE' ? await this.moneyHeld(o, r.shipment.awb) : null;
+    const amount = held ? Number(o.orderValue) : 0;
     const updated = await this.prisma.returnRequest.update({ where: { id }, data: { status: 'RECEIVED', condition, receivedAt: now, refundAmount: amount, note: note ? `${r.note ?? ''} · Warehouse: ${note}`.slice(0, 500) : r.note } });
     await this.closeFlag(r.shipmentId, condition === 'OK' ? 'Received in good condition' : `Received: ${condition.toLowerCase().replace('_', ' ')}`, now);
     if (condition === 'OK' && r.kind === 'EXCHANGE') {
@@ -269,7 +272,7 @@ export class ReturnsService {
         title: condition === 'OK' ? `Refund ${rupees(amount)} for the return of #${o.orderNumber}` : `Return of #${o.orderNumber} came back ${condition.toLowerCase().replace('_', ' ')}`,
         message:
           condition === 'OK'
-            ? `The item came back in good condition (checked by ${actor}). Refund ${rupees(amount)} to ${o.customerName}, then enter the payment reference on the return.`
+            ? `The item came back in good condition (checked by ${actor}). Refund ${rupees(amount)} to ${o.customerName}, then enter the payment reference on the return.${held && held.note ? ` ${held.note}` : ''}`
             : `Checked by ${actor}${note ? `: ${note}` : ''}. No refund until we decide with the customer; the courier may owe us if it was damaged in transit.`,
         action: condition === 'OK' ? 'Refund the customer' : 'Decide with the customer',
         dueAt: new Date(now.getTime() + 2 * DAY),
@@ -278,9 +281,27 @@ export class ReturnsService {
     return updated;
   }
 
+  /** What we really hold for an order: online money not refunded, plus COD cash the courier has paid us. */
+  private async moneyHeld(o: { brandId: string; orderNumber: string; paymentMode: string; codAmount: unknown }, awb: string) {
+    const pays = await this.prisma.payment.findMany({ where: { brandId: o.brandId, orderNumber: o.orderNumber, status: { in: ['CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED'] } } });
+    const online = pays.reduce((n, p) => n + Number(p.amount) - Number(p.refundedAmount), 0);
+    const cash = o.paymentMode === 'COD' ? (await this.prisma.codRemittance.findMany({ where: { brandId: o.brandId, awb } })).reduce((n, l) => n + Number(l.amount), 0) : 0;
+    const codDue = o.paymentMode === 'COD' ? Number(o.codAmount) : 0;
+    const note = codDue > 0 && cash + 1 < codDue ? `The courier has paid us ₹${Math.round(cash).toLocaleString('en-IN')} of the ₹${Math.round(codDue).toLocaleString('en-IN')} cash so far; the rest is refunded once it arrives.` : '';
+    return { total: Math.max(0, Math.round((online + cash) * 100) / 100), note };
+  }
+
   async refunded(id: string, reference: string, actor: string, now = new Date()) {
     const r = await this.load(id);
     if (r.status !== 'RECEIVED' || !r.refundAmount || Number(r.refundAmount) <= 0) throw new BadRequestException('There is no refund due on this return.');
+    // One bank reference proves one refund: the same UTR entered for a second return is not proof.
+    const used = await this.prisma.returnRequest.findFirst({ where: { brandId: r.brandId, refundRef: reference.trim(), id: { not: r.id } }, select: { id: true } });
+    if (used) throw new BadRequestException(`Reference ${reference} is already the proof of another refund. Enter this refund's own bank or gateway reference.`);
+    // Never refund money we do not hold yet (COD cash the courier has not paid us, or money already refunded).
+    const held = await this.moneyHeld(r.shipment.order, r.shipment.awb);
+    if (Number(r.refundAmount) > held.total + 1) {
+      throw new BadRequestException(`We hold only ₹${Math.round(held.total).toLocaleString('en-IN')} for #${r.shipment.order.orderNumber}, less than the ₹${Math.round(Number(r.refundAmount)).toLocaleString('en-IN')} refund. ${held.note || 'Part of the payment was already refunded.'}`);
+    }
     const updated = await this.prisma.returnRequest.update({ where: { id }, data: { status: 'REFUNDED', refundRef: reference, refundedAt: now } });
     await this.closeFlag(r.shipmentId, `Refunded (${reference})`, now, 'REFUND_DUE');
     await this.prisma.auditLog.create({ data: { brandId: r.brandId, action: 'RETURN_REFUNDED', entityType: 'ReturnRequest', entityId: r.id, after: { amount: Number(r.refundAmount), reference, by: actor }, createdAt: now } });

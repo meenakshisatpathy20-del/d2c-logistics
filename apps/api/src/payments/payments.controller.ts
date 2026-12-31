@@ -41,6 +41,13 @@ export class PaymentsController {
     return brandContext.run({ brandId: b.id }, () => run(process.env[`${name}_${slug.toUpperCase().replace(/-/g, '_')}`]));
   }
 
+  /** Every rupee with its proof: online payments, COD payouts, return refunds. Anything unproved is listed. */
+  @Roles(...MONEY)
+  @Get('proofs')
+  proofs() {
+    return this.payments.proofs();
+  }
+
   /** Orders held for money, and the latest payments seen. */
   @Roles(...MONEY, 'SUPPORT')
   @Get('guard')

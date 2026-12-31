@@ -285,6 +285,8 @@ export class PickupsService {
           // The courier's own tracking shows it picked up: the vendor can say it is still with them.
           scanned: !['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status),
           photos: s.photos.map((ph) => ph.id),
+          // Paid online but the money is not (or no longer) proved: the vendor must not hand it over.
+          keepBack: ['PENDING', 'MISMATCH', 'REFUNDED'].includes(s.order.paymentStatus ?? '') && ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status),
         })),
       });
       days.set(key, group);
@@ -313,6 +315,8 @@ export class PickupsService {
     let target: { id: string; courierName: string; awb?: string } | null = null;
 
     for (const s of from.shipments) {
+      // A parcel held for its payment stays where it is: moving it would book a courier for an unpaid order.
+      if (switchCourier && ['PENDING', 'MISMATCH', 'REFUNDED'].includes(s.order.paymentStatus ?? '')) continue;
       let courierCode = from.courierCode;
       let awb = s.awb;
       let charged = Number(s.chargedAmount);
