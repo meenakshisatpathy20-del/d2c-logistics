@@ -55,7 +55,7 @@ export function PartnerIssue({ id }: { id: string }) {
     setBusy(true);
     setMsg(null);
     try {
-      setIssue(await answerPartnerIssue(id, { kind, body: body.trim(), promiseAt: kind === "PROMISE" && at ? new Date(at).toISOString() : undefined }));
+      setIssue(await answerPartnerIssue(id, { kind, body: body.trim(), promiseAt: kind === "PROMISE" && at ? new Date(`${at}:00+05:30`).toISOString() : undefined /* the box means India time, like everything shown */ }));
       setBody("");
       setAt("");
       setMsg({ ok: true, text: kind === "PROMISE" ? "Time saved. No reminders until then." : "Sent. D2C sees it now." });

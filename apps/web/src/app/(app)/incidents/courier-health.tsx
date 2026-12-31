@@ -53,7 +53,7 @@ export function CourierHealth() {
             const f = new FormData(e.currentTarget);
             setErr(null);
             try {
-              await addDowntime({ courierCode: (f.get("courier") as string) || null, from: new Date(f.get("from") as string).toISOString(), until: new Date(f.get("until") as string).toISOString(), reason: f.get("reason") as string });
+              await addDowntime({ courierCode: (f.get("courier") as string) || null, from: new Date(`${f.get("from")}:00+05:30`).toISOString(), until: new Date(`${f.get("until")}:00+05:30`).toISOString(), reason: f.get("reason") as string });
               setForm(false);
               await refresh();
             } catch (x) {

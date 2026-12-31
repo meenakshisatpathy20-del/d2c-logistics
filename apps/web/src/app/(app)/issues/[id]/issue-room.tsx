@@ -249,7 +249,7 @@ function Composer({ issue, busy, run }: { issue: IssueDetail; busy: boolean; run
   const [outcome, setOutcome] = useState(issue.outcomes[0]);
   const [fault, setFault] = useState(issue.waitingOn === "OURS" ? "NONE" : issue.waitingOn);
   const parties = issue.people.map((p) => p.party).filter((p, i, a) => p !== "OURS" && a.indexOf(p) === i) as Exclude<Party, "OURS">[];
-  const iso = (v: string) => (v ? new Date(v).toISOString() : undefined);
+  const iso = (v: string) => (v ? new Date(`${v}:00+05:30`).toISOString() : undefined); // the time box means India time
   const clear = () => {
     setText("");
     setPromise("");
@@ -449,7 +449,7 @@ function QuickActions({ issue, busy, run }: { issue: IssueDetail; busy: boolean;
           </>
         ) : issue.order ? (
           <Link href={`/orders/${issue.order.id}`} className="flex h-10 items-center gap-2 rounded-lg border border-line px-3 text-[13px] font-medium text-ink-2 hover:bg-page">
-            <FileText size={15} /> Open order #{issue.order.orderNumber} to book it
+            <FileText size={15} /> Open order #{issue.order.orderNumber}{issue.type === "NOT_BOOKED" ? " to book it" : ""}
           </Link>
         ) : null}
         {issue.about?.kind === "courier" ? (

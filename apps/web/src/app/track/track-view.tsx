@@ -132,6 +132,30 @@ async function call<T>(path: string, init: RequestInit & { token?: string } = {}
 
 const input = "h-12 w-full rounded-2xl border border-line bg-white px-4 text-[16px] text-ink placeholder:text-faint focus:border-brand-orange focus:outline-none focus:ring-4 focus:ring-brand-orange/10";
 
+/** Courier scan words in plain language for the customer ("NDR" means nothing to them). */
+const EVENT_EN: Record<string, string> = {
+  BOOKED: "Order booked",
+  PICKUP_SCHEDULED: "Pickup arranged",
+  PICKED_UP: "Picked up",
+  IN_TRANSIT: "On the way",
+  OUT_FOR_DELIVERY: "Out for delivery",
+  DELIVERED: "Delivered",
+  NDR: "Delivery attempt failed",
+  RTO_INITIATED: "Going back to the seller",
+  RTO_DELIVERED: "Returned to the seller",
+};
+const EVENT_HI: Record<string, string> = {
+  BOOKED: "ऑर्डर बुक हुआ",
+  PICKUP_SCHEDULED: "पिकअप तय हुआ",
+  PICKED_UP: "पिकअप हुआ",
+  IN_TRANSIT: "रास्ते में",
+  OUT_FOR_DELIVERY: "आज डिलीवरी",
+  DELIVERED: "डिलीवर हुआ",
+  NDR: "डिलीवरी नहीं हो पाई",
+  RTO_INITIATED: "सेलर को वापस जा रहा है",
+  RTO_DELIVERED: "सेलर को वापस पहुँचा",
+};
+
 export function TrackView() {
   const params = useSearchParams();
   const [mode, setMode] = useState<"phone" | "order">(params.get("o") ? "order" : "phone");
@@ -361,6 +385,12 @@ function OrderCard({ v }: { v: View }) {
                   ? "ट्रैकिंग की जानकारी जल्द भेजेंगे"
                   : "We will send you the tracking details soon"}
         </p>
+        {v.status === "NDR" && v.events.at(-1)?.status === "NDR" && v.events.at(-1)?.remark ? (
+          // What the courier wrote, so the customer can say "that is not true" with one tap below.
+          <p className="mt-1 text-[13.5px] text-white">
+            {hi ? "कूरियर का कहना है" : "The courier says"}: “{v.events.at(-1)!.remark}”
+          </p>
+        ) : null}
         {v.payOnDelivery > 0 && !v.delivered ? (
           <p className="mt-3 inline-block rounded-full bg-black/25 px-3 py-1 text-[13px] font-semibold">{hi ? `डिलीवरी पर ₹${v.payOnDelivery.toLocaleString("en-IN")} सिर्फ़ कूरियर को दें` : `Pay ₹${v.payOnDelivery.toLocaleString("en-IN")} on delivery, to the courier only`}</p>
         ) : v.paymentMode === "PREPAID" && !v.delivered && !off ? (
@@ -398,7 +428,7 @@ function OrderCard({ v }: { v: View }) {
               <li key={i} className="flex gap-3 text-[13.5px]">
                 <span className={clsx("mt-1.5 size-2 shrink-0 rounded-full", i === 0 ? "bg-brand-orange" : "bg-line")} />
                 <span>
-                  <b className="text-ink">{e.status.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}</b>
+                  <b className="text-ink">{(hi ? EVENT_HI : EVENT_EN)[e.status] ?? e.status.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}</b>
                   <span className="text-muted"> · {fmt(e.at)}{e.place ? ` · ${e.place}` : ""}</span>
                   {e.remark ? <span className="block text-muted">{e.remark}</span> : null}
                 </span>

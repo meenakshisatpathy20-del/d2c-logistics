@@ -10,7 +10,7 @@ const HOUR = 3600_000;
 export const PAYMENT_TYPES = Object.keys(PAYMENT);
 const TYPE_FOR: Record<string, string> = { PENDING: 'PAYMENT_PENDING', MISMATCH: 'PAYMENT_WRONG_ACCOUNT', REFUNDED: 'PAYMENT_REFUNDED' };
 
-type OrderRef = { id: string; orderNumber: string; customerName: string; customerPhone: string };
+type OrderRef = { id: string; orderNumber: string; customerName: string; customerPhone: string; paymentMode?: string | null; codAdvance?: unknown };
 
 /**
  * Reads the payment ledger for one order and keeps the order's payment issue in
@@ -54,14 +54,20 @@ export class PaymentLedgerService {
         ? `#${o.orderNumber}: payment refunded${extra.shipped ? ' but the parcel already shipped' : extra.stop ? ': cancel the booking before pickup' : ''}`
         : type === 'PAYMENT_WRONG_ACCOUNT'
           ? `#${o.orderNumber}: paid to the wrong account`
-          : `#${o.orderNumber}: prepaid, money not received`;
+          : o.paymentMode === 'COD'
+            ? `#${o.orderNumber}: COD advance not received`
+            : `#${o.orderNumber}: prepaid, money not received`;
     const action = extra.shipped
       ? 'Ask the courier to return it (RTO), or collect the money from the customer'
       : extra.stop
         ? 'Cancel the booking on the order before the courier picks it up, or mark the money as received'
       : type === 'PAYMENT_WRONG_ACCOUNT'
         ? 'Ask the customer to pay into our account (the wrong-QR payment is not ours)'
-        : 'Ask the customer to pay again: it ships by itself once paid';
+        : type === 'PAYMENT_REFUNDED'
+          ? 'Ask the customer to pay again: it ships by itself once paid'
+          : o.paymentMode === 'COD'
+            ? `Ask the customer to pay the ₹${Number(o.codAdvance ?? 0) || ''} advance (or untick "advance paid" if none was asked): it ships by itself once paid`.replace('₹ ', '')
+            : 'Ask the customer to pay: it ships by itself once paid';
     const message = `${r.reason}${extra.stop ? ' The parcel is booked but not picked up yet: a person decides whether to cancel it.' : ''}${extra.shipped ? ' The courier already has the parcel.' : ''}`;
     const owner = await this.brands.ownerFor('FINANCE');
     const open = await this.prisma.redFlag.findFirst({ where: { brandId, orderId: o.id, type: { in: PAYMENT_TYPES }, resolvedAt: null } });

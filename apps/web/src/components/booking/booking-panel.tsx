@@ -679,7 +679,17 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
       </div>
 
       <div className="border-t border-line bg-white px-6 py-4">
-        {bookError ? (
+        {bookError && /^Not booked: payment not verified/.test(bookError) ? (
+          // Not a failure: the order is saved and waits for its money, then books by itself.
+          <div className="mb-3 rounded-xl border border-brand-amber/40 bg-brand-amber-soft/60 p-3 text-[13px] text-ink-2" role="status">
+            <p className="font-semibold text-ink">Saved and on hold until the money is in</p>
+            <p className="mt-0.5">{bookError.replace(/^Not booked: payment not verified for #\S+\.\s*/, "")} {payment === "COD" && advance > 0 ? "If this customer was not asked for an advance, untick \"Advance paid online\" and book again." : ""}</p>
+            <div className="mt-2 flex gap-2">
+              <a href="/payments" className="font-semibold text-brand-orange-dark underline">Open payments</a>
+              <button type="button" onClick={() => { setBookError(null); bookAnother(); }} className="font-semibold text-ink-2 underline">New order</button>
+            </div>
+          </div>
+        ) : bookError ? (
           <p className="mb-3 flex items-center gap-2 text-[13px] text-flag-red">
             <XCircle size={15} /> {bookError}
           </p>
