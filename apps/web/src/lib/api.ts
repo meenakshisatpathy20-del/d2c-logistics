@@ -14,6 +14,7 @@ export type RateQuote = {
   etaDays: number;
   pickupOnTimePct: number;
   recommended: boolean;
+  why?: string;
   switchedOff?: boolean;
   failingNow?: boolean;
   /** The courier is not serving this pin code right now, and why. */
@@ -322,6 +323,7 @@ export const getOrders = (query: OrdersQuery) => {
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") params.set(k, String(v));
   return request<OrdersPage>(`/api/orders?${params}`);
 };
+export const getNextOrderNumber = () => request<{ next: string }>("/api/orders/next-number");
 export const getOrderFilters = () =>
   request<{ brands: string[]; couriers: { code: string; name: string }[] }>("/api/orders/filters");
 
@@ -732,6 +734,7 @@ export type PartnerPickup = {
   status: "SCHEDULED" | "CONFIRMED";
   parcels: number;
   packed: number;
+  pickedUp?: number;
   executive: string | null;
   canConfirm: boolean;
 };

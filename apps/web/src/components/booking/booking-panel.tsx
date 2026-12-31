@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { OUR_BRANDS } from "@/components/ui/logo";
 import { Badge, Button, DemoBadge, Field, inputClass } from "@/components/ui/primitives";
 import {
+  getNextOrderNumber,
   announceShipmentsChanged,
   bookOrder,
   type BookedShipment,
@@ -134,6 +135,17 @@ const isPincode = (v: string) => /^[1-9]\d{5}$/.test(v);
 
 function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
   const [orderNumber, setOrderNumber] = useState("");
+  // A hand-made order gets the next free number; it can still be typed over (e.g. the shop's own ID).
+  const [numberAsked, setNumberAsked] = useState(0);
+  useEffect(() => {
+    let live = true;
+    getNextOrderNumber()
+      .then((r) => live && setOrderNumber((cur) => cur || r.next))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [numberAsked]);
   const [productBrand, setProductBrand] = useState<string>(OUR_BRANDS[0].name);
   const [productName, setProductName] = useState("");
   const [customer, setCustomer] = useState("");
@@ -297,6 +309,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
   function bookAnother() {
     setBooked(null);
     setOrderNumber("");
+    setNumberAsked((n) => n + 1);
     setProductName("");
     setCustomer("");
     setMobile("");
@@ -593,6 +606,7 @@ function SingleOrder({ warehouses }: { warehouses: Warehouse[] }) {
                           {q.stuck ? <Badge tone="red">Missing pickups here</Badge> : null}
                         </span>
                         {q.stuck ? <span className="block text-xs text-flag-red">{q.stuck}</span> : null}
+                        {q.recommended && q.why ? <span className="block text-xs font-medium text-[#0e6e05]">Why: {q.why}</span> : null}
                         <span className="text-xs text-muted">
                           {q.serviceable ? (
                             <>

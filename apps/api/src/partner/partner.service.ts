@@ -82,16 +82,18 @@ export class PartnerService {
 
     const pickups = await this.prisma.pickup.findMany({
       where: { brandId, courierCode: p.courierCode, slotStart: { gte: istDayStart(now), lt: istAt(now, 24, 2) }, status: { in: ['SCHEDULED', 'CONFIRMED'] } },
-      include: { warehouse: true, shipments: { where: { status: { not: 'CANCELLED' } }, select: { id: true, packedAt: true } } },
+      include: { warehouse: true, shipments: { where: { status: { not: 'CANCELLED' } }, select: { id: true, packedAt: true, status: true } } },
       orderBy: { slotStart: 'asc' },
     });
+    // Only parcels still at the warehouse count: one already scanned as picked up is no longer the courier's to collect.
+    const waiting = (x: (typeof pickups)[number]) => x.shipments.filter((s) => ['BOOKED', 'PICKUP_SCHEDULED'].includes(s.status));
     return {
       me: { name: p.name, role: contact?.role ?? null },
       courier: { code: p.courierCode, name: courierName(p.courierCode) },
-      counts: { yourTurn: issues.filter((i) => i.yourTurn).length, toConfirm: pickups.filter((x) => x.status === 'SCHEDULED' && x.shipments.length).length },
+      counts: { yourTurn: issues.filter((i) => i.yourTurn).length, toConfirm: pickups.filter((x) => x.status === 'SCHEDULED' && waiting(x).length).length },
       issues,
       pickups: pickups
-        .filter((x) => x.shipments.length)
+        .filter((x) => waiting(x).length)
         .map((x) => ({
           id: x.id,
           warehouse: x.warehouse.name,
@@ -101,8 +103,9 @@ export class PartnerService {
           slotStart: x.slotStart,
           slot: slotLabel(x.slotStart),
           status: x.status,
-          parcels: x.shipments.length,
-          packed: x.shipments.filter((s) => s.packedAt).length,
+          parcels: waiting(x).length,
+          packed: waiting(x).filter((s) => s.packedAt).length,
+          pickedUp: x.shipments.length - waiting(x).length,
           executive: x.executiveName ? `${x.executiveName}${x.executivePhone ? ` · ${x.executivePhone}` : ''}` : null,
           canConfirm: x.slotEnd > now,
         })),

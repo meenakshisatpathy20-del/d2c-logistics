@@ -179,10 +179,15 @@ describe('CouriersService.compareRates', () => {
     expect(recommended[0].pickupOnTimePct).toBeGreaterThanOrEqual(RELIABLE_PICKUP_PCT);
     // Xpressbees is cheapest here but misses pickups (72%), so it is not the recommendation.
     expect(recommended[0].courierCode).not.toBe('XPRESSBEES');
+    // Only a courier at least a day faster may cost a little more (up to ₹10 or 5%); it then says why.
     const cheaperReliable = quotes.filter(
       (q) => q.serviceable && q.pickupOnTimePct >= RELIABLE_PICKUP_PCT && q.total < recommended[0].total,
     );
-    expect(cheaperReliable).toHaveLength(0);
+    for (const q of cheaperReliable) {
+      expect(recommended[0].etaDays).toBeLessThan(q.etaDays);
+      expect(recommended[0].total - q.total).toBeLessThanOrEqual(Math.max(10, q.total * 0.05) + 1);
+    }
+    expect(recommended[0].why).toBeTruthy();
   });
 
   it('learns from our own deliveries: a cheap courier that brings a third of parcels back from this area is not recommended', async () => {

@@ -17,6 +17,8 @@ import { digipin, inIndia, isDigipin } from '../common/digipin.js';
 const CODE_MINUTES = 10;
 const VIEW_MINUTES = 120;
 const HOUR = 3600_000;
+/** A missed delivery is answered within 12 hours, before the next attempt; other requests within 48. */
+const URGENT_REPLY = new Set(['FAKE_ATTEMPT', 'NDR', 'NDR_36H', 'NOT_RECEIVED']);
 const last10 = (p: string) => p.replace(/\D/g, '').slice(-10);
 const hashPhone = (phone: string, code: string) => createHash('sha256').update(`track-phone:${phone}:${code}`).digest('base64url');
 const hashCode = (orderId: string, code: string) => createHash('sha256').update(`track:${orderId}:${code}`).digest('base64url');
@@ -297,7 +299,9 @@ export class TrackService {
       // Shown only to the customer, until delivered: they give it to the delivery person.
       deliveryCode: s?.deliveryCode && !['DELIVERED', 'CANCELLED', 'RTO_INITIATED', 'RTO_DELIVERED'].includes(status) ? s.deliveryCode : null,
       canRate: status === 'DELIVERED' && !!s && !(await this.prisma.deliveryRating.findUnique({ where: { shipmentId: s.id }, select: { id: true } })),
-      requests: o.redFlags.map((f) => ({ title: f.type === 'DETAILS_CHANGED' ? `New ${/phone and address/.test(f.title) ? 'phone and address' : /phone/.test(f.title) ? 'phone number' : 'address'} sent to the courier` : CUSTOMER_TITLE[f.type] ?? f.title, at: f.createdAt, open: !f.resolvedAt, outcome: customerOutcome(f.outcome), ref: customerRef(f.id), replyBy: f.resolvedAt ? null : f.type === 'CALL_BACK' ? f.dueAt : new Date(f.createdAt.getTime() + 48 * HOUR), call: f.type === 'CALL_BACK' })),
+      requests: o.redFlags.map((f) => ({ title: f.type === 'DETAILS_CHANGED' ? `New ${/phone and address/.test(f.title) ? 'phone and address' : /phone/.test(f.title) ? 'phone number' : 'address'} sent to the courier` : CUSTOMER_TITLE[f.type] ?? f.title, at: f.createdAt, open: !f.resolvedAt, outcome: customerOutcome(f.outcome), ref: customerRef(f.id), replyBy: f.resolvedAt ? null : f.type === 'CALL_BACK' ? f.dueAt : new Date(f.createdAt.getTime() + (URGENT_REPLY.has(f.type) ? 12 : 48) * HOUR), call: f.type === 'CALL_BACK',
+        // The parcel came on a later try while their complaint about the missed one is still being checked.
+        note: !f.resolvedAt && f.type === 'FAKE_ATTEMPT' && status === 'DELIVERED' ? 'Delivered on the next try. We are still checking the missed attempt with the courier' : null })),
       language: o.language === 'hi' ? 'hi' : 'en',
       // A5: the delivery time and second address the customer chose.
       deliverySlot: o.deliverySlot,

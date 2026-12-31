@@ -337,7 +337,25 @@ export class CouriersService implements OnModuleInit {
     const known = reliable.filter((q) => q.onTimePct != null);
     const best = known.length ? Math.max(...known.map((q) => q.onTimePct!)) : null;
     const keeps = best === null ? reliable : reliable.filter((q) => q.onTimePct == null || q.onTimePct >= best - 10);
-    const pick = byEffective(keeps) ?? byEffective(reliable) ?? healthy[0] ?? serviceable[0];
-    return quotes.map((q) => ({ ...q, recommended: q === pick, ...(failingNow(q.courierCode) ? { failingNow: true } : {}) }));
+    const cheap = byEffective(keeps) ?? byEffective(reliable) ?? healthy[0] ?? serviceable[0];
+    // A day sooner cuts returns, above all on COD: a faster reliable courier wins for at most ₹10 or 5% more.
+    const cost = (q: RateQuote) => q.effectiveCost ?? q.total;
+    const sooner = cheap ? byEffective(keeps.filter((q) => q.etaDays < cheap.etaDays && cost(q) - cost(cheap) <= Math.max(10, cost(cheap) * 0.05))) : undefined;
+    const pick = sooner ?? cheap;
+    const why = pick ? this.whyPicked(pick, cheap, sooner, serviceable, reliable) : undefined;
+    return quotes.map((q) => ({ ...q, recommended: q === pick, ...(q === pick && why ? { why } : {}), ...(failingNow(q.courierCode) ? { failingNow: true } : {}) }));
+  }
+
+  /** One plain line on why this courier is recommended, naming the cheaper ones it beat. */
+  private whyPicked(pick: RateQuote, cheap: RateQuote | undefined, sooner: RateQuote | undefined, serviceable: RateQuote[], reliable: RateQuote[]): string {
+    const rs = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+    const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+    const parts =
+      sooner && cheap && sooner !== cheap
+        ? [`${days(cheap.etaDays - sooner.etaDays)} faster than ${cheap.courierName} for ${rs(sooner.total - cheap.total)} more; a sooner delivery means fewer returns`]
+        : [`Lowest cost of the couriers that pick up on time (${RELIABLE_PICKUP_PCT}%+)${pick.deliveredPct != null ? ', counting returns to this area' : ''}`];
+    const skipped = serviceable.filter((q) => q !== pick && q.total <= pick.total && !reliable.includes(q));
+    if (skipped.length) parts.push(`Not ${skipped.map((q) => `${q.courierName}: picks up on time only ${q.pickupOnTimePct}%`).join('; ')}`);
+    return parts.join('. ');
   }
 }

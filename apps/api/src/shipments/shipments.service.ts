@@ -269,7 +269,9 @@ export class ShipmentsService {
     const { booked, slotStart, slotEnd } = chosen;
     const picked = chosen.quote;
     // Say why the usual courier was not used, so nobody wonders why the label changed.
-    const around = quotes.filter((q) => q.courierCode !== picked.courierCode && (q.embargoed || q.stuck) && (q.effectiveCost ?? q.total) <= (picked.effectiveCost ?? picked.total));
+    // Skipped ones that would have been picked: cheaper, or a faster one within the "a day sooner" margin.
+    const pickedCost = picked.effectiveCost ?? picked.total;
+    const around = quotes.filter((q) => q.courierCode !== picked.courierCode && (q.embargoed || q.stuck) && (q.effectiveCost ?? q.total) <= pickedCost + Math.max(10, pickedCost * 0.05));
     // Worth more than the courier pays on a claim: said at booking, so the parcel can be insured.
     const cap = termsFor(picked.courierCode).liabilityCap;
     const overCap = input.orderValue > cap ? `. Order value ₹${input.orderValue.toLocaleString('en-IN')} is above ${picked.courierName}'s ₹${cap.toLocaleString('en-IN')} claim limit: insure parcels like this` : '';
